@@ -92,11 +92,11 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # latency SLOs a budget (opensrm-x7y2). The spec's services/worker.yaml joined
 # the corpus with one availability and one latency budget when its SLOs
 # gained indicators (opensrm-n5rq, opensrm-r8cs). services/stream.yaml will
-# move these when it loads (opensrm-xfxx).
+# change these per-kind counts when it loads (opensrm-xfxx).
 EXPECTED_AGREED_BUDGETS = {"availability": 28, "latency": 22, "error_rate": 1}
 # The kind an agreed budget is counted under when no SLO of the manifest has
 # its selector. Never expected: it fails the comparison instead of vanishing.
-_NO_SLO = "<no SLO>"
+_UNOWNED = "<no SLO>"
 
 # Budgets measure asks for and generate's guard deliberately does not write
 # (generate recording_rules `_budget_skip_reason`: no budget is better than a
@@ -246,8 +246,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
         unread, unwritten = written - read, read - written
         slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
         kind_of = {_selector(manifest, name): kind for name, kind in slo_types.items()}
-        agreed_budgets.update(kind_of.get(selector, _NO_SLO) for selector in written & read)
-        ownerless = (written & read) - set(kind_of)
+        agreed = written & read
+        agreed_budgets.update(kind_of.get(selector, _UNOWNED) for selector in agreed)
+        ownerless = agreed - set(kind_of)
         if ownerless:
             problems[f"{rel} agreed budgets that no SLO of the file owns"] = sorted(ownerless)
         # This file's pins, as the selector each would be read with.
