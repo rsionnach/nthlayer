@@ -38,6 +38,7 @@ from __future__ import annotations
 import os
 import shutil
 import warnings
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -78,14 +79,19 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # Budgets both sides agree on, counted per SLO, not per file: equal sets pass
 # when a change drops a budget from generate and measure at once (both classify
 # SLOs from the same parsed slo_type), and a file keeping one budget keeps the
-# file count. 28 availability + 22 latency + 1 error_rate on 2026-11-27,
-# counted per kind from generate's written rules, separately from this test.
-# Latency was 15 until common 5.12.1 read legacy indicators[].threshold_ms
-# (opensrm-s7b1, wo62.4.24), which gave six legacy latency SLOs a budget
-# (opensrm-x7y2). The spec's services/worker.yaml joined the corpus with one
-# availability and one latency budget when its SLOs gained indicators
-# (opensrm-n5rq, opensrm-r8cs).
-EXPECTED_AGREED_BUDGETS = 51
+# file count. Counted per kind (the SLO's parsed slo_type), not in total: an
+# SLO that changes kind keeps the total (opensrm-q70i). The counts were read
+# off the manifests on 2026-11-28, by SLO name and declared indicator, apart
+# from this test. Latency was 15 until common 5.12.1 read legacy
+# indicators[].threshold_ms (opensrm-s7b1, wo62.4.24), which gave six legacy
+# latency SLOs a budget (opensrm-x7y2). The spec's services/worker.yaml joined
+# the corpus with one availability and one latency budget when its SLOs
+# gained indicators (opensrm-n5rq, opensrm-r8cs). services/stream.yaml will
+# move these when it loads (opensrm-xfxx).
+EXPECTED_AGREED_BUDGETS = {"availability": 28, "latency": 22, "error_rate": 1}
+# The kind an agreed budget is counted under when no SLO of the manifest has
+# its selector. Never expected: it fails the comparison instead of vanishing.
+_NO_SLO = "<no SLO>"
 
 # Budgets measure asks for and generate's guard deliberately does not write
 # (generate recording_rules `_budget_skip_reason`: no budget is better than a
@@ -212,7 +218,7 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     rejected = set()
     read_not_written: set[tuple[str, str]] = set()
     agreed_kinds: set[str] = set()
-    agreed_budgets = 0
+    agreed_budgets: Counter[str] = Counter()
     problems: dict[str, object] = {}
     root = _root()
     for i, path in enumerate(_corpus(root)):
@@ -233,7 +239,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
             # Selectors are keyed by name: two SLOs sharing one would merge.
             problems[f"{rel} duplicate SLO names"] = sorted({n for n in names if names.count(n) > 1})
         unread, unwritten = written - read, read - written
-        agreed_budgets += len(written & read)
+        slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
+        kind_of = {_selector(manifest, name): kind for name, kind in slo_types.items()}
+        agreed_budgets.update(kind_of.get(selector, _NO_SLO) for selector in written & read)
         # This file's pins, as the selector each would be read with.
         pinned = {
             slo: _selector(manifest, slo) for (f, slo) in EXPECTED_READ_NOT_WRITTEN if f == rel
@@ -250,7 +258,6 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
         if file_problems:
             problems[rel] = file_problems
         read_not_written |= {(rel, slo) for slo, sel in pinned.items() if sel in unwritten}
-        slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
         # Keyed by kind, not by (file, SLO): a witness shared by two kinds must
         # not satisfy the kind it does not declare.
         agreed_kinds |= {
@@ -285,10 +292,11 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     missing_kinds = sorted(set(KIND_WITNESSES) - agreed_kinds)
     if missing_kinds:
         problems["request-ratio kinds whose witness is not written, read and of its kind"] = missing_kinds
-    if agreed_budgets != EXPECTED_AGREED_BUDGETS:
-        problems[f"EXPECTED_AGREED_BUDGETS is {EXPECTED_AGREED_BUDGETS}, got {agreed_budgets}"] = (
-            "budgets written and read, counted per SLO"
-        )
+    if dict(agreed_budgets) != EXPECTED_AGREED_BUDGETS:
+        problems["EXPECTED_AGREED_BUDGETS (budgets written and read, counted per SLO, by kind)"] = {
+            "expected": EXPECTED_AGREED_BUDGETS,
+            "got": dict(sorted(agreed_budgets.items())),
+        }
     if len(with_budget) != EXPECTED_WITH_BUDGET:
         problems[f"EXPECTED_WITH_BUDGET is {EXPECTED_WITH_BUDGET}, got {len(with_budget)}"] = (
             with_budget
