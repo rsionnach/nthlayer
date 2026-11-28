@@ -80,9 +80,14 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # when a change drops a budget from generate and measure at once (both classify
 # SLOs from the same parsed slo_type), and a file keeping one budget keeps the
 # file count. Counted per kind (the SLO's parsed slo_type), not in total: an
-# SLO that changes kind keeps the total (opensrm-q70i). The counts were read
-# off the manifests on 2026-11-28, by SLO name and declared indicator, apart
-# from this test. Latency was 15 until common 5.12.1 read legacy
+# SLO that changes kind keeps the total (opensrm-q70i). A count has a limit:
+# two SLOs swapping kinds still pass. The counts were tallied on 2026-11-28
+# apart from this test: 33 from what the corpus file declares (the SLO's key,
+# name or indicator type), 14 legacy SLOs from the service-type template that
+# nthlayer-common ships (they are not in the corpus file), and 4 OpenSLO v2
+# SLOs with no declared type, where the pin records the kind common infers
+# from the name or the query (api-full-v2's two, worker.yaml's two).
+# Latency was 15 until common 5.12.1 read legacy
 # indicators[].threshold_ms (opensrm-s7b1, wo62.4.24), which gave six legacy
 # latency SLOs a budget (opensrm-x7y2). The spec's services/worker.yaml joined
 # the corpus with one availability and one latency budget when its SLOs
