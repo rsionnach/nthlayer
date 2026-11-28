@@ -242,6 +242,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
         slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
         kind_of = {_selector(manifest, name): kind for name, kind in slo_types.items()}
         agreed_budgets.update(kind_of.get(selector, _NO_SLO) for selector in written & read)
+        ownerless = (written & read) - set(kind_of)
+        if ownerless:
+            problems[f"{rel} agreed budgets that no SLO of the file owns"] = sorted(ownerless)
         # This file's pins, as the selector each would be read with.
         pinned = {
             slo: _selector(manifest, slo) for (f, slo) in EXPECTED_READ_NOT_WRITTEN if f == rel
