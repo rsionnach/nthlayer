@@ -74,7 +74,7 @@ def _corpus_dirs(root: Path) -> tuple[Path, ...]:
     )
 
 # Exact, not a floor: a floor lets manifests leave the seam unseen.
-EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / workers 4.4.0
+EXPECTED_WITH_BUDGET = 25  # 2026-11-29, common 5.13.1 / generate 4.2.0 / workers 4.4.0
 # Every budget both sides agree on, as corpus file -> {SLO name: kind}, where
 # the kind is the SLO's parsed slo_type. Named, not counted: a total passes
 # when an SLO changes kind, and a count per kind passes when two SLOs swap
@@ -85,8 +85,7 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # template nthlayer-common ships (manifest/legacy_templates/) for the SLOs a
 # legacy file takes from its template. The exception is the last group, which
 # declares no kind and records the one nthlayer-common infers. Edit this pin
-# when a corpus example gains, loses or retypes an SLO; services/stream.yaml
-# will add entries when it loads (opensrm-xfxx).
+# when a corpus example gains, loses or retypes an SLO.
 EXPECTED_AGREED_BUDGETS = {
     # srm/v1: the SLO's key is its kind.
     "nthlayer-generate/examples/opensrm/ai-gate.reliability.yaml": {"availability": "availability"},
@@ -222,6 +221,7 @@ KIND_WITNESSES = {
 # (opensrm-r8cs). Only the file names are asserted; the reasons are notes.
 _NO_SLOS = "declares no SLOs"
 _THRESHOLDS_ONLY = "declares judgment thresholds only, no SLOs"
+_NOT_A_RATIO = "its SLOs are threshold metrics, not request ratios: no error budget"
 EXPECTED_NO_BUDGET = {
     "opensrm/spec/v2/examples/judgment-thresholds/all-five-types.yaml": _THRESHOLDS_ONLY,
     "opensrm/spec/v2/examples/judgment-thresholds/calibration-both-bounds.yaml": _THRESHOLDS_ONLY,
@@ -231,6 +231,9 @@ EXPECTED_NO_BUDGET = {
     "opensrm/spec/v2/examples/services/ai-gate-without-judgment-slos.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/batch.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/database.yaml": _NO_SLOS,
+    # Consumer lag and throughput. Rejected until nthlayer-common 5.13.1 could
+    # type them (opensrm-47tt, opensrm-xfxx).
+    "opensrm/spec/v2/examples/services/stream.yaml": _NOT_A_RATIO,
 }
 
 _TEMPLATE = "template or fragment, not a service manifest"
@@ -253,7 +256,6 @@ EXPECTED_REJECTED = {
     "opensrm/spec/v2/examples/x-service-type.yaml": "opensrm-ta0m",
     "opensrm/spec/v2/examples/services/api.yaml": "opensrm-1qy1",
     "opensrm/spec/v2/examples/service-manifest-full.yaml": "opensrm-1qy1",
-    "opensrm/spec/v2/examples/services/stream.yaml": "opensrm-47tt (re-pin: opensrm-xfxx)",
     "opensrm/spec/v2/examples/services/ai-gate.yaml": "opensrm-moq0",
 }
 
