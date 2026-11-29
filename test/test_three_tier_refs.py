@@ -8,7 +8,7 @@ Sources for every input and expected value, never the script:
   commits ``main`` is ahead of it; a ``refs`` override on workflow_dispatch.
 - GitHub's REST shapes, as read with ``gh api`` on 2026-11-29:
   ``GET /repos/{o}/{r}/releases`` gives objects with ``tag_name``, ``draft``,
-  ``prerelease``, ``published_at`` (ISO 8601, ``Z``); ``GET
+  ``prerelease``, ``published_at`` (ISO 8601, ``Z``; null for a draft); ``GET
   /repos/{o}/{r}/commits/{ref}`` gives ``sha``; ``GET
   /repos/{o}/{r}/compare/{base}...{head}`` gives ``ahead_by`` (commits head
   has that base lacks) and ``behind_by`` (the reverse). Real values
@@ -111,7 +111,7 @@ LATEST_CASES = [
     ([_release("v5.13.0", "2026-11-28T20:53:46Z"), _release("v5.13.1", "2026-11-29T08:34:42Z")], "v5.13.1"),
     ([_release("v6.0.0rc1", "2026-11-30T00:00:00Z", prerelease=True),
       _release("v5.13.1", "2026-11-29T08:34:42Z")], "v5.13.1"),
-    ([_release("v5.14.0", "2026-11-30T00:00:00Z", draft=True),
+    ([_release("v5.14.0", None, draft=True),
       _release("v5.13.1", "2026-11-29T08:34:42Z")], "v5.13.1"),
     # Newest by publication, not by version: a backport published last wins.
     ([_release("v5.13.1", "2026-11-29T08:34:42Z"), _release("v4.9.9", "2026-11-29T09:00:00Z")], "v4.9.9"),
@@ -128,7 +128,7 @@ def test_latest_is_the_newest_published_non_prerelease(listed, chosen, monkeypat
 @pytest.mark.parametrize("listed", [
     [],
     [_release("v1.0.0rc1", "2026-11-01T00:00:00Z", prerelease=True)],
-    [_release("v1.0.0", "2026-11-01T00:00:00Z", draft=True)],
+    [_release("v1.0.0", None, draft=True)],
 ])
 def test_no_published_release_is_refused_not_defaulted(listed, api, capsys):
     api(releases={"core": listed})
