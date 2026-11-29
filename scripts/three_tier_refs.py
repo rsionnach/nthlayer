@@ -109,14 +109,15 @@ def latest_release(repo: str) -> str:
     return max(published, key=lambda r: r["published_at"])["tag_name"]
 
 
-def is_tag_or_branch(repo: str, ref: str) -> bool:
-    """True when *ref* is exactly a tag or branch name of *repo*. The
+def ref_kinds(repo: str, ref: str) -> list:
+    """Which of "tags" and "heads" of *repo* have *ref* as an exact name. The
     matching-refs endpoint matches by prefix, so the name is compared whole."""
-    for kind in ("tags", "heads"):
-        matches = gh(f"repos/{repo}/git/matching-refs/{kind}/{ref}")
-        if any(r["ref"] == f"refs/{kind}/{ref}" for r in matches):
-            return True
-    return False
+    return [
+        kind
+        for kind in ("tags", "heads")
+        if any(r["ref"] == f"refs/{kind}/{ref}"
+               for r in gh(f"repos/{repo}/git/matching-refs/{kind}/{ref}"))
+    ]
 
 
 def resolve(leg: str, components: list, overrides: dict) -> list:
@@ -128,8 +129,13 @@ def resolve(leg: str, components: list, overrides: dict) -> list:
         repo = REPOS[name]
         if name in overrides:
             ref, source = overrides[name], "override"
-            if not is_tag_or_branch(repo, ref):
+            kinds = ref_kinds(repo, ref)
+            if not kinds:
                 raise Refused(f"override {name}={ref}: not a tag or branch of {repo}")
+            if len(kinds) > 1:
+                # A bare name would resolve to whichever GitHub picks, and an
+                # override cannot say which: refs/ paths are refused above.
+                raise Refused(f"override {name}={ref}: both a tag and a branch of {repo}")
         elif leg == "main":
             ref, source = "main", "main"
         else:

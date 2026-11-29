@@ -52,6 +52,7 @@ BEHIND = {"common": 0, "core": 0, "workers": 0, "bench": 0}
 # workers (run 46273727570's override), and the branches main and feature/x_y.
 REAL_TAGS = {**{n: [t] for n, t in TAGS.items()}, "workers": [TAGS["workers"], "v4.3.0"]}
 REAL_HEADS = ["main", "feature/x_y"]
+# A name that is both a tag and a branch, in one test only (monkeypatched).
 
 
 def _release(tag, published, draft=False, prerelease=False):
@@ -245,6 +246,14 @@ def test_an_override_that_is_not_a_tag_or_branch_is_refused(component, ref, api,
                                    "--overrides", f"{component}={ref}"])
     assert code == 2 and out == ""
     assert f"override {component}={ref}: not a tag or branch" in err
+
+
+def test_an_override_that_is_both_a_tag_and_a_branch_is_refused(api, capsys, monkeypatch):
+    monkeypatch.setitem(REAL_TAGS, "core", [TAGS["core"], "feature/x_y"])
+    code, out, err = _run(capsys, ["--leg", "main", "--components", "core",
+                                   "--overrides", "core=feature/x_y"])
+    assert code == 2 and out == ""
+    assert "override core=feature/x_y: both a tag and a branch" in err
 
 
 def test_override_for_a_component_the_job_lacks_is_ignored(api, capsys):
