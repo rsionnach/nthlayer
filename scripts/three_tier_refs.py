@@ -12,6 +12,7 @@ Prints ``<component>=<40-hex SHA>`` lines (for ``$GITHUB_OUTPUT``) on stdout,
 and appends a table to ``$GITHUB_STEP_SUMMARY`` when that is set. Exit 0:
 resolved. Exit 2: refused, the reason on stderr (an unknown component, a ref
 that is not a plain ref, a repo with no published release, a gh failure).
+Exit 1: usage (a flag without its value, or an unknown flag).
 
 "Latest release" is the newest ``published_at`` among releases that are
 neither drafts nor prereleases (Rob's ruling, 2026-11-29). It is filtered here
@@ -133,19 +134,20 @@ def summary(leg: str, rows: list) -> str:
         f"| {n} | `{ref}` | {src} | `{sha[:12]}` | {ahead} | {off} |"
         for n, ref, src, sha, ahead, off in rows
     ]
-    behind = [n for n, _ref, _src, _sha, ahead, _off in rows if ahead]
+    main_ahead = [n for n, _ref, _src, _sha, ahead, _off in rows if ahead]
     off_main = [n for n, _ref, _src, _sha, _ahead, off in rows if off]
     lines.append("")
-    if behind:
+    if main_ahead:
         lines.append(
-            f"If this leg fails: main is ahead in {', '.join(behind)}, so a release may be owed."
+            f"If this leg fails: main is ahead in {', '.join(main_ahead)},"
+            " so a release may be owed."
         )
     if off_main:
         lines.append(
             f"If this leg fails: the ref of {', '.join(off_main)} has commits main lacks,"
             " so main's state says nothing about it."
         )
-    if not behind and not off_main:
+    if not main_ahead and not off_main:
         lines.append(
             "If this leg fails: no component's main is ahead of its ref,"
             " so this combination is broken."

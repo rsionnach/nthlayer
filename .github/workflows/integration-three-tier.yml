@@ -42,8 +42,8 @@
 #     harness can assert behaviour that is merged but not yet released).
 #   - `released` red, a ref off main: main's state says nothing about it.
 #   - `released` red, neither: the released combination is broken.
-# The "v1.0" this used to wait for is the components' first stable releases
-# (1.6.0, 2026-05-10), accepted by Rob 2026-11-29.
+# The `released` leg was deferred until the components had stable releases;
+# Rob ruled on 2026-11-29 that the 1.6.0 releases of 2026-05-10 were those.
 #
 # Trigger policy:
 #   - cron 04:00 UTC nightly: both legs
