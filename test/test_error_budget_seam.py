@@ -392,11 +392,12 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     missing_kinds = sorted(set(KIND_WITNESSES) - agreed_kinds)
     if missing_kinds:
         problems["request-ratio kinds whose witness is not written, read and of its kind"] = missing_kinds
-    if agreed_budgets != EXPECTED_AGREED_BUDGETS:
-        expected, got = (
-            {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
-            for pin in (EXPECTED_AGREED_BUDGETS, agreed_budgets)
-        )
+    # Compared flat, as (file, SLO) -> kind, so every difference has a name to report.
+    expected, got = (
+        {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
+        for pin in (EXPECTED_AGREED_BUDGETS, agreed_budgets)
+    )
+    if got != expected:
         problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
             "no_longer_agreed": sorted(expected.keys() - got.keys()),
             "newly_agreed": sorted((*key, got[key]) for key in got.keys() - expected.keys()),
