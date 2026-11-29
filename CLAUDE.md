@@ -251,7 +251,8 @@ examples, generator-specific scripts.
     `test/test_r5_provenance_checks.py`, on the runner's Python and on 3.9.
   - `three_tier_refs.py` — the commit each component is checked out at in
     one leg of `integration-three-tier.yml` (`main`, or `released`: the
-    latest published, non-prerelease release), with `refs` overrides; it
+    latest published, non-prerelease release), with `refs` overrides that
+    must name an existing tag or branch, never a SHA; it
     writes the tag, commit and how far main is ahead to the job summary
     (opensrm-1uth). Standard library and `gh`. Tests:
     `test/test_three_tier_refs.py`, on the runner's Python and on 3.9.

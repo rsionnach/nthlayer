@@ -23,7 +23,12 @@ so the rule stated is the rule run.
 ``refs`` input) and applies them on top of either leg. An override for a
 component the job does not check out is ignored, since one input feeds jobs
 with different component lists. The ref is passed to the API as a path
-segment, so it is checked character by character first.
+segment, so it is checked character by character first, and it must then be
+the exact name of a tag or a branch of that component's own repository: never
+a commit SHA or a ``refs/...`` path. GitHub serves a fork pull request's
+commits from the base repository, so an override that could name any commit
+could run a stranger's code in this job (CodeQL
+actions/cache-poisoning/poisonable-step; Rob's ruling, 2026-11-29).
 """
 
 from __future__ import annotations
@@ -61,7 +66,7 @@ def gh(path: str):
 
 
 def check_ref(ref: str) -> str:
-    if not ref or ref.startswith(("-", "/")) or ref.endswith("/") or ".." in ref:
+    if not ref or ref.startswith(("-", "/", "refs/")) or ref.endswith("/") or ".." in ref:
         raise Refused(f"not a plain ref: {ref!r}")
     bad = sorted(set(ref) - _REF_CHARS)
     if bad:
@@ -104,6 +109,16 @@ def latest_release(repo: str) -> str:
     return max(published, key=lambda r: r["published_at"])["tag_name"]
 
 
+def is_tag_or_branch(repo: str, ref: str) -> bool:
+    """True when *ref* is exactly a tag or branch name of *repo*. The
+    matching-refs endpoint matches by prefix, so the name is compared whole."""
+    for kind in ("tags", "heads"):
+        matches = gh(f"repos/{repo}/git/matching-refs/{kind}/{ref}")
+        if any(r["ref"] == f"refs/{kind}/{ref}" for r in matches):
+            return True
+    return False
+
+
 def resolve(leg: str, components: list, overrides: dict) -> list:
     """One row per component: (component, ref, how it was chosen, sha, main ahead by,
     commits the ref has that main lacks). The last is non-zero for a ref off main, such
@@ -113,6 +128,8 @@ def resolve(leg: str, components: list, overrides: dict) -> list:
         repo = REPOS[name]
         if name in overrides:
             ref, source = overrides[name], "override"
+            if not is_tag_or_branch(repo, ref):
+                raise Refused(f"override {name}={ref}: not a tag or branch of {repo}")
         elif leg == "main":
             ref, source = "main", "main"
         else:

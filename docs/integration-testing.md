@@ -400,4 +400,8 @@ two blockers it named, opensrm-saun.1.2 and saun.1.3, are closed).
   `if-no-files-found: ignore`).
 - Security: no GitHub event data flows into shell commands. The `refs`
   input reaches the resolver through an env var, and the resolver refuses
-  unknown components and anything but a plain ref.
+  unknown components and any ref that is not the exact name of a tag or
+  branch of that component's repo: never a commit SHA, since GitHub serves
+  a fork PR's commits from the base repo. setup-uv runs with
+  `enable-cache: false`, so no run leaves a cache for the next (CodeQL
+  actions/cache-poisoning, opensrm-1uth).

@@ -14,6 +14,12 @@ Sources for every input and expected value, never the script:
   has that base lacks) and ``behind_by`` (the reverse). Real values
   then: nthlayer-common v5.13.1 (2026-11-29T08:34:42Z) over v5.13.0
   (2026-11-28T20:53:46Z); nthlayer-workers v4.4.0 with main 21 ahead, 0 behind.
+- ``GET /repos/{o}/{r}/git/matching-refs/{tags|heads}/{name}`` gives a list
+  of ``{"ref": "refs/tags/...", ...}`` matching by PREFIX (read 2026-11-29:
+  ``tags/v4.3`` on nthlayer-workers lists ``refs/tags/v4.3.0``; an unknown
+  name gives ``[]``).
+- The CodeQL ruling of 2026-11-29: an override names an existing tag or
+  branch of the component's own repo, never a SHA or a ``refs/`` path.
 - GitHub Actions: ``$GITHUB_OUTPUT`` takes ``name=value`` lines;
   ``$GITHUB_STEP_SUMMARY`` takes Markdown, appended.
 
@@ -42,6 +48,10 @@ SHA_TAG = {r: c * 40 for r, c in (("common", "1"), ("core", "2"), ("workers", "3
 TAGS = {"common": "v5.13.1", "core": "v4.0.12", "workers": "v4.4.0", "bench": "v1.7.19"}
 AHEAD = {"common": 0, "core": 0, "workers": 21, "bench": 0}
 BEHIND = {"common": 0, "core": 0, "workers": 0, "bench": 0}
+# What each repo's matching-refs lists: its release tags plus v4.3.0 for
+# workers (run 46273727570's override), and the branches main and feature/x_y.
+REAL_TAGS = {**{n: [t] for n, t in TAGS.items()}, "workers": [TAGS["workers"], "v4.3.0"]}
+REAL_HEADS = ["main", "feature/x_y"]
 
 
 def _release(tag, published, draft=False, prerelease=False):
@@ -57,6 +67,10 @@ def _api(releases=None, calls=None):
             calls.append(path)
         repo, _, rest = path.partition("/nthlayer-")
         name, _, endpoint = rest.partition("/")
+        if endpoint.startswith("git/matching-refs/"):
+            kind, _, prefix = endpoint[len("git/matching-refs/"):].partition("/")
+            names = REAL_TAGS[name] if kind == "tags" else REAL_HEADS
+            return [{"ref": f"refs/{kind}/{n}"} for n in names if n.startswith(prefix)]
         if endpoint.startswith("releases"):
             return releases.get(name, [_release(TAGS[name], "2026-11-01T00:00:00Z")])
         if endpoint.startswith("commits/"):
@@ -208,6 +222,31 @@ def test_override_applies_on_top_of_either_leg(api, capsys):
         assert lines["core"] == (SHA_MAIN["core"] if leg == "main" else SHA_TAG["core"])
 
 
+def test_an_override_may_name_an_existing_branch(api, capsys):
+    code, out, _ = _run(capsys, ["--leg", "released", "--components", "core",
+                                 "--overrides", "core=feature/x_y"])
+    assert code == 0 and out == f"core={SHA_TAG['core']}\n"
+
+
+NOT_A_TAG_OR_BRANCH = [
+    # A commit SHA: GitHub serves a fork PR's commits from the base repo.
+    ("workers", "a" * 40),
+    ("workers", "f738d1b"),
+    # matching-refs matches by prefix: v4.3 lists v4.3.0 but is not a tag.
+    ("workers", "v4.3"),
+    ("core", "v9.9.9"),
+]
+
+
+@pytest.mark.parametrize(("component", "ref"), NOT_A_TAG_OR_BRANCH)
+def test_an_override_that_is_not_a_tag_or_branch_is_refused(component, ref, api, capsys):
+    assert len(NOT_A_TAG_OR_BRANCH) == 4
+    code, out, err = _run(capsys, ["--leg", "main", "--components", component,
+                                   "--overrides", f"{component}={ref}"])
+    assert code == 2 and out == ""
+    assert f"override {component}={ref}: not a tag or branch" in err
+
+
 def test_override_for_a_component_the_job_lacks_is_ignored(api, capsys):
     # The thresholds job has no bench; one workflow input feeds both jobs.
     code, out, _ = _run(capsys, ["--leg", "main", "--components", "common,core,workers",
@@ -228,12 +267,13 @@ REFUSED = [
     (["--leg", "main", "--components", "core", "--overrides", "core=-main"], "not a plain ref"),
     (["--leg", "main", "--components", "core", "--overrides", "core=main/"], "not a plain ref"),
     (["--leg", "main", "--components", "core", "--overrides", "core="], "not a plain ref"),
+    (["--leg", "main", "--components", "core", "--overrides", "core=refs/pull/5/head"], "not a plain ref"),
 ]
 
 
 @pytest.mark.parametrize(("argv", "reason"), REFUSED)
 def test_bad_input_is_refused_with_exit_2(argv, reason, api, capsys):
-    assert len(REFUSED) == 12
+    assert len(REFUSED) == 13
     code, out, err = _run(capsys, argv)
     assert code == 2 and out == ""
     assert reason in err

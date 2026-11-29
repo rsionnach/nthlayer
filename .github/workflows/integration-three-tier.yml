@@ -20,7 +20,12 @@
 # comment text reaches a shell). Its one input, `refs`, is typed by someone
 # with write access on workflow_dispatch; it reaches the resolver through an
 # env var, never through ${{ }} in a shell line, and the resolver refuses any
-# component name it does not know and any ref that is not a plain ref.
+# component name it does not know and any ref that is not the exact name of a
+# tag or branch of that component's own repo. Never a commit SHA: GitHub
+# serves a fork PR's commits from the base repo, so a SHA could run a
+# stranger's code here. And no build cache (setup-uv `enable-cache: false`),
+# so nothing a run checks out can poison a later run (CodeQL
+# actions/cache-poisoning; Rob's ruling 2026-11-29, opensrm-1uth).
 #
 # Two legs per job (opensrm-1uth, Rob's ruling 2026-11-29). Each job runs
 # twice, side by side, with fail-fast off so one leg never cancels the other:
@@ -124,6 +129,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
 
       - name: Install jq (assertion helper uses it)
         run: sudo apt-get update -qq && sudo apt-get install -y jq
@@ -210,6 +217,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
 
       - name: Install jq (assertion helper uses it)
         run: sudo apt-get update -qq && sudo apt-get install -y jq
