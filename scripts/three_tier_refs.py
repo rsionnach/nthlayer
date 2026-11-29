@@ -134,7 +134,8 @@ def summary(leg: str, rows: list) -> str:
         f"| {n} | `{ref}` | {src} | `{sha[:12]}` | {ahead} | {off} |"
         for n, ref, src, sha, ahead, off in rows
     ]
-    main_ahead = [n for n, _ref, _src, _sha, ahead, _off in rows if ahead]
+    main_ahead = [n for n, _ref, src, _sha, ahead, _off in rows if ahead and src != "override"]
+    overridden = [n for n, _ref, src, _sha, _ahead, _off in rows if src == "override"]
     off_main = [n for n, _ref, _src, _sha, _ahead, off in rows if off]
     lines.append("")
     if main_ahead:
@@ -147,7 +148,12 @@ def summary(leg: str, rows: list) -> str:
             f"If this leg fails: the ref of {', '.join(off_main)} has commits main lacks,"
             " so main's state says nothing about it."
         )
-    if not main_ahead and not off_main:
+    if overridden:
+        lines.append(
+            f"If this leg fails: {', '.join(overridden)} was pinned by `refs`; an older ref can"
+            " predate what the harness (at this workflow's ref) asserts."
+        )
+    if not main_ahead and not off_main and not overridden:
         lines.append(
             "If this leg fails: no component's main is ahead of its ref,"
             " so this combination is broken."
