@@ -38,7 +38,6 @@ from __future__ import annotations
 import os
 import shutil
 import warnings
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -75,28 +74,116 @@ def _corpus_dirs(root: Path) -> tuple[Path, ...]:
     )
 
 # Exact, not a floor: a floor lets manifests leave the seam unseen.
-EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / workers 4.4.0
-# Budgets both sides agree on, counted per SLO, not per file: equal sets pass
-# when a change drops a budget from generate and measure at once (both classify
-# SLOs from the same parsed slo_type), and a file keeping one budget keeps the
-# file count. Counted per kind (the SLO's parsed slo_type), not in total: an
-# SLO that changes kind keeps the total (opensrm-q70i). A count has a limit:
-# two SLOs swapping kinds still pass. The counts were tallied on 2026-11-28
-# apart from this test: 33 from what the corpus file declares (the SLO's key,
-# name or indicator type), 14 legacy SLOs from the service-type template that
-# nthlayer-common ships (they are not in the corpus file), and 4 OpenSLO v2
-# SLOs with no declared type, where the pin records the kind common infers
-# from the name or the query (api-full-v2's two, worker.yaml's two).
-# Latency was 15 until common 5.12.1 read legacy
-# indicators[].threshold_ms (opensrm-s7b1, wo62.4.24), which gave six legacy
-# latency SLOs a budget (opensrm-x7y2). The spec's services/worker.yaml joined
-# the corpus with one availability and one latency budget when its SLOs
-# gained indicators (opensrm-n5rq, opensrm-r8cs). services/stream.yaml will
-# change these per-kind counts when it loads (opensrm-xfxx).
-EXPECTED_AGREED_BUDGETS = {"availability": 28, "latency": 22, "error_rate": 1}
-# The kind an agreed budget is counted under when no SLO of the manifest has
-# its selector. Never expected: it fails the comparison instead of vanishing.
-_UNOWNED = "<no SLO>"
+EXPECTED_WITH_BUDGET = 25  # 2026-11-29, common 5.13.1 / generate 4.2.0 / workers 4.4.0
+# Every budget both sides agree on, as corpus file -> {SLO name: kind}, where
+# the kind is the SLO's parsed slo_type. Named, not counted: a total passes
+# when an SLO changes kind, and a count per kind passes when two SLOs swap
+# kinds (opensrm-q70i, opensrm-n2xc). Equal sets alone would also pass when a
+# change drops a budget from generate and measure at once, since both classify
+# SLOs from the same parsed slo_type. Each kind below was read from where it
+# is declared, apart from this test: the corpus file, or the service-type
+# template nthlayer-common ships (manifest/legacy_templates/) for the SLOs a
+# legacy file takes from its template. The exception is the last group, which
+# declares no kind and records the one nthlayer-common infers. Edit this pin
+# when a corpus example gains, loses or retypes an SLO.
+EXPECTED_AGREED_BUDGETS = {
+    # srm/v1: the SLO's key is its kind.
+    "nthlayer-generate/examples/opensrm/ai-gate.reliability.yaml": {"availability": "availability"},
+    "nthlayer-generate/examples/opensrm/api-basic.reliability.yaml": {
+        "availability": "availability",
+    },
+    "nthlayer-generate/examples/opensrm/api-critical.reliability.yaml": {
+        "availability": "availability",
+    },
+    "nthlayer-generate/examples/opensrm/batch.reliability.yaml": {"availability": "availability"},
+    "nthlayer-generate/examples/opensrm/stream.reliability.yaml": {"availability": "availability"},
+    "nthlayer-generate/examples/opensrm/worker.reliability.yaml": {"availability": "availability"},
+    # Legacy and nthlayer.dev/v1: the SLO's indicator type, declared in the file or, for an
+    # SLO the file leaves to its service-type template, in that template.
+    "nthlayer-generate/examples/services/admin-dashboard-api.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/analytics-pipeline.yaml": {
+        "success-rate": "availability",
+        "freshness-p95": "latency",
+        "data-quality": "availability",
+    },
+    "nthlayer-generate/examples/services/analytics-stream.yaml": {
+        "processing-availability": "availability",
+        "event-latency-p99": "latency",
+    },
+    "nthlayer-generate/examples/services/api-minimal.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/auth-api.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "token-generation-latency": "latency",
+    },
+    "nthlayer-generate/examples/services/batch-reports.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "report-success-rate": "availability",
+    },
+    "nthlayer-generate/examples/services/checkout-service.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "latency-p99": "latency",
+    },
+    "nthlayer-generate/examples/services/email-worker.yaml": {"success-rate": "availability"},
+    "nthlayer-generate/examples/services/identity-service.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "latency-p99": "latency",
+    },
+    "nthlayer-generate/examples/services/mobile-api.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "latency-p99": "latency",
+        "auth-success-rate": "availability",
+    },
+    "nthlayer-generate/examples/services/notification-service.yaml": {
+        "job-success-rate": "availability",
+        "processing-time-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/notification-worker.yaml": {
+        "delivery-success": "availability",
+        "processing-latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/payment-api-pagerduty-demo.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/payment-api-with-deps.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/payment-api-with-envs.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+    },
+    "nthlayer-generate/examples/services/payment-api.yaml": {
+        "availability": "availability",
+        "latency-p95": "latency",
+        "latency-p99": "latency",
+    },
+    "nthlayer-generate/examples/services/search-api.yaml": {
+        "search-availability": "availability",
+        "search-latency-p95": "latency",
+    },
+    # OpenSLO v2 SLOs declare no type: these four record the kind nthlayer-common infers
+    # (from the SLO's name, or "duration" in its query). Recorded, not proven.
+    "opensrm/spec/v2/examples/migration/api-full-v2.yaml": {
+        "payment-api-availability": "availability",
+        "payment-api-error-rate": "error_rate",
+    },
+    "opensrm/spec/v2/examples/services/worker.yaml": {
+        "reconciliation-success-rate": "availability",
+        "reconciliation-processing-time": "latency",
+    },
+}
 
 # Budgets measure asks for and generate's guard deliberately does not write
 # (generate recording_rules `_budget_skip_reason`: no budget is better than a
@@ -134,6 +221,7 @@ KIND_WITNESSES = {
 # (opensrm-r8cs). Only the file names are asserted; the reasons are notes.
 _NO_SLOS = "declares no SLOs"
 _THRESHOLDS_ONLY = "declares judgment thresholds only, no SLOs"
+_NOT_A_RATIO = "its SLOs are threshold metrics, not request ratios: no error budget"
 EXPECTED_NO_BUDGET = {
     "opensrm/spec/v2/examples/judgment-thresholds/all-five-types.yaml": _THRESHOLDS_ONLY,
     "opensrm/spec/v2/examples/judgment-thresholds/calibration-both-bounds.yaml": _THRESHOLDS_ONLY,
@@ -143,6 +231,9 @@ EXPECTED_NO_BUDGET = {
     "opensrm/spec/v2/examples/services/ai-gate-without-judgment-slos.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/batch.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/database.yaml": _NO_SLOS,
+    # Consumer lag and throughput. Rejected until nthlayer-common 5.13.1 could
+    # type them (opensrm-47tt, opensrm-xfxx).
+    "opensrm/spec/v2/examples/services/stream.yaml": _NOT_A_RATIO,
 }
 
 _TEMPLATE = "template or fragment, not a service manifest"
@@ -165,7 +256,6 @@ EXPECTED_REJECTED = {
     "opensrm/spec/v2/examples/x-service-type.yaml": "opensrm-ta0m",
     "opensrm/spec/v2/examples/services/api.yaml": "opensrm-1qy1",
     "opensrm/spec/v2/examples/service-manifest-full.yaml": "opensrm-1qy1",
-    "opensrm/spec/v2/examples/services/stream.yaml": "opensrm-47tt (re-pin: opensrm-xfxx)",
     "opensrm/spec/v2/examples/services/ai-gate.yaml": "opensrm-moq0",
 }
 
@@ -223,7 +313,7 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     rejected = set()
     read_not_written: set[tuple[str, str]] = set()
     agreed_kinds: set[str] = set()
-    agreed_budgets: Counter[str] = Counter()
+    agreed_budgets: dict[str, dict[str, str]] = {}
     problems: dict[str, object] = {}
     root = _root()
     for i, path in enumerate(_corpus(root)):
@@ -247,7 +337,11 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
         slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
         kind_of = {_selector(manifest, name): kind for name, kind in slo_types.items()}
         agreed = written & read
-        agreed_budgets.update(kind_of.get(selector, _UNOWNED) for selector in agreed)
+        agreed_here = {
+            name: kind for name, kind in slo_types.items() if _selector(manifest, name) in agreed
+        }
+        if agreed_here:
+            agreed_budgets[rel] = agreed_here
         ownerless = agreed - set(kind_of)
         if ownerless:
             problems[f"{rel} agreed budgets that no SLO of the file owns"] = sorted(ownerless)
@@ -301,10 +395,22 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     missing_kinds = sorted(set(KIND_WITNESSES) - agreed_kinds)
     if missing_kinds:
         problems["request-ratio kinds whose witness is not written, read and of its kind"] = missing_kinds
-    if dict(agreed_budgets) != EXPECTED_AGREED_BUDGETS:
-        problems["EXPECTED_AGREED_BUDGETS (budgets written and read, counted per SLO, by kind)"] = {
-            "expected": EXPECTED_AGREED_BUDGETS,
-            "got": dict(sorted(agreed_budgets.items())),
+    # Compared flat, as (file, SLO) -> kind, so every difference has a name to report.
+    expected, got = (
+        {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
+        for pin in (EXPECTED_AGREED_BUDGETS, agreed_budgets)
+    )
+    if got != expected:
+        problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
+            "no_longer_agreed": sorted(expected.keys() - got.keys()),
+            "newly_agreed (file, SLO, kind)": sorted(
+                (*key, got[key]) for key in got.keys() - expected.keys()
+            ),
+            "kind_changed (file, SLO, expected, got)": sorted(
+                (*key, expected[key], got[key])
+                for key in expected.keys() & got.keys()
+                if expected[key] != got[key]
+            ),
         }
     if len(with_budget) != EXPECTED_WITH_BUDGET:
         problems[f"EXPECTED_WITH_BUDGET is {EXPECTED_WITH_BUDGET}, got {len(with_budget)}"] = (
