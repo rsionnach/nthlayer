@@ -174,6 +174,20 @@ def test_summary_names_a_ref_off_main_instead_of_calling_it_broken(capsys, monke
     assert "this combination is broken" not in text
 
 
+def test_an_overridden_component_is_not_read_as_a_release_owed(api, capsys, monkeypatch, tmp_path):
+    """Run 46273727570 (refs=workers=v4.3.0): main is ahead of the pinned tag,
+    but the leg failed because 4.3.0 predates a flag the harness passes."""
+    summary = tmp_path / "summary.md"
+    _run(capsys, ["--leg", "released", "--components", "common,workers",
+                  "--overrides", "workers=v4.3.0"],
+         env={"GITHUB_STEP_SUMMARY": str(summary)}, monkeypatch=monkeypatch)
+    text = summary.read_text()
+    assert "| workers | `v4.3.0` | override |" in text
+    assert "workers was pinned by `refs`" in text
+    assert "so a release may be owed" not in text
+    assert "this combination is broken" not in text
+
+
 def test_main_leg_reports_zero_ahead_from_the_api(capsys, monkeypatch):
     calls = []
     monkeypatch.setattr(refs, "gh", _api(calls=calls))

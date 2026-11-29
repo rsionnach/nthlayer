@@ -362,8 +362,9 @@ produces empty stdout.
 
 Teardown trap (EXIT/INT/TERM): kills workers → core → fake-service
 in order; runs `docker compose down --remove-orphans`; on failure
-moves work dir to `/tmp/three-tier-debug-$(date +%s)` and prints
-known-blocker guidance.
+moves work dir to `/tmp/three-tier-debug-$(date +%s)`, and prints the
+caller's `tt_known_blockers` text if it defines one (none does now: the
+two blockers it named, opensrm-saun.1.2 and saun.1.3, are closed).
 
 ## `.github/workflows/integration-three-tier.yml`
 
@@ -386,7 +387,10 @@ known-blocker guidance.
   component's main ahead of its tag (the job summary's table says how
   far) means a release may be owed; with a tag off main (commits main
   lacks, the table's last column), main says nothing about that
-  component; with neither, the released combination is broken.
+  component; with neither, the released combination is broken. A
+  component pinned by `refs` gets its own line: the harness stays at the
+  workflow's ref, so an older release can fail on something it predates
+  (workers 4.3.0 rejects the harness's `--retrospective-quiet-minutes`).
 - Installs: `uv` via `astral-sh/setup-uv@v7`; `jq` via apt.
   fake-service's deps (nthlayer-common's otel extra, prometheus-client)
   come from `uv run` against the nthlayer-common checkout.
@@ -397,15 +401,3 @@ known-blocker guidance.
 - Security: no GitHub event data flows into shell commands. The `refs`
   input reaches the resolver through an env var, and the resolver refuses
   unknown components and anything but a plain ref.
-
-## Known blockers (auto-failure expected until closed)
-
-<!-- Drop when opensrm-saun.1.2 and opensrm-saun.1.3 close. -->
-
-- `opensrm-saun.1.2` — CloudEvents envelope contract mismatch:
-  respond verdicts rejected by core (HTTP 422 missing_fields).
-  Symptom: test reaches "Wait for respond → triage verdict" and
-  times out.
-- `opensrm-saun.1.3` — AttributeError in RemediationAgent on
-  canned-LLM responses. Worker keeps running but remediation hits
-  the degraded path.

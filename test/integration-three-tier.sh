@@ -83,29 +83,6 @@ tt_info() { info "$@"; }
 tt_fail() { fail "$@"; }
 tt_pass() { pass "$@"; }
 
-# Known-blockers hook — printed by teardown_three_tier_stack on failure.
-# Keeps the nightly CI failure informative while specific dependency
-# bugs are open; drop this function once both are closed.
-tt_known_blockers() {
-    cat <<'KNOWN_BLOCKERS'
-
-Known dependency bugs that block this test from passing (as of 2026-05-02):
-
-  • opensrm-saun.1.2 — CloudEvents envelope contract mismatch between
-    respond and core. Respond verdicts get rejected with HTTP 422
-    missing_fields. Symptom: timeout at "Wait for respond → triage verdict".
-
-  • opensrm-saun.1.3 — AttributeError in RemediationAgent on canned-LLM
-    responses. Caught by broad except so the worker keeps running, but
-    remediation hits the degraded path.
-
-If your run reached the respond step and timed out there, you are seeing
-opensrm-saun.1.2. If the test was passing recently and now fails for a
-different reason, check the preserved workers.log first. Both follow-up
-beads link to opensrm-saun.1 in the Dolt DB.
-KNOWN_BLOCKERS
-}
-
 # Source the shared boot/teardown library (opensrm-saun.2.1).
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
