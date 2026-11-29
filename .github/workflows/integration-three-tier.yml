@@ -34,12 +34,14 @@
 #     pass --frozen, so in this leg each runs its released code against the
 #     latest RELEASED common, not the common its own lockfile names.
 # The harness itself (this repo) is at the workflow's own ref in both legs.
-# The `released` leg writes a table to the job summary: per component, the
-# tag, its commit, and how many commits main is ahead of it. Reading a red:
+# Each leg writes a table to the job summary: per component, the ref, its
+# commit, how many commits main is ahead of it, and how many it has that main
+# lacks (a release tagged off main). Reading a red:
 #   - `main` red: a break on main; nothing released is affected yet.
 #   - `released` red, a component's main ahead: a release may be owed (the
 #     harness can assert behaviour that is merged but not yet released).
-#   - `released` red, nothing ahead: the released combination is broken.
+#   - `released` red, a ref off main: main's state says nothing about it.
+#   - `released` red, neither: the released combination is broken.
 # The "v1.0" this used to wait for is the components' first stable releases
 # (1.6.0, 2026-05-10), accepted by Rob 2026-11-29.
 #

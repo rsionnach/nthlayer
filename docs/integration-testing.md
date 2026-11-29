@@ -384,8 +384,9 @@ known-blocker guidance.
   components in both legs.
 - Reading a red: `main` red is a break on main. `released` red with a
   component's main ahead of its tag (the job summary's table says how
-  far) means a release may be owed; `released` red with nothing ahead
-  means the released combination is broken.
+  far) means a release may be owed; with a tag off main (commits main
+  lacks, the table's last column), main says nothing about that
+  component; with neither, the released combination is broken.
 - Installs: `uv` via `astral-sh/setup-uv@v7`; `jq` via apt.
   fake-service's deps (nthlayer-common's otel extra, prometheus-client)
   come from `uv run` against the nthlayer-common checkout.

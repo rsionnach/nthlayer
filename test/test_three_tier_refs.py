@@ -10,9 +10,10 @@ Sources for every input and expected value, never the script:
   ``GET /repos/{o}/{r}/releases`` gives objects with ``tag_name``, ``draft``,
   ``prerelease``, ``published_at`` (ISO 8601, ``Z``); ``GET
   /repos/{o}/{r}/commits/{ref}`` gives ``sha``; ``GET
-  /repos/{o}/{r}/compare/{base}...{head}`` gives ``ahead_by``. Real values
+  /repos/{o}/{r}/compare/{base}...{head}`` gives ``ahead_by`` (commits head
+  has that base lacks) and ``behind_by`` (the reverse). Real values
   then: nthlayer-common v5.13.1 (2026-11-29T08:34:42Z) over v5.13.0
-  (2026-11-28T20:53:46Z); nthlayer-workers v4.4.0 with main 21 ahead.
+  (2026-11-28T20:53:46Z); nthlayer-workers v4.4.0 with main 21 ahead, 0 behind.
 - GitHub Actions: ``$GITHUB_OUTPUT`` takes ``name=value`` lines;
   ``$GITHUB_STEP_SUMMARY`` takes Markdown, appended.
 
@@ -40,6 +41,7 @@ SHA_MAIN = {r: c * 40 for r, c in (("common", "a"), ("core", "b"), ("workers", "
 SHA_TAG = {r: c * 40 for r, c in (("common", "1"), ("core", "2"), ("workers", "3"), ("bench", "4"))}
 TAGS = {"common": "v5.13.1", "core": "v4.0.12", "workers": "v4.4.0", "bench": "v1.7.19"}
 AHEAD = {"common": 0, "core": 0, "workers": 21, "bench": 0}
+BEHIND = {"common": 0, "core": 0, "workers": 0, "bench": 0}
 
 
 def _release(tag, published, draft=False, prerelease=False):
@@ -62,7 +64,9 @@ def _api(releases=None, calls=None):
             return {"sha": SHA_MAIN[name] if ref == "main" else SHA_TAG[name]}
         if endpoint.startswith("compare/"):
             base = endpoint.split("/", 1)[1].split("...")[0]
-            return {"ahead_by": 0 if base == SHA_MAIN[name] else AHEAD[name]}
+            on_main = base == SHA_MAIN[name]
+            return {"ahead_by": 0 if on_main else AHEAD[name],
+                    "behind_by": 0 if on_main else BEHIND[name]}
         raise AssertionError(f"unexpected gh api {path}")
 
     return fake
@@ -143,8 +147,8 @@ def test_released_summary_names_tag_commit_and_main_ahead(api, capsys, monkeypat
     assert code == 0
     text = summary.read_text()
     assert text.startswith("earlier step\n")  # appended, not overwritten
-    assert f"| common | `v5.13.1` | latest release | `{SHA_TAG['common'][:12]}` | 0 |" in text
-    assert f"| workers | `v4.4.0` | latest release | `{SHA_TAG['workers'][:12]}` | 21 |" in text
+    assert f"| common | `v5.13.1` | latest release | `{SHA_TAG['common'][:12]}` | 0 | 0 |" in text
+    assert f"| workers | `v4.4.0` | latest release | `{SHA_TAG['workers'][:12]}` | 21 | 0 |" in text
     assert "main is ahead in workers, so a release may be owed" in text
 
 
@@ -155,11 +159,26 @@ def test_summary_says_broken_combination_when_nothing_is_ahead(api, capsys, monk
     assert "this combination is broken" in summary.read_text()
 
 
+def test_summary_names_a_ref_off_main_instead_of_calling_it_broken(capsys, monkeypatch, tmp_path):
+    """A release tagged on a hotfix branch: main is 0 ahead but the tag has
+    commits main lacks (compare ahead_by 0, behind_by 2)."""
+    monkeypatch.setitem(AHEAD, "core", 0)
+    monkeypatch.setitem(BEHIND, "core", 2)
+    monkeypatch.setattr(refs, "gh", _api())
+    summary = tmp_path / "summary.md"
+    _run(capsys, ["--leg", "released", "--components", "common,core"],
+         env={"GITHUB_STEP_SUMMARY": str(summary)}, monkeypatch=monkeypatch)
+    text = summary.read_text()
+    assert f"| core | `v4.0.12` | latest release | `{SHA_TAG['core'][:12]}` | 0 | 2 |" in text
+    assert "the ref of core has commits main lacks" in text
+    assert "this combination is broken" not in text
+
+
 def test_main_leg_reports_zero_ahead_from_the_api(capsys, monkeypatch):
     calls = []
     monkeypatch.setattr(refs, "gh", _api(calls=calls))
     rows = refs.resolve("main", ["workers"], {})
-    assert rows == [("workers", "main", "main", SHA_MAIN["workers"], 0)]
+    assert rows == [("workers", "main", "main", SHA_MAIN["workers"], 0, 0)]
     assert f"repos/rsionnach/nthlayer-workers/compare/{SHA_MAIN['workers']}...main" in calls
 
 
@@ -234,7 +253,7 @@ def test_the_script_runs_as_a_program(tmp_path):
     stub.write_text(
         "#!/bin/sh\ncase \"$2\" in\n"
         "  */commits/*) echo '{\"sha\": \"" + "e" * 40 + "\"}' ;;\n"
-        "  */compare/*) echo '{\"ahead_by\": 0}' ;;\n"
+        "  */compare/*) echo '{\"ahead_by\": 0, \"behind_by\": 0}' ;;\n"
         "esac\n"
     )
     stub.chmod(0o755)

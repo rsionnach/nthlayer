@@ -104,7 +104,9 @@ def latest_release(repo: str) -> str:
 
 
 def resolve(leg: str, components: list, overrides: dict) -> list:
-    """One row per component: (component, ref, how it was chosen, sha, main ahead by)."""
+    """One row per component: (component, ref, how it was chosen, sha, main ahead by,
+    commits the ref has that main lacks). The last is non-zero for a ref off main, such
+    as a release tagged on a hotfix branch."""
     rows = []
     for name in components:
         repo = REPOS[name]
@@ -115,8 +117,8 @@ def resolve(leg: str, components: list, overrides: dict) -> list:
         else:
             ref, source = latest_release(repo), "latest release"
         sha = gh(f"repos/{repo}/commits/{ref}")["sha"]
-        ahead = gh(f"repos/{repo}/compare/{sha}...main")["ahead_by"]
-        rows.append((name, ref, source, sha, ahead))
+        compare = gh(f"repos/{repo}/compare/{sha}...main")
+        rows.append((name, ref, source, sha, compare["ahead_by"], compare["behind_by"]))
     return rows
 
 
@@ -124,19 +126,26 @@ def summary(leg: str, rows: list) -> str:
     lines = [
         f"### Component refs, `{leg}` leg",
         "",
-        "| component | ref | chosen by | commit | main ahead by |",
-        "|---|---|---|---|---|",
+        "| component | ref | chosen by | commit | main ahead by | not on main |",
+        "|---|---|---|---|---|---|",
     ]
     lines += [
-        f"| {n} | `{ref}` | {src} | `{sha[:12]}` | {ahead} |" for n, ref, src, sha, ahead in rows
+        f"| {n} | `{ref}` | {src} | `{sha[:12]}` | {ahead} | {off} |"
+        for n, ref, src, sha, ahead, off in rows
     ]
-    behind = [n for n, *_, ahead in rows if ahead]
+    behind = [n for n, _ref, _src, _sha, ahead, _off in rows if ahead]
+    off_main = [n for n, _ref, _src, _sha, _ahead, off in rows if off]
     lines.append("")
     if behind:
         lines.append(
             f"If this leg fails: main is ahead in {', '.join(behind)}, so a release may be owed."
         )
-    else:
+    if off_main:
+        lines.append(
+            f"If this leg fails: the ref of {', '.join(off_main)} has commits main lacks,"
+            " so main's state says nothing about it."
+        )
+    if not behind and not off_main:
         lines.append(
             "If this leg fails: no component's main is ahead of its ref,"
             " so this combination is broken."
@@ -163,7 +172,7 @@ def main(argv: list) -> int:
     except Refused as exc:
         print(f"three_tier_refs: {exc}", file=sys.stderr)
         return 2
-    for name, _ref, _src, sha, _ahead in rows:
+    for name, _ref, _src, sha, _ahead, _off in rows:
         print(f"{name}={sha}")
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
