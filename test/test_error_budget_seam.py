@@ -83,7 +83,8 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # SLOs from the same parsed slo_type. Each kind below was read from where it
 # is declared, apart from this test: the corpus file, or the service-type
 # template nthlayer-common ships (manifest/legacy_templates/) for the SLOs a
-# legacy file takes from its template. Edit this pin when a corpus example
+# legacy file takes from its template. The exception is the last group, which
+# declares no kind and records the one nthlayer-common infers. Edit this pin when a corpus example
 # gains, loses or retypes an SLO; services/stream.yaml will add entries when
 # it loads (opensrm-xfxx).
 EXPECTED_AGREED_BUDGETS = {
