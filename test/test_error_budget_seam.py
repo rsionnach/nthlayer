@@ -84,9 +84,9 @@ EXPECTED_WITH_BUDGET = 25  # 2026-11-27, common 5.12.3 / generate 4.1.0 / worker
 # is declared, apart from this test: the corpus file, or the service-type
 # template nthlayer-common ships (manifest/legacy_templates/) for the SLOs a
 # legacy file takes from its template. The exception is the last group, which
-# declares no kind and records the one nthlayer-common infers. Edit this pin when a corpus example
-# gains, loses or retypes an SLO; services/stream.yaml will add entries when
-# it loads (opensrm-xfxx).
+# declares no kind and records the one nthlayer-common infers. Edit this pin
+# when a corpus example gains, loses or retypes an SLO; services/stream.yaml
+# will add entries when it loads (opensrm-xfxx).
 EXPECTED_AGREED_BUDGETS = {
     # srm/v1: the SLO's key is its kind.
     "nthlayer-generate/examples/opensrm/ai-gate.reliability.yaml": {"availability": "availability"},
@@ -401,7 +401,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     if got != expected:
         problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
             "no_longer_agreed": sorted(expected.keys() - got.keys()),
-            "newly_agreed": sorted((*key, got[key]) for key in got.keys() - expected.keys()),
+            "newly_agreed (file, SLO, kind)": sorted(
+                (*key, got[key]) for key in got.keys() - expected.keys()
+            ),
             "kind_changed (file, SLO, expected, got)": sorted(
                 (*key, expected[key], got[key])
                 for key in expected.keys() & got.keys()
