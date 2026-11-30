@@ -815,3 +815,37 @@ def test_a_round_record_naming_one_lens_two_ways_is_refused():
     record = _round_record("fx-round-two-names", trail, [])
     with pytest.raises(r5_baseline.RecordError, match="fewer schema lenses"):
         r5_baseline.analyse_record(record)
+
+
+# Round 0 (opensrm-6kqs.20). Its R5-R33 hits sit under lenses.provenance with
+# model null (spec section 6 v1.16; cúramóir's gate/rounds.py writes
+# {"model": None, "status": ..., "findings": [...]}), but no reviewer ran:
+# the entry is not a review and no model step. The event is the shape
+# r5_record's docstring gives r5-supervise to log; each step is cúramóir's
+# PREFLIGHT_STEP_KEYS.
+def _round0(findings: list) -> dict:
+    return {"event": "round0_completed", "head": "a" * 40,
+            "steps": [{"name": "suite", "argv": ["pytest", "-q"], "exit": 0, "duration_s": 0,
+                       "output_tail": "", "output_bytes": 0}],
+            "checks": {"available": True}, "findings": findings,
+            "verdict": "PREFLIGHT_FAILED" if findings else "ok"}
+
+
+def test_round_0_s_provenance_entry_is_not_a_review():
+    hit = {"lens": "provenance", "severity": "CRITICAL", "path": "tests/test_x.py",
+           "start_line": 1, "end_line": 1, "claim": "pytestmark skips the whole module",
+           "evidence": "line 1", "fingerprint": "b" * 16, "verification_level": "script"}
+    stopped = _round_record("fx-round0-stopped", [_round0([hit])], [])
+    assert stopped["rounds"][0]["lenses"]["provenance"]["findings"] == [hit]
+    row = r5_baseline.analyse_record(stopped)
+    assert (row["lenses"], row["sequential_steps"]) == ({}, 0)
+
+    trail = [_round0([]), {"event": "pass_started", "pass": "correctness"},
+             *_review("correctness"),
+             {"event": "pass_completed", "pass": "correctness", "fix_iterations": 0}]
+    passed = _round_record("fx-round0-passed", trail,
+                           [{"name": "correctness", "findings_count_initial": 0, "fix_iterations": 0}])
+    assert [r["kind"] for r in passed["rounds"]] == ["preflight", "review"]
+    row = r5_baseline.analyse_record(passed)
+    assert set(row["lenses"]) == {"correctness"}
+    assert (row["lenses"]["correctness"]["reviews"], row["sequential_steps"]) == (1, 1)

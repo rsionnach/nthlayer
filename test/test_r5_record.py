@@ -11,6 +11,10 @@ Two sources fix every input and expected value here, never the script:
   findings_received and reviewer_unavailable; Step 5 fixes_applied; Step 7
   commit_made; Step 8 pass_completed; advisory passes).
 
+Round 0's shape (opensrm-6kqs.20) is cúramóir's, which owns it: section 6
+v1.16 and cúramóir's gate/record.py and gate/rounds.py, quoted where the
+round 0 tests start.
+
 The field rules the script applies (opensrm-6kqs.4; the stall and refusal
 rules are opensrm-6kqs.14's) are named where they set an expected value:
 measured fields null when unmeasured, duration from timestamps; top-level
@@ -422,11 +426,11 @@ REFUSAL_CASES = {
     "table_row_after_cutoff": lambda: _after_cutoff([]),
     "table_row_unmatched": lambda: full_gate(),
     # opensrm-6kqs.5: round 0's event, as r5_record's docstring defines it.
-    "bad_preflight_event": lambda: _gate_after(round0(results={"lint": {"ok": "yes"}})),
+    "bad_preflight_event": lambda: _gate_after(round0(checks={"available": "yes"})),
     "preflight_not_first": lambda: dict(full_gate(), audit_trail=full_gate()["audit_trail"] + [
         round0("11:00")]),
     "preflight_verdict_mismatch": lambda: _gate_after(round0(verdict="PREFLIGHT_FAILED")),
-    "round_after_preflight_failed": lambda: _gate_after(round0(suite_ok=False,
+    "round_after_preflight_failed": lambda: _gate_after(round0(suite_exit=1,
                                                                verdict="PREFLIGHT_FAILED")),
     # opensrm-6kqs.6: the verdict_recorded event (spec section 6 verdict).
     "bad_verdict_event": lambda: _gate_with(verdict_ev(tree="AB" * 20)),
@@ -1205,13 +1209,51 @@ def test_validate_checks_the_shape_of_a_record_whose_trail_no_longer_builds():
 # supervisor runs lint, the type check, the full suite and the provenance
 # mechanical checks; any failure ends the gate PREFLIGHT_FAILED with the tool
 # output in the record, and a check hit is a blocking provenance finding
-# that stops the gate before any model. The event is the one r5_record's
-# docstring defines (round0_completed); section 6 gives the round its kind,
+# that stops the gate before any model. Section 6 gives the round its kind,
 # "preflight", and the record its verdict state, "PREFLIGHT_FAILED".
+#
+# The round's shape (opensrm-6kqs.20, Rob's ruling of 2026-11-30: adopt
+# spec section 6 v1.16) comes from section 6's "Round record" paragraph and
+# its JSON example, and from cúramóir, which owns it: gate/rounds.py writes
+#   {"n", "kind": "preflight", "head", "started", "ended",
+#    "lenses": {"provenance": {"model": None, "status": "ok"|"UNAVAILABLE",
+#                              "findings": [...]}},
+#    "preflight": {"steps": [...]}}
+# and gate/record.py's _preflight checks each step: exactly PREFLIGHT_STEP_KEYS
+# (name, argv, exit, duration_s, output_tail, output_bytes); name non-empty
+# text; argv a non-empty list of strings; exit an int or None; duration_s a
+# finite number >= 0; output_tail text of at most PREFLIGHT_TAIL_CHARS = 4000;
+# output_bytes an int >= 0. The section 6 example step is
+# {"name": "suite", "argv": ["pytest", "-q"], "exit": 1, "duration_s": 0,
+#  "output_tail": "", "output_bytes": 0}.
+
+
+def step(name: str, argv: list, exit_: int | None = 0, duration_s: float = 1.5,
+         output_tail: str = "", output_bytes: int | None = None) -> dict:
+    """One round 0 step, cúramóir's PREFLIGHT_STEP_KEYS."""
+    return {"name": name, "argv": argv, "exit": exit_, "duration_s": duration_s,
+            "output_tail": output_tail,
+            "output_bytes": len(output_tail.encode()) if output_bytes is None else output_bytes}
 
 
 def round0(ts: str = "00:05", verdict: str = "ok", findings: list | None = None,
-           suite_ok: bool = True, **more) -> dict:
+           suite_exit: int | None = 0, available: bool = True, **more) -> dict:
+    """The round0_completed event r5-supervise logs from opensrm-6kqs.20 on."""
+    steps = [
+        step("lint", ["uvx", "ruff@0.15.15", "check", "test/"], 0, 0.75, "All checks passed!\n"),
+        step("suite", ["uv", "run", "pytest", "-q"], suite_exit, 12.25,
+             "3 passed\n" if suite_exit == 0 else "1 failed, 2 passed\n"),
+    ]
+    fields = {"head": HEAD0, "steps": steps, "checks": {"available": available},
+              "findings": findings or [], "verdict": verdict}
+    fields.update(more)
+    return ev(ts, "round0_completed", **fields)
+
+
+def round0_v1(ts: str = "00:05", verdict: str = "ok", findings: list | None = None,
+              suite_ok: bool = True, **more) -> dict:
+    """The round0_completed event of the archives from opensrm-6kqs.5 to
+    6kqs.20: results per tool, in r5_record's docstring of that time."""
     results = {
         "lint": {"ok": True, "command": "uvx ruff check src/ tests/", "output_tail": "All checks passed!"},
         "typecheck": {"ok": True, "command": None, "output_tail": None},
@@ -1223,6 +1265,12 @@ def round0(ts: str = "00:05", verdict: str = "ok", findings: list | None = None,
     fields = {"head": HEAD0, "results": results, "findings": findings or [], "verdict": verdict}
     fields.update(more)
     return ev(ts, "round0_completed", **fields)
+
+
+def hit() -> dict:
+    """An R5-R33 hit: a provenance Finding at verification level script."""
+    return dict(finding("provenance", "CRITICAL", "pytestmark applies skipif to the whole module"),
+                verification_level="script")
 
 
 def _gate_after(event: dict) -> dict:
@@ -1241,13 +1289,15 @@ def _stopped(event: dict) -> dict:
                   verdict_ev("00:06", state_, head=head + "0" * (40 - len(head)))], [])
 
 
-def test_a_clean_round_0_is_round_1_and_the_gate_follows():
-    out = r5_record.build(_gate_after(round0()))
-    first = out["rounds"][0]
-    assert (first["n"], first["kind"], first["head"], first["lenses"]) == (1, "preflight", HEAD0, {})
-    assert first["preflight"]["verdict"] == "ok"
-    assert set(first["preflight"]["results"]) == {"lint", "typecheck", "suite", "provenance_checks"}
-    assert "fix" not in first
+def test_a_clean_round_0_is_round_1_in_cúramóir_s_shape_and_the_gate_follows():
+    event = round0()
+    out = r5_record.build(_gate_after(event))
+    assert out["rounds"][0] == {
+        "n": 1, "kind": "preflight", "head": HEAD0,
+        "started": "2026-11-13T10:00:05+00:00", "ended": "2026-11-13T10:00:05+00:00",
+        "lenses": {"provenance": {"model": None, "status": "ok", "findings": []}},
+        "preflight": {"steps": event["steps"]},
+    }
     # The review rounds keep their order, one later.
     assert [r["kind"] for r in out["rounds"][1:]] == [
         r["kind"] for r in r5_record.build(full_gate())["rounds"]]
@@ -1262,41 +1312,172 @@ def test_round_0_s_started_defaults_to_its_event_and_takes_a_stated_start():
     assert out["started"] == "2026-11-13T10:00:01+00:00"
 
 
-def test_a_tool_failure_stops_the_gate_and_still_builds():
+def test_a_failed_step_stops_the_gate_and_its_output_is_the_record():
     """R5-R1: the record of a gate that stopped is the tool output."""
-    out = r5_record.build(_stopped(round0(suite_ok=False, verdict="PREFLIGHT_FAILED")))
+    out = r5_record.build(_stopped(round0(suite_exit=1, verdict="PREFLIGHT_FAILED")))
     assert [r["kind"] for r in out["rounds"]] == ["preflight"]
-    assert out["rounds"][0]["preflight"]["results"]["suite"]["output_tail"] == "1 failed, 2 passed"
+    suite = out["rounds"][0]["preflight"]["steps"][1]
+    assert (suite["name"], suite["exit"], suite["output_tail"]) == ("suite", 1, "1 failed, 2 passed\n")
+    assert out["rounds"][0]["lenses"]["provenance"]["status"] == "ok"
     assert out["head"] == HEAD0
+    assert out["verdict"]["state"] == "PREFLIGHT_FAILED"
     assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
 
 
-def test_a_check_hit_is_a_blocking_provenance_finding_and_stops_the_gate():
-    hit = dict(finding("provenance", "CRITICAL", "pytestmark applies skipif to the whole module"),
-               verification_level="script")
-    out = r5_record.build(_stopped(round0(findings=[hit], verdict="PREFLIGHT_FAILED")))
-    assert out["rounds"][0]["preflight"]["findings"] == [hit]
+def test_a_step_with_no_exit_is_a_failed_step():
+    """cúramóir: exit is None when the step was killed or never started."""
+    assert _refusal(_stopped(round0(suite_exit=None))) == "preflight_verdict_mismatch"
+    out = r5_record.build(_stopped(round0(suite_exit=None, verdict="PREFLIGHT_FAILED")))
+    assert out["rounds"][0]["preflight"]["steps"][1]["exit"] is None
     assert r5_record.validate(out)["valid"] is True
+
+
+def test_a_check_hit_is_a_provenance_finding_with_no_model_and_stops_the_gate():
+    """Section 6 v1.16: round 0's R5-R33 hits are findings under
+    lenses.provenance with model null."""
+    out = r5_record.build(_stopped(round0(findings=[hit()], verdict="PREFLIGHT_FAILED")))
+    assert out["rounds"][0]["lenses"] == {
+        "provenance": {"model": None, "status": "ok", "findings": [hit()]}}
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
+
+
+def _checks_hit() -> dict:
+    """A hit as r5_provenance_checks emits it (its to_finding): a section 6
+    Finding plus the ``check`` that fired."""
+    import r5_provenance_checks
+    return r5_provenance_checks.to_finding({
+        "check": "module_level_skip", "path": "tests/test_x.py", "start_line": 3,
+        "end_line": 3, "claim": "pytestmark applies skipif to the whole module",
+        "evidence": "line 3: pytestmark = pytest.mark.skipif(...)",
+        "fix": "skip the test, not the module"}, 0)
+
+
+def test_a_check_hit_keeps_section_6_s_finding_keys_in_the_round_and_all_in_the_trail():
+    """cúramóir's record.py keeps only FINDING_KEYS of a finding; the event
+    keeps what the checks logged."""
+    raw = _checks_hit()
+    assert raw["check"] == "module_level_skip"
+    rec = _stopped(round0(findings=[raw], verdict="PREFLIGHT_FAILED"))
+    out = r5_record.build(rec)
+    kept = out["rounds"][0]["lenses"]["provenance"]["findings"]
+    assert kept == [{k: v for k, v in raw.items() if k != "check"}]
+    assert out["audit_trail"][1]["findings"] == [raw]
+    assert r5_record.validate(out)["valid"] is True
+    out["rounds"][0]["lenses"]["provenance"]["findings"] = [raw]
+    assert any("keys outside section 6's Finding" in e for e in r5_record.validate(out)["errors"])
+
+
+def test_checks_that_could_not_run_are_unavailable_and_stop_the_gate():
+    """r5_provenance_checks exit 1: a check that cannot run is never passed;
+    cúramóir's writer marks the provenance entry UNAVAILABLE."""
+    out = r5_record.build(_stopped(round0(available=False, verdict="PREFLIGHT_FAILED")))
+    assert out["rounds"][0]["lenses"]["provenance"] == {
+        "model": None, "status": "UNAVAILABLE", "findings": []}
+    assert all(s["exit"] == 0 for s in out["rounds"][0]["preflight"]["steps"])
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
 
 
 @pytest.mark.parametrize("kwargs", [
     {"verdict": "PREFLIGHT_FAILED"},  # everything ok, yet failed
-    {"suite_ok": False},  # a tool failed, yet ok
-    {"findings": [dict(finding("provenance", "CRITICAL"), verification_level="script")]},
-], ids=["failed-when-ok", "ok-when-a-tool-failed", "ok-with-a-hit"])
-def test_a_verdict_that_contradicts_its_results_is_refused(kwargs):
+    {"suite_exit": 1},  # a step failed, yet ok
+    {"suite_exit": None},  # a step with no exit, yet ok
+    {"suite_exit": -9},  # killed by a signal, yet ok
+    {"findings": [hit()]},  # a check hit, yet ok
+    {"available": False},  # the checks could not run, yet ok
+], ids=["failed-when-ok", "ok-when-a-step-failed", "ok-when-a-step-has-no-exit",
+        "ok-when-a-step-was-killed", "ok-with-a-hit", "ok-when-checks-unavailable"])
+def test_a_verdict_that_contradicts_its_steps_checks_or_findings_is_refused(kwargs):
     assert _refusal(_gate_after(round0(**kwargs))) == "preflight_verdict_mismatch"
 
 
+# One case per rule of cúramóir's gate/record.py _preflight, each breaking the
+# lint step of an otherwise valid event.
+MALFORMED_STEPS = [
+    ("missing-key", lambda s: s.pop("output_bytes")),
+    ("extra-key", lambda s: s.update(command="uvx ruff check")),
+    ("name-empty", lambda s: s.update(name="")),
+    ("name-blank", lambda s: s.update(name="  ")),
+    ("name-not-text", lambda s: s.update(name=3)),
+    ("argv-empty", lambda s: s.update(argv=[])),
+    ("argv-a-string", lambda s: s.update(argv="uvx ruff check")),
+    ("argv-holds-a-number", lambda s: s.update(argv=["uvx", 3])),
+    ("exit-a-string", lambda s: s.update(exit="0")),
+    ("exit-a-float", lambda s: s.update(exit=0.0)),
+    ("exit-a-bool", lambda s: s.update(exit=False)),
+    ("duration-negative", lambda s: s.update(duration_s=-0.5)),
+    ("duration-infinite", lambda s: s.update(duration_s=float("inf"))),
+    ("duration-nan", lambda s: s.update(duration_s=float("nan"))),
+    ("duration-a-string", lambda s: s.update(duration_s="1.5")),
+    ("duration-a-bool", lambda s: s.update(duration_s=True)),
+    ("duration-null", lambda s: s.update(duration_s=None)),
+    ("tail-null", lambda s: s.update(output_tail=None)),
+    ("tail-over-4000", lambda s: s.update(output_tail="x" * 4001)),
+    ("bytes-negative", lambda s: s.update(output_bytes=-1)),
+    ("bytes-a-float", lambda s: s.update(output_bytes=1.0)),
+    ("bytes-a-bool", lambda s: s.update(output_bytes=True)),
+]
+
+
+def test_every_step_rule_has_a_malformed_case():
+    # A guard on the computed parametrize list below: 22 cases, written out.
+    assert len(MALFORMED_STEPS) >= 22
+    assert len({name for name, _ in MALFORMED_STEPS}) == len(MALFORMED_STEPS)
+
+
+@pytest.mark.parametrize("breaks", [b for _, b in MALFORMED_STEPS],
+                         ids=[name for name, _ in MALFORMED_STEPS])
+def test_a_malformed_step_is_refused(breaks):
+    event = round0()
+    breaks(event["steps"][0])
+    assert _refusal(_gate_after(event)) == "bad_preflight_event"
+
+
+def test_a_step_that_is_not_an_object_is_refused():
+    event = round0()
+    event["steps"][0] = ["lint"]
+    assert _refusal(_gate_after(event)) == "bad_preflight_event"
+
+
+def test_a_step_at_each_bound_builds():
+    """The edges cúramóir accepts: duration 0 (the section 6 example), an
+    integer duration, a 4000-character tail, zero bytes."""
+    event = round0()
+    event["steps"][0].update(duration_s=0, output_tail="x" * 4000, output_bytes=0)
+    out = r5_record.build(_gate_after(event))
+    assert out["rounds"][0]["preflight"]["steps"][0]["output_tail"] == "x" * 4000
+    assert r5_record.validate(out)["valid"] is True
+
+
 @pytest.mark.parametrize("more", [
-    {"results": {}},
-    {"results": {"suite": {"ok": True, "command": 3, "output_tail": None}}},
+    {"steps": []},
+    {"steps": "lint"},
+    {"checks": {"available": "yes"}},
+    {"checks": {"available": True, "ran": 3}},
+    {"checks": True},
     {"findings": "none"},
     {"findings": [finding("correctness", "CRITICAL")]},  # not a provenance finding
+    {"findings": [dict(finding("provenance", "BLOCKER"), verification_level="script")]},
     {"verdict": "CLEAN"},
-], ids=["no-results", "command-not-a-string", "findings-not-a-list", "wrong-lens", "bad-verdict"])
+], ids=["no-steps", "steps-not-a-list", "available-not-a-bool", "checks-extra-key",
+        "checks-not-an-object", "findings-not-a-list", "wrong-lens", "unknown-severity",
+        "bad-verdict"])
 def test_a_malformed_round_0_is_refused(more):
     assert _refusal(_gate_after(round0(**more))) == "bad_preflight_event"
+
+
+def test_an_event_without_checks_is_refused():
+    event = round0()
+    del event["checks"]
+    assert _refusal(_gate_after(event)) == "bad_preflight_event"
+
+
+def test_an_event_with_both_shapes_or_neither_is_refused():
+    both = round0()
+    both["results"] = round0_v1()["results"]
+    assert _refusal(_gate_after(both)) == "bad_preflight_event"
+    neither = round0()
+    del neither["steps"]
+    assert _refusal(_gate_after(neither)) == "bad_preflight_event"
 
 
 def test_round_0_after_a_dispatch_is_refused():
@@ -1311,93 +1492,128 @@ def test_a_second_round_0_is_refused():
     assert _refusal(g) == "preflight_not_first"
 
 
-def test_validate_holds_round_0_to_its_place_and_shape():
-    out = r5_record.build(_gate_after(round0()))
-    moved = copy.deepcopy(out)
-    moved["rounds"][0], moved["rounds"][1] = moved["rounds"][1], moved["rounds"][0]
-    moved["rounds"][0]["n"], moved["rounds"][1]["n"] = 1, 2
-    assert any("round 1 or absent" in e for e in r5_record.validate(moved)["errors"])
-    with_lens = copy.deepcopy(out)
-    with_lens["rounds"][0]["lenses"] = copy.deepcopy(out["rounds"][1]["lenses"])
-    assert any("dispatches no lens" in e for e in r5_record.validate(with_lens)["errors"])
-    bad = copy.deepcopy(out)
-    bad["rounds"][0]["preflight"]["verdict"] = "PREFLIGHT_FAILED"
-    assert any("preflight: verdict: PREFLIGHT_FAILED but" in e for e in r5_record.validate(bad)["errors"])
-    stray = copy.deepcopy(out)
-    stray["rounds"][1]["preflight"] = out["rounds"][0]["preflight"]
-    assert any("preflight object on a" in e for e in r5_record.validate(stray)["errors"])
-
-
-def test_validate_refuses_rounds_after_a_failed_round_0_and_a_contrary_verdict():
-    out = r5_record.build(_stopped(round0(suite_ok=False, verdict="PREFLIGHT_FAILED")))
-    extra = copy.deepcopy(out)
-    extra["rounds"].append(dict(r5_record.build(full_gate())["rounds"][0], n=2))
-    assert any("follow a PREFLIGHT_FAILED" in e for e in r5_record.validate(extra)["errors"])
-    contrary = copy.deepcopy(out)
-    contrary["verdict"]["state"] = "CLEAN"
-    assert any("verdict.state" in e for e in r5_record.validate(contrary)["errors"])
-
-
 def test_a_gate_with_no_round_0_is_unchanged():
     """Archives before bead 5 log no round0_completed: no preflight round."""
     assert all(r["kind"] != "preflight" for r in r5_record.build(full_gate())["rounds"])
 
 
-# ------------------------- round 0 rules from the provenance pass [6kqs.5]
+# ----------------- round 0 events logged before opensrm-6kqs.20 (results)
 #
-# Each fixture below pins one sentence of r5_record's docstring ("Round 0")
-# or of the nthlayer spec's v1.12 preflight paragraph (section 6), quoted in
-# its test, against a mutation that survived the first provenance pass.
+# Rob's ruling (2026-11-30): such an event derives the same lenses.provenance
+# entry (UNAVAILABLE when results.provenance_checks exists and is not ok,
+# else ok; findings as logged) and NO preflight object: nothing unmeasured is
+# invented. Its verdict is checked as before.
+
+
+def test_a_results_event_derives_the_lens_entry_and_no_preflight_object():
+    out = r5_record.build(_gate_after(round0_v1()))
+    assert out["rounds"][0] == {
+        "n": 1, "kind": "preflight", "head": HEAD0,
+        "started": "2026-11-13T10:00:05+00:00", "ended": "2026-11-13T10:00:05+00:00",
+        "lenses": {"provenance": {"model": None, "status": "ok", "findings": []}},
+    }
+    assert r5_record.validate(out)["valid"] is True
+
+
+def test_a_results_event_whose_checks_failed_is_unavailable_with_its_findings():
+    out = r5_record.build(_stopped(round0_v1(findings=[hit()], verdict="PREFLIGHT_FAILED")))
+    assert out["rounds"][0]["lenses"] == {
+        "provenance": {"model": None, "status": "UNAVAILABLE", "findings": [hit()]}}
+    assert "preflight" not in out["rounds"][0]
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
+
+
+def test_a_results_event_without_a_checks_result_is_ok():
+    event = round0_v1()
+    del event["results"]["provenance_checks"]
+    out = r5_record.build(_gate_after(event))
+    assert out["rounds"][0]["lenses"]["provenance"]["status"] == "ok"
+
+
+def test_a_results_event_whose_suite_failed_builds_a_round_that_shows_no_failure():
+    """The failed suite is in the event's verdict, not the round: the round
+    keeps no results, so the record's verdict carries it."""
+    out = r5_record.build(_stopped(round0_v1(suite_ok=False, verdict="PREFLIGHT_FAILED")))
+    assert out["rounds"][0]["lenses"]["provenance"] == {
+        "model": None, "status": "ok", "findings": []}
+    assert out["verdict"]["state"] == "PREFLIGHT_FAILED"
+    assert r5_record.round0_failed(out["rounds"][0]) is None
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"verdict": "PREFLIGHT_FAILED"},  # everything ok, yet failed
+    {"suite_ok": False},  # a tool failed, yet ok
+    {"findings": [hit()]},
+], ids=["failed-when-ok", "ok-when-a-tool-failed", "ok-with-a-hit"])
+def test_a_results_verdict_that_contradicts_its_results_is_refused(kwargs):
+    assert _refusal(_gate_after(round0_v1(**kwargs))) == "preflight_verdict_mismatch"
+
+
+@pytest.mark.parametrize("more", [
+    {"results": {}},
+    {"results": {"suite": {"ok": True, "command": 3, "output_tail": None}}},
+    {"results": {"suite": {"ok": True, "command": None, "output_tail": 3}}},
+    {"findings": "none"},
+    {"findings": [finding("correctness", "CRITICAL")]},  # not a provenance finding
+    {"verdict": "CLEAN"},
+], ids=["no-results", "command-not-a-string", "tail-not-a-string", "findings-not-a-list",
+        "wrong-lens", "bad-verdict"])
+def test_a_malformed_results_event_is_refused(more):
+    assert _refusal(_gate_after(round0_v1(**more))) == "bad_preflight_event"
 
 
 def test_a_finding_with_every_result_ok_is_still_a_failed_round_0():
     """Spec v1.12: "verdict is PREFLIGHT_FAILED exactly when a result is not
     ok or a check hit". Every result here is ok, yet a check hit, so a
     verdict of ok contradicts the findings clause alone."""
-    hit = dict(finding("provenance", "CRITICAL"), verification_level="script")
-    event = round0(findings=[hit])
+    event = round0_v1(findings=[hit()])
     event["results"]["provenance_checks"]["ok"] = True
     assert all(r["ok"] for r in event["results"].values())
     assert _refusal(_stopped(event)) == "preflight_verdict_mismatch"
     event["verdict"] = "PREFLIGHT_FAILED"
-    assert r5_record.build(_stopped(event))["rounds"][0]["preflight"]["verdict"] == \
-        "PREFLIGHT_FAILED"
+    out = r5_record.build(_stopped(event))
+    assert out["rounds"][0]["lenses"]["provenance"] == {
+        "model": None, "status": "ok", "findings": [hit()]}
 
 
-@pytest.mark.parametrize("after", [
-    ev("00:10", "fixes_applied", **{"pass": "correctness", "statuses": {}}),
-    ev("00:10", "fix_dispatched", **{"pass": "correctness"}),
-    received("00:10", "correctness", 1, []),
-    ev("00:10", "advisory_pass_completed", **{"pass": "clarity", "counts": {}, "findings": [],
-                                              "verdict": "SHIP IT"}),
-    ev("00:10", "reviewer_unavailable", **{"pass": "correctness", "iteration": 1}),
-], ids=["fixes_applied", "fix_dispatched", "findings_received", "advisory_pass_completed",
-        "reviewer_unavailable"])
-def test_no_round_of_any_kind_follows_a_failed_round_0(after):
+# ------------------------------- no round follows a failed round 0, either shape
+
+FAILED_ROUND0 = [
+    ("steps-suite", lambda: round0(suite_exit=1, verdict="PREFLIGHT_FAILED")),
+    ("steps-unavailable", lambda: round0(available=False, verdict="PREFLIGHT_FAILED")),
+    ("results-suite", lambda: round0_v1(suite_ok=False, verdict="PREFLIGHT_FAILED")),
+    ("results-hit", lambda: round0_v1(findings=[hit()], verdict="PREFLIGHT_FAILED")),
+]
+AFTER_ROUND0 = [
+    ("dispatch", lambda: ev("00:10", "reviewer_dispatched", **{"pass": "correctness", "iteration": 1})),
+    ("fixes_applied", lambda: ev("00:10", "fixes_applied", **{"pass": "correctness", "statuses": {}})),
+    ("fix_dispatched", lambda: ev("00:10", "fix_dispatched", **{"pass": "correctness"})),
+    ("findings_received", lambda: received("00:10", "correctness", 1, [])),
+    ("advisory_pass_completed", lambda: ev("00:10", "advisory_pass_completed", **{
+        "pass": "clarity", "counts": {}, "findings": [], "verdict": "SHIP IT"})),
+    ("reviewer_unavailable", lambda: ev("00:10", "reviewer_unavailable",
+                                        **{"pass": "correctness", "iteration": 1})),
+]
+
+
+def test_the_failed_round_0_cases_cover_both_shapes_and_every_round_opener():
+    # Guards on the computed parametrize lists below.
+    assert len(FAILED_ROUND0) >= 4 and len(AFTER_ROUND0) >= 6
+
+
+@pytest.mark.parametrize("make_round0", [m for _, m in FAILED_ROUND0],
+                         ids=[n for n, _ in FAILED_ROUND0])
+@pytest.mark.parametrize("make_after", [m for _, m in AFTER_ROUND0],
+                         ids=[n for n, _ in AFTER_ROUND0])
+def test_no_round_of_any_kind_follows_a_failed_round_0(make_round0, make_after):
     """r5_record's docstring: build refuses "any round after a failed round 0
     (round_after_preflight_failed)"; spec v1.12: "then no round follows it".
-    A fix opener, a receipt and an unavailable reviewer each make a round, so
-    each is refused, not only a dispatch."""
-    rec = _stopped(round0(suite_ok=False, verdict="PREFLIGHT_FAILED"))
-    rec["audit_trail"].insert(-1, after)  # before the verdict, which ends the trail
+    A dispatch, a fix opener, a receipt and an unavailable reviewer each make
+    a round, so each is refused, after a round 0 of either shape."""
+    rec = _stopped(make_round0())
+    rec["audit_trail"].insert(-1, make_after())  # before the verdict, which ends the trail
     assert _refusal(rec) == "round_after_preflight_failed"
-
-
-def test_an_output_tail_that_is_not_a_string_is_malformed():
-    """r5_record's docstring: each result is {"ok": bool, "command": str|null,
-    "output_tail": str|null}."""
-    event = round0()
-    event["results"]["suite"]["output_tail"] = 3
-    assert _refusal(_stopped(event)) == "bad_preflight_event"
-
-
-def test_a_round_0_finding_outside_the_severities_is_malformed():
-    """r5_record's docstring: findings are section 6 Findings; section 6's
-    severity is CRITICAL, IMPORTANT or MINOR."""
-    bad = dict(finding("provenance", "BLOCKER"), verification_level="script")
-    assert bad["severity"] not in ("CRITICAL", "IMPORTANT", "MINOR")
-    event = round0(findings=[bad], verdict="PREFLIGHT_FAILED")
-    assert _refusal(_stopped(event)) == "bad_preflight_event"
 
 
 def test_round_0_s_head_is_its_own_event_s_head():
@@ -1407,6 +1623,101 @@ def test_round_0_s_head_is_its_own_event_s_head():
     out = r5_record.build(_stopped(event))
     assert HEAD0 != "5555555"
     assert out["rounds"][0]["head"] == "5555555"
+
+
+# ------------------------------------------------- validate on round 0
+
+
+def _round0_errors(record: dict) -> list[str]:
+    return r5_record.validate(record)["errors"]
+
+
+def test_validate_holds_round_0_to_round_1():
+    out = r5_record.build(_gate_after(round0()))
+    moved = copy.deepcopy(out)
+    moved["rounds"][0], moved["rounds"][1] = moved["rounds"][1], moved["rounds"][0]
+    moved["rounds"][0]["n"], moved["rounds"][1]["n"] = 1, 2
+    assert any("round 1 or absent" in e for e in _round0_errors(moved))
+
+
+@pytest.mark.parametrize("lenses", [
+    {},
+    {"provenance": {"model": None, "status": "ok", "findings": []},
+     "correctness": {"model": None, "status": "ok", "findings": []}},
+    {"provenance": {"model": "opus", "status": "ok", "findings": []}},
+    {"provenance": {"model": None, "status": "skipped", "findings": []}},
+    {"provenance": {"model": None, "status": "ok", "findings": None}},
+    {"provenance": {"model": None, "status": "ok", "findings": [finding("correctness")]}},
+    {"provenance": {"model": None, "status": "ok", "findings": [], "mode": "review"}},
+    {"provenance": {"model": None, "status": "ok"}},
+], ids=["no-lens", "a-second-lens", "a-model", "status-skipped", "findings-null",
+        "findings-wrong-lens", "extra-key", "missing-findings"])
+def test_validate_holds_round_0_s_lenses_to_one_provenance_entry(lenses):
+    out = r5_record.build(_gate_after(round0()))
+    out["rounds"][0]["lenses"] = lenses
+    assert any(e.startswith("rounds[0].lenses") for e in _round0_errors(out))
+
+
+def test_validate_refuses_a_preflight_object_that_is_not_exactly_steps():
+    out = r5_record.build(_gate_after(round0()))
+    with_results = copy.deepcopy(out)
+    with_results["rounds"][0]["preflight"]["results"] = round0_v1()["results"]
+    assert any("preflight: not exactly {steps}" in e for e in _round0_errors(with_results))
+    old_style = copy.deepcopy(out)
+    old_style["rounds"][0]["preflight"] = {k: round0_v1()[k] for k in ("results", "findings", "verdict")}
+    assert any("preflight: not exactly {steps}" in e for e in _round0_errors(old_style))
+    long_tail = copy.deepcopy(out)
+    long_tail["rounds"][0]["preflight"]["steps"][0]["output_tail"] = "x" * 4001
+    assert any("preflight.steps[0].output_tail" in e for e in _round0_errors(long_tail))
+    stray = copy.deepcopy(out)
+    stray["rounds"][1]["preflight"] = out["rounds"][0]["preflight"]
+    assert any("preflight object on a" in e for e in _round0_errors(stray))
+
+
+@pytest.mark.parametrize("make_round0", [m for _, m in FAILED_ROUND0],
+                         ids=[n for n, _ in FAILED_ROUND0])
+def test_validate_refuses_rounds_after_a_failed_round_0(make_round0):
+    """Either shape: a steps round shows its failure; a results round whose
+    suite failed shows none, and its record's verdict says it failed."""
+    out = r5_record.build(_stopped(make_round0()))
+    assert r5_record.validate(out)["valid"] is True
+    extra = copy.deepcopy(out)
+    extra["rounds"].append(dict(r5_record.build(full_gate())["rounds"][0], n=2))
+    assert any("follow a PREFLIGHT_FAILED" in e for e in _round0_errors(extra))
+
+
+def test_validate_holds_the_verdict_to_a_round_0_that_shows_its_outcome():
+    failed = r5_record.build(_stopped(round0(suite_exit=1, verdict="PREFLIGHT_FAILED")))
+    failed["verdict"]["state"] = "CLEAN"
+    assert any("after a PREFLIGHT_FAILED round 0" in e for e in _round0_errors(failed))
+    passed = r5_record.build(_stopped(round0()))
+    passed["verdict"]["state"] = "PREFLIGHT_FAILED"
+    assert any("after a round 0 that passed" in e for e in _round0_errors(passed))
+    # A results round that shows no failure does not decide: the verdict may
+    # say the suite failed, or not.
+    unknown = r5_record.build(_stopped(round0_v1(suite_ok=False, verdict="PREFLIGHT_FAILED")))
+    unknown["verdict"]["state"] = "CLEAN"
+    assert r5_record.validate(unknown)["valid"] is True
+
+
+@pytest.mark.parametrize("rnd, flag", [
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": []}},
+      "preflight": {"steps": [step("lint", ["ruff"], 0)]}}, False),
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": []}},
+      "preflight": {"steps": [step("lint", ["ruff"], 0), step("suite", ["pytest"], 1)]}}, True),
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": []}},
+      "preflight": {"steps": [step("suite", ["pytest"], None)]}}, True),
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": [hit()]}},
+      "preflight": {"steps": [step("lint", ["ruff"], 0)]}}, True),
+    ({"lenses": {"provenance": {"model": None, "status": "UNAVAILABLE", "findings": []}},
+      "preflight": {"steps": [step("lint", ["ruff"], 0)]}}, True),
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": []}}}, None),
+    ({"lenses": {"provenance": {"model": None, "status": "ok", "findings": [hit()]}}}, True),
+    ({"lenses": {"provenance": {"model": None, "status": "UNAVAILABLE", "findings": []}}}, True),
+], ids=["steps-clean", "steps-a-failure", "steps-no-exit", "steps-a-hit", "steps-unavailable",
+        "results-clean", "results-a-hit", "results-unavailable"])
+def test_round0_failed_reads_the_round(rnd, flag):
+    assert r5_record.round0_failed(dict(rnd, kind="preflight")) is flag
 
 
 # ------------------------------------------- verdict check [opensrm-6kqs.6]
@@ -1520,7 +1831,7 @@ def test_a_verdict_that_is_not_clean_refuses_naming_its_state(gated, state_):
 
 
 def test_a_failed_round_0_refuses_as_not_clean(tmp_path):
-    rec = _stopped(round0(suite_ok=False, verdict="PREFLIGHT_FAILED"))
+    rec = _stopped(round0(suite_exit=1, verdict="PREFLIGHT_FAILED"))
     out = r5_record.check(rec, TREE)
     assert (out["ok"], out["reason"], out["state"]) == (False, "not_clean", "PREFLIGHT_FAILED")
 

@@ -85,32 +85,73 @@ the supervisor waited, not a measurement of the reviewer, which may have
 stopped long before (null when unmeasured, above). ``merge`` and
 ``mutations`` are Phase B's and bead 10's: this script writes neither.
 
-Round 0 (opensrm-6kqs.5, R5-R1). Before the first reviewer, r5-supervise runs
-lint, the type check, the full suite and ``scripts/r5_provenance_checks.py``
-(R5-R33), and appends ONE event:
+Round 0 (opensrm-6kqs.5, R5-R1; shape opensrm-6kqs.20). Before the first
+reviewer, r5-supervise runs its deterministic steps (lint, the type check, the
+full suite) and ``scripts/r5_provenance_checks.py`` (R5-R33), and appends ONE
+event:
 
     {"ts": "<iso8601>", "event": "round0_completed", "head": "<sha>",
      "started": "<iso8601, optional>",
-     "results": {"lint" | "typecheck" | "suite" | "provenance_checks" | ...:
-                 {"ok": true|false, "command": "<str>"|null, "output_tail": "<str>"|null}},
+     "steps": [{"name": "<str>", "argv": ["<str>", ...], "exit": <int>|null,
+                "duration_s": <number >= 0>, "output_tail": "<str, last 4000 chars>",
+                "output_bytes": <int >= 0>}, ...],
+     "checks": {"available": true|false},
      "findings": [<section 6 Finding, lens provenance>, ...],
      "verdict": "ok" | "PREFLIGHT_FAILED"}
 
-It derives a ``preflight`` round: round 1, ``lenses`` ``{}`` (round 0 runs
-before any model is dispatched, and a lens entry describes a reviewer
-dispatch: model, tier, tokens, mode ``review | verify``; a fix round, which
-dispatches no lens either, is the precedent), and a ``preflight`` object
-holding ``results``, ``findings`` and ``verdict`` as logged. The findings
-keep ``lens: provenance`` in each Finding, so they stay attributed without a
-lens entry. ``verdict`` is ``PREFLIGHT_FAILED`` exactly when a result is not
-ok or there is a finding (a check hit is blocking and stops the gate before
-any reviewer); ``build`` refuses an event that says otherwise
-(``preflight_verdict_mismatch``), one that is not the first round
-(``preflight_not_first``), a malformed one (``bad_preflight_event``), and any
-round after a failed round 0 (``round_after_preflight_failed``). A failed
-round 0 is a complete record of a gate that stopped: it builds and validates
-with that single round. Archives written before bead 5 hold no such event,
-so their rounds are unchanged.
+``steps`` is non-empty and each step is exactly cúramóir's
+``PREFLIGHT_STEP_KEYS`` under its rules (``curamoir/gate/record.py``
+``_preflight``): ``exit`` null when the step was killed or never started.
+``checks.available`` is false when ``r5_provenance_checks.py`` exited 1 (a
+check could not run). ``verdict`` is ``PREFLIGHT_FAILED`` exactly when a step's
+exit is not 0 (null counts), there is a finding, or the checks were
+unavailable.
+
+It derives a ``preflight`` round, round 1, in the shape of spec section 6
+v1.16 and cúramóir's own writer (``gate/rounds.py``), as Rob ruled on
+2026-11-30:
+
+    {"n": 1, "kind": "preflight", "head", "started", "ended",
+     "lenses": {"provenance": {"model": null, "status": "ok" | "UNAVAILABLE",
+                               "findings": [...]}},
+     "preflight": {"steps": [...]}}
+
+The R5-R33 hits sit under ``lenses.provenance`` with ``model`` null (no model
+ran), its status UNAVAILABLE when the checks were. ``preflight`` carries only
+``steps``. The round has no verdict field of its own. Each finding keeps
+only section 6's Finding keys (``FINDING_KEYS``, cúramóir's list), as
+cúramóir would store it; ``r5_provenance_checks`` adds ``check``, which the
+event in ``audit_trail`` keeps.
+
+Events written before opensrm-6kqs.20 (the archives since 6kqs.5) carry
+``"results": {<name>: {"ok": bool, "command": str|null, "output_tail":
+str|null}}`` in place of ``steps`` and ``checks``. They derive the same
+``lenses.provenance`` entry (status UNAVAILABLE when
+``results.provenance_checks`` exists and is not ok, else ok; the findings
+as logged, cut to ``FINDING_KEYS``) and NO ``preflight`` object: an old
+result has no argv, exit, duration or byte count, and nothing unmeasured is
+invented. Their verdict is checked as before: ``PREFLIGHT_FAILED`` exactly
+when a result is not ok or there is a finding. An event with both ``steps``
+and ``results``, or neither, is malformed.
+
+``build`` refuses an event whose verdict disagrees with its steps, checks and
+findings (or results and findings) (``preflight_verdict_mismatch``), one that
+is not the first round (``preflight_not_first``), a malformed one
+(``bad_preflight_event``), and any round after a failed round 0
+(``round_after_preflight_failed``). A failed round 0 is a complete record of a
+gate that stopped: it builds and validates with that single round. Archives
+written before bead 5 hold no such event, so their rounds are unchanged.
+
+Whether round 0 failed. ``build`` takes it from the event's verdict, once that
+verdict has been checked against the event. ``validate`` has only the round,
+so ``round0_failed`` reads it from there: true when the provenance entry has a
+finding or is UNAVAILABLE, or a step's exit is not 0; false when none of that
+holds and the round carries ``preflight.steps``; and None (unknown) for an
+old-shape round that shows no failure, since a failed lint or suite left no
+trace in the round. For an unknown round the record's top-level verdict
+decides: round 0 failed when it is ``PREFLIGHT_FAILED``. Where the round does
+decide, a top-level verdict must agree with it (``PREFLIGHT_FAILED`` exactly
+when round 0 failed); either way, no round may follow a failed round 0.
 
 Verdict (opensrm-6kqs.6, R5-R49). The supervisor logs ONE event last, once
 the gate's outcome is settled, with the tree of the commit the gate ended on:
@@ -149,6 +190,7 @@ from __future__ import annotations
 import copy
 import datetime
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -245,6 +287,21 @@ KNOWN_REFUSED = {
 FIX_OPENERS = ("fixes_applied", "fix_dispatched")
 ROUND0 = "round0_completed"
 PREFLIGHT_VERDICTS = ("ok", "PREFLIGHT_FAILED")
+# A round 0 step, as cúramóir's gate/record.py has it (PREFLIGHT_STEP_KEYS,
+# PREFLIGHT_TAIL_CHARS; spec section 6 v1.16): every key required.
+PREFLIGHT_STEP_KEYS = ("name", "argv", "exit", "duration_s", "output_tail", "output_bytes")
+PREFLIGHT_TAIL_CHARS = 4000
+# Round 0's one lens entry, as cúramóir's gate/rounds.py writes it: the R5-R33
+# hits under lenses.provenance, model null.
+PREFLIGHT_LENS = "provenance"
+PREFLIGHT_LENS_KEYS = ("model", "status", "findings")
+PREFLIGHT_LENS_STATUSES = ("ok", "UNAVAILABLE")
+# The keys of a section 6 Finding, as cúramóir's gate/record.py FINDING_KEYS
+# lists them. Round 0's findings keep only these in the derived round: cúramóir
+# drops any other key when it stores a round, and r5_provenance_checks adds
+# one (``check``), which stays in the audit_trail event as logged.
+FINDING_KEYS = ("lens", "severity", "path", "start_line", "end_line", "claim", "evidence",
+                "fix", "fingerprint", "verification_level", "resolves", "regression", "status")
 COMMIT = "commit_made"
 # The gate's verdict (opensrm-6kqs.6, R5-R49), logged once, last: the state and
 # the tree it holds for. Nothing that changes the tree or reviews it may follow.
@@ -273,8 +330,9 @@ REFUSALS = {
                            "of its bead that spans its ts",
     "bad_preflight_event": "a round0_completed event is not the documented shape",
     "preflight_not_first": "a round0_completed event follows a round or a dispatch",
-    "preflight_verdict_mismatch": "a round0_completed verdict disagrees with its results "
-                                  "and findings",
+    "preflight_verdict_mismatch": "a round0_completed verdict disagrees with its steps, "
+                                  "checks and findings (or, before opensrm-6kqs.20, its "
+                                  "results and findings)",
     "round_after_preflight_failed": "a round follows a round 0 that ended PREFLIGHT_FAILED",
     "bad_verdict_event": "a verdict_recorded event is not {state, tree_sha, head_sha} with "
                          "full SHAs and a section 6 state",
@@ -455,12 +513,79 @@ def _table_rows(record: dict, trail: list) -> set[tuple]:
     return out
 
 
-def _preflight_problems(pre: Any) -> list[str]:
-    """What is wrong with a round 0 object (results, findings, verdict)."""
-    if not isinstance(pre, dict):
-        return ["not an object"]
+def _findings_problems(findings: Any, where: str = "findings") -> list[str]:
+    """What is wrong with round 0's findings: a list of provenance Findings."""
+    if not isinstance(findings, list):
+        return [f"{where}: not a list"]
+    return [f"{where}[{i}]: not a provenance Finding" for i, f in enumerate(findings)
+            if not (isinstance(f, dict) and f.get("lens") == PREFLIGHT_LENS
+                    and f.get("severity") in SEVERITIES)]
+
+
+def _step_problems(steps: Any) -> list[str]:
+    """What is wrong with round 0's steps, under cúramóir's rules
+    (gate/record.py ``_preflight``), and non-empty: a round 0 ran something."""
+    if not isinstance(steps, list) or not steps:
+        return ["steps: not a non-empty list"]
     errors = []
-    results, findings, verdict = pre.get("results"), pre.get("findings"), pre.get("verdict")
+    for i, step in enumerate(steps):
+        where = f"steps[{i}]"
+        if not isinstance(step, dict) or set(step) != set(PREFLIGHT_STEP_KEYS):
+            errors.append(f"{where}: keys are not exactly {PREFLIGHT_STEP_KEYS}")
+            continue
+        if not (isinstance(step["name"], str) and step["name"].strip()):
+            errors.append(f"{where}.name: not non-empty text")
+        argv = step["argv"]
+        if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
+            errors.append(f"{where}.argv: not a non-empty list of strings")
+        if step["exit"] is not None and type(step["exit"]) is not int:
+            errors.append(f"{where}.exit: not an integer or null")
+        d = step["duration_s"]
+        if type(d) not in (int, float) or not math.isfinite(d) or d < 0:
+            errors.append(f"{where}.duration_s: not a finite number of seconds >= 0")
+        tail = step["output_tail"]
+        if not isinstance(tail, str) or len(tail) > PREFLIGHT_TAIL_CHARS:
+            errors.append(f"{where}.output_tail: not text of at most {PREFLIGHT_TAIL_CHARS} "
+                          "characters")
+        if type(step["output_bytes"]) is not int or step["output_bytes"] < 0:
+            errors.append(f"{where}.output_bytes: not a count of bytes")
+    return errors
+
+
+def _verdict_problems(verdict: Any, failed: bool | None, why: str = "",
+                      why_not: str = "") -> list[str]:
+    """A round 0 verdict outside PREFLIGHT_VERDICTS, or one that disagrees
+    with ``failed`` (None: the event is malformed, so there is nothing to
+    agree with)."""
+    if verdict not in PREFLIGHT_VERDICTS:
+        return [f"verdict: {verdict!r} not in {PREFLIGHT_VERDICTS}"]
+    if failed is not None and failed != (verdict == "PREFLIGHT_FAILED"):
+        return [f"verdict: {verdict} but " + (why if failed else why_not)]
+    return []
+
+
+def _step_event_problems(event: dict) -> list[str]:
+    """What is wrong with a round0_completed event of the steps shape."""
+    errors = _step_problems(event.get("steps"))
+    checks = event.get("checks")
+    if not (isinstance(checks, dict) and set(checks) == {"available"}
+            and isinstance(checks["available"], bool)):
+        errors.append("checks: not {available: bool}")
+    errors += _findings_problems(event.get("findings"))
+    if errors:
+        return errors + _verdict_problems(event.get("verdict"), None)
+    failed = (any(s["exit"] != 0 for s in event["steps"]) or bool(event["findings"])
+              or not checks["available"])
+    return _verdict_problems(event.get("verdict"), failed,
+                             "a step failed, a check hit or the checks were unavailable",
+                             "every step exited 0, no finding and the checks ran")
+
+
+def _results_event_problems(event: dict) -> list[str]:
+    """What is wrong with a round0_completed event of the results shape,
+    logged before opensrm-6kqs.20."""
+    errors = []
+    results = event.get("results")
     if not isinstance(results, dict) or not results:
         errors.append("results: not a non-empty object")
         results = {}
@@ -469,35 +594,98 @@ def _preflight_problems(pre: Any) -> list[str]:
                 and _is_str_or_none(res.get("command"))
                 and _is_str_or_none(res.get("output_tail"))):
             errors.append(f"results.{name}: not {{ok: bool, command, output_tail}}")
-    if not isinstance(findings, list):
-        errors.append("findings: not a list")
-        findings = []
-    for i, f in enumerate(findings):
-        if not (isinstance(f, dict) and f.get("lens") == "provenance"
-                and f.get("severity") in SEVERITIES):
-            errors.append(f"findings[{i}]: not a provenance Finding")
-    if verdict not in PREFLIGHT_VERDICTS:
-        errors.append(f"verdict: {verdict!r} not in {PREFLIGHT_VERDICTS}")
-    elif not errors:
-        failed = bool(findings) or not all(r["ok"] for r in results.values())
-        if failed != (verdict == "PREFLIGHT_FAILED"):
-            errors.append(f"verdict: {verdict} but "
-                          + ("a result failed or a check hit" if failed
-                             else "every result ok and no finding"))
-    return errors
+    errors += _findings_problems(event.get("findings"))
+    if errors:
+        return errors + _verdict_problems(event.get("verdict"), None)
+    failed = bool(event["findings"]) or not all(r["ok"] for r in results.values())
+    return _verdict_problems(event.get("verdict"), failed, "a result failed or a check hit",
+                             "every result ok and no finding")
 
 
-def _preflight_round(event: dict, head: str | None) -> dict:
-    pre = {k: copy.deepcopy(event.get(k)) for k in ("results", "findings", "verdict")}
-    problems = _preflight_problems(pre)
+def _preflight_round(event: dict, head: str | None) -> tuple[dict, bool]:
+    """Round 0's round from its event, and whether it failed (the event's
+    verdict, checked against the event)."""
+    shapes = [k for k in ("steps", "results") if k in event]
+    if len(shapes) != 1:
+        raise BuildRefused("bad_preflight_event",
+                           "carries both steps and results" if shapes else
+                           "carries neither steps nor results")
+    steps_shape = shapes == ["steps"]
+    problems = _step_event_problems(event) if steps_shape else _results_event_problems(event)
     if problems:
         reason = "preflight_verdict_mismatch" if all(
             p.startswith("verdict: ") and " but " in p for p in problems) else "bad_preflight_event"
         raise BuildRefused(reason, "; ".join(problems)[:200])
+    if steps_shape:
+        available = event["checks"]["available"]
+    else:
+        checks = event["results"].get("provenance_checks")
+        available = checks is None or checks["ok"]
+    entry = {"model": None, "status": "ok" if available else "UNAVAILABLE",
+             "findings": [{k: copy.deepcopy(f[k]) for k in FINDING_KEYS if k in f}
+                          for f in event["findings"]]}
     round_head = event.get("head") or head
     started = event.get("started") if isinstance(event.get("started"), str) else event.get("ts")
-    return {"kind": "preflight", "head": round_head if isinstance(round_head, str) else None,
-            "started": started, "ended": event.get("ts"), "lenses": {}, "preflight": pre}
+    rnd = {"kind": "preflight", "head": round_head if isinstance(round_head, str) else None,
+           "started": started, "ended": event.get("ts"), "lenses": {PREFLIGHT_LENS: entry}}
+    if steps_shape:
+        rnd["preflight"] = {"steps": copy.deepcopy(event["steps"])}
+    return rnd, event["verdict"] == "PREFLIGHT_FAILED"
+
+
+def round0_failed(rnd: Any) -> bool | None:
+    """Whether a preflight round shows its round 0 failed: True on a
+    provenance finding, an UNAVAILABLE provenance entry or a step whose exit
+    is not 0 (null included); False when none holds and the round carries
+    ``preflight.steps``; None for a round logged before opensrm-6kqs.20 that
+    shows no failure, whose lint and suite results the round does not keep."""
+    lenses = rnd.get("lenses") if isinstance(rnd, dict) else None
+    entry = lenses.get(PREFLIGHT_LENS) if isinstance(lenses, dict) else None
+    if isinstance(entry, dict) and (entry.get("findings") or entry.get("status") == "UNAVAILABLE"):
+        return True
+    pre = rnd.get("preflight") if isinstance(rnd, dict) else None
+    if pre is None:
+        return None
+    steps = pre.get("steps") if isinstance(pre, dict) else None
+    return any(not isinstance(s, dict) or s.get("exit") != 0 for s in steps or [{}])
+
+
+def _preflight_round_problems(rnd: dict) -> list[str]:
+    """What is wrong with a preflight round's lenses and preflight object."""
+    errors = []
+    lenses = rnd.get("lenses")
+    if not isinstance(lenses, dict) or set(lenses) != {PREFLIGHT_LENS}:
+        errors.append(f"lenses: a preflight round's lenses are exactly {{{PREFLIGHT_LENS!r}}}")
+    else:
+        entry = lenses[PREFLIGHT_LENS]
+        where = f"lenses.{PREFLIGHT_LENS}"
+        if not isinstance(entry, dict) or set(entry) != set(PREFLIGHT_LENS_KEYS):
+            errors.append(f"{where}: keys are not exactly {PREFLIGHT_LENS_KEYS}")
+        else:
+            if entry["model"] is not None:
+                errors.append(f"{where}.model: not null (no model runs in round 0)")
+            if entry["status"] not in PREFLIGHT_LENS_STATUSES:
+                errors.append(f"{where}.status: {entry['status']!r} not in "
+                              f"{PREFLIGHT_LENS_STATUSES}")
+            errors += _findings_problems(entry["findings"], f"{where}.findings")
+            if isinstance(entry["findings"], list):
+                errors += [f"{where}.findings[{i}]: keys outside section 6's Finding"
+                           for i, f in enumerate(entry["findings"])
+                           if isinstance(f, dict) and not set(f) <= set(FINDING_KEYS)]
+    if "preflight" in rnd:
+        pre = rnd["preflight"]
+        if not isinstance(pre, dict) or set(pre) != {"steps"}:
+            errors.append("preflight: not exactly {steps}")
+        else:
+            errors += [f"preflight.{p}" for p in _step_problems(pre["steps"])]
+    return errors
+
+
+def _logged_round0_failed(trail: list) -> bool:
+    """Whether the round0_completed event, already checked by derive_rounds,
+    says round 0 failed."""
+    return any(isinstance(e, dict) and e.get("event") == ROUND0
+               and e.get("verdict") == "PREFLIGHT_FAILED" for e in trail)
 
 
 def _full_sha(value: Any) -> bool:
@@ -553,8 +741,7 @@ def derive_verdict(record: dict, rounds: list[dict], head: str | None) -> dict |
     problems = verdict_problems(verdict)
     if problems:
         raise BuildRefused("bad_verdict_event", "; ".join(problems))
-    failed = bool(rounds) and rounds[0]["kind"] == "preflight" and \
-        rounds[0]["preflight"]["verdict"] == "PREFLIGHT_FAILED"
+    failed = bool(rounds) and rounds[0]["kind"] == "preflight" and _logged_round0_failed(trail)
     if failed != (verdict["state"] == "PREFLIGHT_FAILED"):
         raise BuildRefused("verdict_state_mismatch",
                            f"{verdict['state']} with round 0 "
@@ -606,6 +793,7 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]]]:
     fix: dict | None = None  # the open fix round, until the next dispatch
     reviewed_since_dispatch = False  # a receipt came after the last dispatch
     head = range_head
+    preflight_failed = False  # round 0 ran and failed: no round may follow
 
     def open_fix(ts: Any) -> dict:
         rnd = {"kind": "fix", "head": None, "started": ts, "ended": ts, "lenses": {},
@@ -620,11 +808,10 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]]]:
         if name == ROUND0:
             if rounds or pending:
                 raise BuildRefused("preflight_not_first", str(event.get("ts")))
-            rounds.append(_preflight_round(event, head))
+            rnd, preflight_failed = _preflight_round(event, head)
+            rounds.append(rnd)
             continue
-        if rounds and rounds[0]["kind"] == "preflight" and \
-                rounds[0]["preflight"]["verdict"] == "PREFLIGHT_FAILED" and \
-                name in (DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS):
+        if preflight_failed and name in (DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS):
             raise BuildRefused("round_after_preflight_failed", f"{name} at {event.get('ts')}")
         if name == DISPATCH:
             lens = _lens_of(event)
@@ -908,19 +1095,23 @@ def validate(record: Any) -> dict:
         elif "fix" in rnd:
             errors.append(f"{where}: fix object on a {kind} round")
         if kind == "preflight":
-            # Round 0 (opensrm-6kqs.5): round 1, no lens dispatched.
+            # Round 0 (opensrm-6kqs.5; shape opensrm-6kqs.20): round 1, its
+            # R5-R33 hits under lenses.provenance, its steps under preflight.
             if i != 0:
                 errors.append(f"{where}: a preflight round is round 1 or absent")
-            if lenses:
-                errors.append(f"{where}: a preflight round dispatches no lens")
-            errors += [f"{where}.preflight: {p}" for p in _preflight_problems(rnd.get("preflight"))]
-            pre = rnd.get("preflight")
-            if isinstance(pre, dict) and pre.get("verdict") == "PREFLIGHT_FAILED":
-                if len(rounds) > 1:
-                    errors.append(f"{where}: rounds follow a PREFLIGHT_FAILED round 0")
-                v = record.get("verdict")
-                if isinstance(v, dict) and v.get("state") != "PREFLIGHT_FAILED":
-                    errors.append(f"verdict.state: {v.get('state')!r} after a PREFLIGHT_FAILED round 0")
+            problems = _preflight_round_problems(rnd)
+            errors += [f"{where}.{p}" for p in problems]
+            v = record.get("verdict")
+            v_state = v.get("state") if isinstance(v, dict) else None
+            flag = None if problems else round0_failed(rnd)
+            failed = flag is True or (flag is None and not problems
+                                      and v_state == "PREFLIGHT_FAILED")
+            if failed and len(rounds) > 1:
+                errors.append(f"{where}: rounds follow a PREFLIGHT_FAILED round 0")
+            if flag is True and isinstance(v, dict) and v_state != "PREFLIGHT_FAILED":
+                errors.append(f"verdict.state: {v_state!r} after a PREFLIGHT_FAILED round 0")
+            if flag is False and v_state == "PREFLIGHT_FAILED":
+                errors.append("verdict.state: 'PREFLIGHT_FAILED' after a round 0 that passed")
         elif "preflight" in rnd:
             errors.append(f"{where}: preflight object on a {kind} round")
     if isinstance(record.get("audit_trail"), list):
