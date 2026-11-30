@@ -27,6 +27,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The commit the meta-vv1.0.3 tag targets (git ls-remote nthlayer-remote
+# refs/tags/meta-vv1.0.3, 2026-11-30): the merge of PR #181, "release meta
+# 1.0.3". Pinned rather than read from git, because CI checkouts fetch no tags.
+META_VV_1_0_3_COMMIT = "7d5250050aee0cde936d27b2bd7d79f2bbe9e1cb"
+
 # release-please 17.11.2, build/src/util/tag-name.js, verbatim.
 TAG_PATTERN = re.compile(
     r"^((?P<component>.*)(?P<separator>[^a-zA-Z0-9]))?(?P<v>v)?"
@@ -121,11 +126,13 @@ def test_last_release_sha_bridges_from_the_last_meta_vv_release():
     # on any meta-v* tag), so release-please finds no previous release and walks
     # commits until it meets last-release-sha (manifest.js). A short or mistyped
     # SHA never matches, and the next changelog would span the whole history.
-    # The follow-up bead removes this key, and this test, after the next meta
-    # release.
+    # Another real release commit would also match, and the 1.0.4 changelog
+    # would silently repeat or drop a release's commits, so the SHA is pinned to
+    # the one the meta-vv1.0.3 tag targets. The follow-up bead removes this key,
+    # and this test, after the next meta release.
     sha = load_json("release-please-config.json").get("last-release-sha")
     assert sha is not None, "last-release-sha missing: the meta-vv bridge is gone"
-    assert len(sha) == 40 and set(sha) <= set("0123456789abcdef"), sha
+    assert sha == META_VV_1_0_3_COMMIT, sha
 
 
 def test_commit_search_reaches_the_bridge():
