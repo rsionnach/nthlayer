@@ -403,10 +403,15 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     got = _flatten(agreed_budgets)
     # One helper flattens both sides, so a broken one would break both alike and
     # still compare equal: the flattened pin must rebuild into the pin exactly.
+    # Recorded with the rest, so a bad pin hides no corpus problem.
     rebuilt: dict[str, dict[str, str]] = {}
     for (f, slo), kind in expected.items():
         rebuilt.setdefault(f, {})[slo] = kind
-    assert expected and rebuilt == EXPECTED_AGREED_BUDGETS
+    if not expected or rebuilt != EXPECTED_AGREED_BUDGETS:
+        problems["EXPECTED_AGREED_BUDGETS does not flatten back into itself"] = {
+            "files lost (an empty entry?)": sorted(set(EXPECTED_AGREED_BUDGETS) - set(rebuilt)),
+            "entries flattened": len(expected),
+        }
     if got != expected:
         problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
             "no_longer_agreed (file, SLO, kind)": sorted(
