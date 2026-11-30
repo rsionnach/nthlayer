@@ -20,8 +20,7 @@ fails rather than skipping (the opensrm-oh27 lesson), every file the loader
 rejects must be listed in EXPECTED_REJECTED with its reason, every file that
 loads and writes no budget must be listed in EXPECTED_NO_BUDGET, and every
 file that writes one must carry its agreed budgets in EXPECTED_AGREED_BUDGETS.
-A manifest that stops loading,
-or a fixed one that starts, turns this red.
+A manifest that stops loading, or a fixed one that starts, turns this red.
 
 Run from the ecosystem root with CI's command (.github/workflows/error-budget-seam.yml).
 NTHLAYER_ECOSYSTEM_ROOT names the directory holding the opensrm and
@@ -407,7 +406,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     rebuilt: dict[str, dict[str, str]] = {}
     for (f, slo), kind in expected.items():
         rebuilt.setdefault(f, {})[slo] = kind
-    if not expected or rebuilt != EXPECTED_AGREED_BUDGETS:
+    if not expected:
+        problems["EXPECTED_AGREED_BUDGETS is empty or flattens to nothing"] = len(expected)
+    elif rebuilt != EXPECTED_AGREED_BUDGETS:
         problems["EXPECTED_AGREED_BUDGETS does not flatten back into itself"] = {
             "files lost (an empty entry?)": sorted(set(EXPECTED_AGREED_BUDGETS) - set(rebuilt)),
             "entries flattened": len(expected),
