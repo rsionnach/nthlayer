@@ -61,6 +61,9 @@ find demo test scripts -maxdepth 2 -name '*.sh' -type f | xargs -n1 bash -n
 uv run --no-project --with pytest --with pyyaml pytest -q test/test_r5_*.py
 bash test/test_eco_doctor.sh
 
+# The meta-package's next release tag vs release-please and release.yml (ci.yml)
+uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
+
 # Demo regression tests; no Docker
 bash test/test_demo_paths.sh
 bash test/test_demo_start_lock.sh
