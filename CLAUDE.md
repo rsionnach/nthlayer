@@ -271,8 +271,9 @@ examples, generator-specific scripts.
     `test/test_r5_findings.py` (opensrm-6kqs.3);
     `test/test_r5_record.py` (opensrm-6kqs.4);
     `test/test_r5_provenance_checks.py` (opensrm-6kqs.5);
-    `test/test_r5_merge_check.py` (opensrm-6kqs.6); and
-    `test/test_three_tier_refs.py` (opensrm-1uth).
+    `test/test_r5_merge_check.py` (opensrm-6kqs.6);
+    `test/test_three_tier_refs.py` (opensrm-1uth); and
+    `test/test_release_please_tags.py` (opensrm-j6ou).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on
     PRs (opensrm-z1kq).
   - `error-budget-seam.yml` — `test/test_error_budget_seam.py` against
@@ -479,7 +480,16 @@ for the meta-package. Config: `release-please-config.json` (package
 type `python`, component `meta`, package path `meta-package/`) +
 `.release-please-manifest.json` (version anchor at `meta-package/`).
 Tags follow `meta-v*` (e.g. `meta-v1.0.0`), kept separate from the
-legacy `v0.1.0a*` generator tags and from sub-package tags. Commit
+legacy `v0.1.0a*` generator tags and from sub-package tags.
+`meta-vv1.0.1`–`meta-vv1.0.3` are the exception: `tag-separator` was
+`-v` with `include-v-in-tag` on, and release-please's own tag parser
+cannot read a `vv` tag back. Since opensrm-j6ou the separator is `-`.
+No `meta-v1.0.3` tag bridges the gap, because `release.yml` would
+publish on it; instead `last-release-sha` names the 1.0.3 release
+commit, and the next changelog's compare link names a `meta-v1.0.3`
+that does not exist. Remove `last-release-sha` after the next meta
+release. `test/test_release_please_tags.py` checks the next tag
+against release-please's parser and `release.yml`'s filter. Commit
 taxonomy: `feat` / `fix` / `perf` / `deps` / `docs` surface in the
 changelog; `chore` / `test` / `ci` / `build` / `style` / `refactor`
 are hidden (refactor also hidden here, unlike the library repos).
