@@ -249,6 +249,13 @@ examples, generator-specific scripts.
     a blocking section 6 provenance finding; exit 0 clean (or `--help`,
     which prints no JSON), 2 hits, 1 a check that could not run. Standard library and git only. Tests:
     `test/test_r5_provenance_checks.py`, on the runner's Python and on 3.9.
+  - `three_tier_refs.py` — the commit each component is checked out at in
+    one leg of `integration-three-tier.yml` (`main`, or `released`: the
+    latest published, non-prerelease release), with `refs` overrides that
+    must name an existing tag or branch, never a SHA; it
+    writes the tag, commit and how far main is ahead to the job summary
+    (opensrm-1uth). Standard library and `gh`. Tests:
+    `test/test_three_tier_refs.py`, on the runner's Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq].
@@ -263,8 +270,9 @@ examples, generator-specific scripts.
     `test/test_r5_corpus.py` (opensrm-6kqs.2);
     `test/test_r5_findings.py` (opensrm-6kqs.3);
     `test/test_r5_record.py` (opensrm-6kqs.4);
-    `test/test_r5_provenance_checks.py` (opensrm-6kqs.5); and
-    `test/test_r5_merge_check.py` (opensrm-6kqs.6).
+    `test/test_r5_provenance_checks.py` (opensrm-6kqs.5);
+    `test/test_r5_merge_check.py` (opensrm-6kqs.6); and
+    `test/test_three_tier_refs.py` (opensrm-1uth).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on
     PRs (opensrm-z1kq).
   - `error-budget-seam.yml` — `test/test_error_budget_seam.py` against
@@ -296,7 +304,10 @@ examples, generator-specific scripts.
     (`workflow_dispatch` + nightly cron). The three-tier run ends by
     playing the operator (it resolves the incident's case through the API)
     and asserting learn's retrospective closes by `quiet` with respond's
-    verdicts in its timeline (opensrm-mtxr).
+    verdicts in its timeline (opensrm-mtxr). Each job runs a `main` leg and
+    a `released` leg (latest releases, resolved by
+    `scripts/three_tier_refs.py`); see `docs/integration-testing.md`
+    (opensrm-1uth).
   - `retrospective-seam.yml` — `test/test_three_tier_retrospective.py`, the
     retrospective commands of `test/three_tier_assertions.py` against the
     real core app in one process, siblings at `main`; and

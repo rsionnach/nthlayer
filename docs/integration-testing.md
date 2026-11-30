@@ -362,36 +362,46 @@ produces empty stdout.
 
 Teardown trap (EXIT/INT/TERM): kills workers → core → fake-service
 in order; runs `docker compose down --remove-orphans`; on failure
-moves work dir to `/tmp/three-tier-debug-$(date +%s)` and prints
-known-blocker guidance.
+moves work dir to `/tmp/three-tier-debug-$(date +%s)`, and prints the
+caller's `tt_known_blockers` text if it defines one (none does now: the
+two blockers it named, opensrm-saun.1.2 and saun.1.3, are closed).
 
 ## `.github/workflows/integration-three-tier.yml`
 
-- Triggers: `workflow_dispatch` + cron `0 4 * * *` (nightly 04:00
-  UTC). NOT on push/PR (takes ~5 min, boots Docker).
-- Checks out all 5 repos (`nthlayer`, `nthlayer-common`,
-  `nthlayer-core`, `nthlayer-workers`, `nthlayer-bench`) at
-  `ref: main`. Pinning trade-off: `main` is correct while
-  components co-evolve in v1.5; switch to released versions
-  post-v1.0.
+- Triggers: `workflow_dispatch` (optional `refs` input) + cron
+  `0 4 * * *` (nightly 04:00 UTC). NOT on push/PR (takes ~5 min, boots
+  Docker).
+- Two legs per job, side by side, `fail-fast: false` (opensrm-1uth):
+  - `main`: `nthlayer-common`, `-core`, `-workers` and `-bench` at
+    `main`, the early-warning signal for a cross-repo break.
+  - `released`: each at its latest published release (drafts and
+    prereleases excluded), resolved at run time by
+    `scripts/three_tier_refs.py`. Core, workers and bench take
+    nthlayer-common as a path source, so this leg runs released code
+    against the latest released common.
+
+  The front door (the harness) is at the workflow's own ref in both.
+  `refs` (`component=ref` pairs, e.g. `workers=v4.4.0`) overrides single
+  components in both legs.
+- Reading a red: `main` red is a break on main. `released` red with a
+  component's main ahead of its tag (the job summary's table says how
+  far) means a release may be owed; with a tag off main (commits main
+  lacks, the table's last column), main says nothing about that
+  component; with neither, the released combination is broken. A
+  component pinned by `refs` gets its own line: the harness stays at the
+  workflow's ref, so an older release can fail on something it predates
+  (workers 4.3.0 rejects the harness's `--retrospective-quiet-minutes`).
 - Installs: `uv` via `astral-sh/setup-uv@v7`; `jq` via apt.
   fake-service's deps (nthlayer-common's otel extra, prometheus-client)
   come from `uv run` against the nthlayer-common checkout.
 - On failure: prints `core.log` (last 100 lines) and `workers.log`
   (last 200 lines) inline, then uploads `/tmp/three-tier-debug-*`
-  as artifact `three-tier-debug-logs` (7-day retention,
+  as artifact `three-tier-debug-logs-<leg>` (7-day retention,
   `if-no-files-found: ignore`).
-- Security: no untrusted GitHub event input flows into shell
-  commands.
-
-## Known blockers (auto-failure expected until closed)
-
-<!-- Drop when opensrm-saun.1.2 and opensrm-saun.1.3 close. -->
-
-- `opensrm-saun.1.2` — CloudEvents envelope contract mismatch:
-  respond verdicts rejected by core (HTTP 422 missing_fields).
-  Symptom: test reaches "Wait for respond → triage verdict" and
-  times out.
-- `opensrm-saun.1.3` — AttributeError in RemediationAgent on
-  canned-LLM responses. Worker keeps running but remediation hits
-  the degraded path.
+- Security: no GitHub event data flows into shell commands. The `refs`
+  input reaches the resolver through an env var, and the resolver refuses
+  unknown components and any ref that is not the exact name of a tag or
+  branch of that component's repo: never a commit SHA, since GitHub serves
+  a fork PR's commits from the base repo. setup-uv runs with
+  `enable-cache: false`, so no run leaves a cache for the next (CodeQL
+  actions/cache-poisoning, opensrm-1uth).

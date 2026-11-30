@@ -127,3 +127,11 @@ jobs:
         run: uv run --no-project --with pytest pytest -q test/test_r5_merge_check.py
       - name: r5-merge-check tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_check.py
+
+      # three_tier_refs' tests (opensrm-1uth): the ref resolver behind
+      # integration-three-tier.yml's main and released legs, with gh stubbed
+      # (in-process and as a script on PATH); no network.
+      - name: three-tier-refs tests
+        run: uv run --no-project --with pytest pytest -q test/test_three_tier_refs.py
+      - name: three-tier-refs tests (Python 3.9)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_three_tier_refs.py
