@@ -126,3 +126,17 @@ def test_last_release_sha_bridges_from_the_last_meta_vv_release():
     sha = load_json("release-please-config.json").get("last-release-sha")
     assert sha is not None, "last-release-sha missing: the meta-vv bridge is gone"
     assert len(sha) == 40 and set(sha) <= set("0123456789abcdef"), sha
+
+
+def test_commit_search_reaches_the_bridge():
+    # release-please walks main's history (every ancestor, not first-parent) for
+    # at most commit-search-depth commits (default 500, manifest.js) and stops at
+    # last-release-sha only if it gets there. 342 commits separated the bridge
+    # from main on 2026-11-30, so the default would expire before 1.0.4 ships
+    # and silently drop the oldest commits from its changelog. Removed with
+    # last-release-sha (opensrm-j7uw).
+    config = load_json("release-please-config.json")
+    assert "last-release-sha" in config
+    assert config.get("commit-search-depth", 500) >= 1500, config.get(
+        "commit-search-depth"
+    )
