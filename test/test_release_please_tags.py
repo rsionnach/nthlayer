@@ -57,7 +57,7 @@ def load_json(name):
 
 
 def next_tag():
-    """The tag release-please builds for the version in the manifest."""
+    """(tag, manifest version): the tag release-please builds for that version."""
     config = load_json("release-please-config.json")
     manifest = load_json(".release-please-manifest.json")
     package = config["packages"]["meta-package"]
@@ -128,8 +128,8 @@ def test_last_release_sha_bridges_from_the_last_meta_vv_release():
     # SHA never matches, and the next changelog would span the whole history.
     # Another real release commit would also match, and the 1.0.4 changelog
     # would silently repeat or drop a release's commits, so the SHA is pinned to
-    # the one the meta-vv1.0.3 tag targets. The follow-up bead removes this key,
-    # and this test, after the next meta release.
+    # the one the meta-vv1.0.3 tag targets. opensrm-j7uw removes this key, this
+    # test and test_commit_search_reaches_the_bridge after the next meta release.
     sha = load_json("release-please-config.json").get("last-release-sha")
     assert sha is not None, "last-release-sha missing: the meta-vv bridge is gone"
     assert sha == META_VV_1_0_3_COMMIT, sha

@@ -487,11 +487,12 @@ cannot read a `vv` tag back. Since opensrm-j6ou the separator is `-`.
 No `meta-v1.0.3` tag bridges the gap, because `release.yml` would
 publish on it; instead `last-release-sha` names the 1.0.3 release
 commit, and the next changelog's compare link names a `meta-v1.0.3`
-that does not exist. `commit-search-depth` is raised to 1500 so the
-walk back to that commit (342 commits of history on 2026-11-30, past
-release-please's default of 500 within weeks) still reaches it. Remove
-both keys after the next meta release (opensrm-j7uw). `test/test_release_please_tags.py` checks the next tag
-against release-please's parser and `release.yml`'s filter. Commit
+that does not exist. That commit was 342 commits back on 2026-11-30,
+and release-please's default search depth of 500 would stop short of
+it within weeks, so `commit-search-depth` is raised to 1500. Remove
+both keys after the next meta release (opensrm-j7uw).
+`test/test_release_please_tags.py` checks the next tag against
+release-please's parser and `release.yml`'s filter. Commit
 taxonomy: `feat` / `fix` / `perf` / `deps` / `docs` surface in the
 changelog; `chore` / `test` / `ci` / `build` / `style` / `refactor`
 are hidden (refactor also hidden here, unlike the library repos).
