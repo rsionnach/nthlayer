@@ -840,6 +840,15 @@ def test_round_0_s_provenance_entry_is_not_a_review():
     row = r5_baseline.analyse_record(stopped)
     assert (row["lenses"], row["sequential_steps"]) == ({}, 0)
 
+    # Checks that could not run (r5_provenance_checks exit 1): the entry is
+    # UNAVAILABLE, which _round_counts adds back as a review for review and
+    # verify rounds only, never for round 0.
+    unavailable = dict(_round0([]), checks={"available": False}, verdict="PREFLIGHT_FAILED")
+    stopped = _round_record("fx-round0-unavailable", [unavailable], [])
+    assert stopped["rounds"][0]["lenses"]["provenance"]["status"] == "UNAVAILABLE"
+    row = r5_baseline.analyse_record(stopped)
+    assert (row["lenses"], row["sequential_steps"]) == ({}, 0)
+
     trail = [_round0([]), {"event": "pass_started", "pass": "correctness"},
              *_review("correctness"),
              {"event": "pass_completed", "pass": "correctness", "fix_iterations": 0}]
