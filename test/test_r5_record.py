@@ -1527,7 +1527,9 @@ def test_a_results_event_whose_checks_hit_is_ok_with_its_findings():
 
 def test_a_results_event_whose_checks_could_not_run_is_unavailable():
     """Exit 1: ok false and no finding, the only case the old event marks as
-    checks that did not run."""
+    checks that did not run. The shape is r5_provenance_checks.py's exit-1
+    contract (a check that cannot run emits no hit) as r5-supervise logged it;
+    no archived event has it, since every not-ok one carried hits."""
     event = round0_v1(verdict="PREFLIGHT_FAILED")
     event["results"]["provenance_checks"]["ok"] = False
     out = r5_record.build(_stopped(event))
@@ -1670,6 +1672,18 @@ def test_validate_holds_round_0_s_lenses_to_one_provenance_entry(lenses):
     out = r5_record.build(_gate_after(round0()))
     out["rounds"][0]["lenses"] = lenses
     assert any(e.startswith("rounds[0].lenses") for e in _round0_errors(out))
+
+
+@pytest.mark.parametrize("steps", [3, "lint", None, {"name": "lint"}],
+                         ids=["int", "str", "null", "object"])
+def test_validate_reports_preflight_steps_that_are_not_a_list_without_raising(steps):
+    """A malformed preflight round is reported, never a crash: validate must
+    not derive the round-0 failure flag from steps it could not read."""
+    out = r5_record.build(_gate_after(round0()))
+    out["rounds"][0]["preflight"]["steps"] = steps
+    result = r5_record.validate(out)
+    assert result["valid"] is False
+    assert any("preflight" in e and "steps" in e for e in result["errors"]), result["errors"]
 
 
 def test_validate_refuses_a_preflight_object_that_is_not_exactly_steps():
