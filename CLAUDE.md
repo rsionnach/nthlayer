@@ -327,7 +327,8 @@ examples, generator-specific scripts.
     preflight round `scripts/r5_record.py` derives goes through cúramóir's
     own `record.start` and `append_round` unchanged, at a pinned cúramóir
     commit (`CURAMOIR_SRC`; unset fails, never skips). On PRs touching
-    r5_record or the test, and nightly (opensrm-6kqs.20).
+    `r5_record.py`, the `r5_provenance_checks.py` and `r5_findings.py` it
+    imports, the test or the workflow, and nightly (opensrm-6kqs.20).
   - `override-binding-smoke.yml` — `test/test_jmy18_smoke.py`, the real
     override-adapter against the real core app in one process, siblings at
     `main`; nightly, and on PRs/pushes touching the test (opensrm-qgmy).

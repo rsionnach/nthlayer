@@ -126,12 +126,13 @@ event in ``audit_trail`` keeps.
 Events written before opensrm-6kqs.20 (the archives since 6kqs.5) carry
 ``"results": {<name>: {"ok": bool, "command": str|null, "output_tail":
 str|null}}`` in place of ``steps`` and ``checks``. They derive the same
-``lenses.provenance`` entry (status UNAVAILABLE when
-``results.provenance_checks`` exists, is not ok and the event has no
-finding: its result is ok only on exit 0, so a not-ok result with findings
-is a run that hit, exit 2, and one without is exit 1, checks that could not
-run; else ok; the findings
-as logged, cut to ``FINDING_KEYS``) and NO ``preflight`` object: an old
+``lenses.provenance`` entry and NO ``preflight`` object. Its status is
+UNAVAILABLE when ``results.provenance_checks`` exists, is not ok and the
+event has no finding, and ok otherwise. That result is ok only on exit 0, so
+a not-ok result with no finding can only be exit 1 (checks that could not
+run). A not-ok result with findings is usually exit 2 (hits), but exit 1
+with some hits looks the same and is recorded ok: its findings fail round 0
+regardless. The findings are kept as logged, cut to ``FINDING_KEYS``. An old
 result has no argv, exit, duration or byte count, and nothing unmeasured is
 invented. Their verdict is checked as before: ``PREFLIGHT_FAILED`` exactly
 when a result is not ok or there is a finding. An event with both ``steps``
@@ -653,6 +654,10 @@ def round0_failed(rnd: Any) -> bool | None:
     if pre is None:
         return None
     steps = pre.get("steps") if isinstance(pre, dict) else None
+    # Any provenance finding fails round 0: r5_provenance_checks emits every
+    # hit as CRITICAL (cúramóir's run_round0 fails on blocking ones only, the
+    # same set here). Missing or empty steps count as a failure, through the
+    # one-element sentinel, since a round 0 that ran nothing did not pass.
     return any(not isinstance(s, dict) or s.get("exit") != 0 for s in steps or [{}])
 
 
@@ -1109,6 +1114,10 @@ def validate(record: Any) -> dict:
             errors += [f"{where}.{p}" for p in problems]
             v = record.get("verdict")
             v_state = v.get("state") if isinstance(v, dict) else None
+            # flag: True failed, False passed (the round shows it), None the
+            # round cannot say: a malformed round (problems already reported,
+            # and round0_failed must not read it) or an old-shape round with no
+            # steps, whose failure only the record's verdict carries.
             flag = None if problems else round0_failed(rnd)
             failed = flag is True or (flag is None and not problems
                                       and v_state == "PREFLIGHT_FAILED")

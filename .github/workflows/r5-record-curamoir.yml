@@ -13,7 +13,8 @@ name: r5-record-curamoir
 # which cúramóir it agreed with. The pin is the commit whose gate/record.py
 # carries the v1.16 preflight shape (_preflight, PREFLIGHT_STEP_KEYS). Move it
 # deliberately, in a PR of its own, when cúramóir's record shape changes. The
-# nightly run keeps the check alive between front-door changes.
+# nightly run guards against toolchain rot (uv, Python, actions) between
+# front-door changes; being pinned, it does not notice cúramóir moving on.
 #
 # Python 3.12: cúramóir's pyproject requires >=3.12. The test takes cúramóir's
 # root from CURAMOIR_SRC and FAILS (never skips) when it is unset or wrong.
