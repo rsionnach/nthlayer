@@ -18,8 +18,9 @@ The manifests are the spec's v2 examples and generate's shipped examples, not
 fixtures written for this test. Nothing drops out unseen: a missing checkout
 fails rather than skipping (the opensrm-oh27 lesson), every file the loader
 rejects must be listed in EXPECTED_REJECTED with its reason, every file that
-loads and writes no budget must be listed in EXPECTED_NO_BUDGET, and the
-number that write an error budget is pinned. A manifest that stops loading,
+loads and writes no budget must be listed in EXPECTED_NO_BUDGET, and every
+file that writes one must carry its agreed budgets in EXPECTED_AGREED_BUDGETS.
+A manifest that stops loading,
 or a fixed one that starts, turns this red.
 
 Run from the ecosystem root with CI's command (.github/workflows/error-budget-seam.yml).
@@ -73,8 +74,6 @@ def _corpus_dirs(root: Path) -> tuple[Path, ...]:
         root / "nthlayer-generate" / "examples" / "opensrm",
     )
 
-# Exact, not a floor: a floor lets manifests leave the seam unseen.
-EXPECTED_WITH_BUDGET = 25  # 2026-11-29, common 5.13.1 / generate 4.2.0 / workers 4.4.0
 # Every budget both sides agree on, as corpus file -> {SLO name: kind}, where
 # the kind is the SLO's parsed slo_type. Named, not counted: a total passes
 # when an SLO changes kind, and a count per kind passes when two SLOs swap
@@ -217,7 +216,7 @@ KIND_WITNESSES = {
 
 # Every corpus file that loads and writes no budget, with why. Named, not
 # counted: with EXPECTED_REJECTED this accounts for every file outside
-# EXPECTED_WITH_BUDGET, so a file that leaves the corpus cannot pass unseen
+# EXPECTED_AGREED_BUDGETS, so a file that leaves the corpus cannot pass unseen
 # (opensrm-r8cs). Only the file names are asserted; the reasons are notes.
 _NO_SLOS = "declares no SLOs"
 _THRESHOLDS_ONLY = "declares judgment thresholds only, no SLOs"
@@ -307,6 +306,11 @@ def _read(path: Path, spec_dir: Path) -> set[str]:
     return {s.query for s in loaded.slos if s.query_kind == "error_budget"}
 
 
+def _flatten(pin: dict) -> dict:
+    """corpus file -> {SLO: kind}, as (file, SLO) -> kind: every difference then has a name."""
+    return {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
+
+
 def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     with_budget = []
     no_budget = set()
@@ -335,14 +339,14 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
             problems[f"{rel} duplicate SLO names"] = sorted({n for n in names if names.count(n) > 1})
         unread, unwritten = written - read, read - written
         slo_types = {s.name: (s.slo_type or "").lower() for s in manifest.slos}
-        kind_of = {_selector(manifest, name): kind for name, kind in slo_types.items()}
+        selector_of = {name: _selector(manifest, name) for name in slo_types}
         agreed = written & read
         agreed_here = {
-            name: kind for name, kind in slo_types.items() if _selector(manifest, name) in agreed
+            name: kind for name, kind in slo_types.items() if selector_of[name] in agreed
         }
         if agreed_here:
             agreed_budgets[rel] = agreed_here
-        ownerless = agreed - set(kind_of)
+        ownerless = agreed - set(selector_of.values())
         if ownerless:
             problems[f"{rel} agreed budgets that no SLO of the file owns"] = sorted(ownerless)
         # This file's pins, as the selector each would be read with.
@@ -395,14 +399,13 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     missing_kinds = sorted(set(KIND_WITNESSES) - agreed_kinds)
     if missing_kinds:
         problems["request-ratio kinds whose witness is not written, read and of its kind"] = missing_kinds
-    # Compared flat, as (file, SLO) -> kind, so every difference has a name to report.
-    expected, got = (
-        {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
-        for pin in (EXPECTED_AGREED_BUDGETS, agreed_budgets)
-    )
+    expected = _flatten(EXPECTED_AGREED_BUDGETS)
+    got = _flatten(agreed_budgets)
     if got != expected:
         problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
-            "no_longer_agreed": sorted(expected.keys() - got.keys()),
+            "no_longer_agreed (file, SLO, kind)": sorted(
+                (*key, expected[key]) for key in expected.keys() - got.keys()
+            ),
             "newly_agreed (file, SLO, kind)": sorted(
                 (*key, got[key]) for key in got.keys() - expected.keys()
             ),
@@ -412,10 +415,16 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
                 if expected[key] != got[key]
             ),
         }
-    if len(with_budget) != EXPECTED_WITH_BUDGET:
-        problems[f"EXPECTED_WITH_BUDGET is {EXPECTED_WITH_BUDGET}, got {len(with_budget)}"] = (
-            with_budget
-        )
+    # Every file that writes a budget is a file of the pin, and the reverse: a
+    # file writing only budgets nobody reads has no agreed entry, and this names
+    # it beside its written_not_read problem (opensrm-wmct; the count it
+    # replaces repeated the pin's file list as a number).
+    if set(with_budget) != set(EXPECTED_AGREED_BUDGETS):
+        pinned_files = set(EXPECTED_AGREED_BUDGETS)
+        problems["files writing a budget vs EXPECTED_AGREED_BUDGETS"] = {
+            "writes a budget, no agreed entry": sorted(set(with_budget) - pinned_files),
+            "agreed entry, writes none": sorted(pinned_files - set(with_budget)),
+        }
     # Every manifest format the loader serves reaches the seam.
     names = {Path(p).name for p in with_budget}
     formats = {
