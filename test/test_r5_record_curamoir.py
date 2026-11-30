@@ -135,10 +135,9 @@ ROUNDS = [
 ]
 
 
-def test_the_round_cases_cover_both_shapes_pass_and_fail():
-    # A guard on the computed parametrize list below.
-    assert len(ROUNDS) >= 7
-    assert {name.split("-")[0] for name, _ in ROUNDS} == {"steps", "results"}
+# Guards on the computed parametrize list below, at import (R5-R33).
+assert len(ROUNDS) >= 7
+assert {name.split("-")[0] for name, _ in ROUNDS} == {"steps", "results"}
 
 
 def _store(record_api, repo: Path, round_: dict) -> dict:
@@ -197,9 +196,8 @@ BAD_STEPS = [
 ]
 
 
-def test_the_bad_step_cases_are_present():
-    # A guard on the computed parametrize list below.
-    assert len(BAD_STEPS) >= 9
+# A guard on the computed parametrize list below, at import (R5-R33).
+assert len(BAD_STEPS) >= 9
 
 
 @pytest.mark.parametrize("breaks", [b for _, b in BAD_STEPS], ids=[n for n, _ in BAD_STEPS])

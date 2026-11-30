@@ -1418,10 +1418,10 @@ MALFORMED_STEPS = [
 ]
 
 
-def test_every_step_rule_has_a_malformed_case():
-    # A guard on the computed parametrize list below: 22 cases, written out.
-    assert len(MALFORMED_STEPS) >= 22
-    assert len({name for name, _ in MALFORMED_STEPS}) == len(MALFORMED_STEPS)
+# Guards on the computed parametrize list below, at import (R5-R33): 22
+# cases, written out, each named once.
+assert len(MALFORMED_STEPS) >= 22
+assert len({name for name, _ in MALFORMED_STEPS}) == len(MALFORMED_STEPS)
 
 
 @pytest.mark.parametrize("breaks", [b for _, b in MALFORMED_STEPS],
@@ -1597,9 +1597,9 @@ AFTER_ROUND0 = [
 ]
 
 
-def test_the_failed_round_0_cases_cover_both_shapes_and_every_round_opener():
-    # Guards on the computed parametrize lists below.
-    assert len(FAILED_ROUND0) >= 4 and len(AFTER_ROUND0) >= 6
+# Guards on the computed parametrize lists below, at import (R5-R33).
+assert len(FAILED_ROUND0) >= 4
+assert len(AFTER_ROUND0) >= 6
 
 
 @pytest.mark.parametrize("make_round0", [m for _, m in FAILED_ROUND0],
