@@ -401,6 +401,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
         problems["request-ratio kinds whose witness is not written, read and of its kind"] = missing_kinds
     expected = _flatten(EXPECTED_AGREED_BUDGETS)
     got = _flatten(agreed_budgets)
+    # One helper flattens both sides, so a broken one would compare empty with
+    # empty: hold it to the pin's own size.
+    assert len(expected) == sum(len(slos) for slos in EXPECTED_AGREED_BUDGETS.values()) > 0
     if got != expected:
         problems["EXPECTED_AGREED_BUDGETS (budgets written and read, by file and SLO)"] = {
             "no_longer_agreed (file, SLO, kind)": sorted(
