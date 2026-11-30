@@ -277,12 +277,13 @@ REFUSED = [
     (["--leg", "main", "--components", "core", "--overrides", "core=main/"], "not a plain ref"),
     (["--leg", "main", "--components", "core", "--overrides", "core="], "not a plain ref"),
     (["--leg", "main", "--components", "core", "--overrides", "core=refs/pull/5/head"], "not a plain ref"),
+    (["--leg", "main", "--components", "core", "--overrides", "core=/main"], "not a plain ref"),
 ]
 
 
 @pytest.mark.parametrize(("argv", "reason"), REFUSED)
 def test_bad_input_is_refused_with_exit_2(argv, reason, api, capsys):
-    assert len(REFUSED) == 13
+    assert len(REFUSED) == 14
     code, out, err = _run(capsys, argv)
     assert code == 2 and out == ""
     assert reason in err
