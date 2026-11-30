@@ -305,7 +305,7 @@ def _read(path: Path, spec_dir: Path) -> set[str]:
     return {s.query for s in loaded.slos if s.query_kind == "error_budget"}
 
 
-def _flatten(pin: dict) -> dict:
+def _flatten(pin: dict[str, dict[str, str]]) -> dict[tuple[str, str], str]:
     """corpus file -> {SLO: kind}, as (file, SLO) -> kind: every difference then has a name."""
     return {(f, slo): kind for f, slos in pin.items() for slo, kind in slos.items()}
 
@@ -407,7 +407,9 @@ def test_measure_reads_exactly_the_error_budget_generate_writes(tmp_path):
     for (f, slo), kind in expected.items():
         rebuilt.setdefault(f, {})[slo] = kind
     if not expected:
-        problems["EXPECTED_AGREED_BUDGETS is empty or flattens to nothing"] = len(expected)
+        problems["EXPECTED_AGREED_BUDGETS is empty or flattens to nothing"] = {
+            "pinned files": sorted(EXPECTED_AGREED_BUDGETS),
+        }
     elif rebuilt != EXPECTED_AGREED_BUDGETS:
         problems["EXPECTED_AGREED_BUDGETS does not flatten back into itself"] = {
             "files lost (an empty entry?)": sorted(set(EXPECTED_AGREED_BUDGETS) - set(rebuilt)),
