@@ -1500,8 +1500,8 @@ def test_a_gate_with_no_round_0_is_unchanged():
 # ----------------- round 0 events logged before opensrm-6kqs.20 (results)
 #
 # Rob's ruling (2026-11-30): such an event derives the same lenses.provenance
-# entry (UNAVAILABLE when results.provenance_checks exists and is not ok,
-# else ok; findings as logged) and NO preflight object: nothing unmeasured is
+# entry (UNAVAILABLE when results.provenance_checks exists, is not ok and the
+# event has no finding, which is the script's exit 1; else ok; findings as logged) and NO preflight object: nothing unmeasured is
 # invented. Its verdict is checked as before.
 
 
@@ -1515,11 +1515,25 @@ def test_a_results_event_derives_the_lens_entry_and_no_preflight_object():
     assert r5_record.validate(out)["valid"] is True
 
 
-def test_a_results_event_whose_checks_failed_is_unavailable_with_its_findings():
+def test_a_results_event_whose_checks_hit_is_ok_with_its_findings():
+    """provenance_checks is ok only on exit 0 (r5-supervise round 0), so a run
+    that hit (exit 2) logs ok false WITH findings: the checks ran."""
     out = r5_record.build(_stopped(round0_v1(findings=[hit()], verdict="PREFLIGHT_FAILED")))
     assert out["rounds"][0]["lenses"] == {
-        "provenance": {"model": None, "status": "UNAVAILABLE", "findings": [hit()]}}
+        "provenance": {"model": None, "status": "ok", "findings": [hit()]}}
     assert "preflight" not in out["rounds"][0]
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
+
+
+def test_a_results_event_whose_checks_could_not_run_is_unavailable():
+    """Exit 1: ok false and no finding, the only case the old event marks as
+    checks that did not run."""
+    event = round0_v1(verdict="PREFLIGHT_FAILED")
+    event["results"]["provenance_checks"]["ok"] = False
+    out = r5_record.build(_stopped(event))
+    assert out["rounds"][0]["lenses"] == {
+        "provenance": {"model": None, "status": "UNAVAILABLE", "findings": []}}
+    assert r5_record.round0_failed(out["rounds"][0]) is True
     assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
 
 

@@ -25,7 +25,7 @@ this on 3.12. (It passed on 3.9 locally on 2026-11-30 too, but cúramóir does
 not promise that, so no CI leg relies on it.)
 
 Run: CURAMOIR_SRC=<curamoir checkout> uv run --no-project --python 3.12 \\
-     --with pytest --with pyyaml pytest -q test/test_r5_record_curamoir.py
+     --with pytest --with pyyaml pytest -q test/test_curamoir_record_seam.py
 """
 
 from __future__ import annotations

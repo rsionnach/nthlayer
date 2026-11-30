@@ -127,7 +127,10 @@ Events written before opensrm-6kqs.20 (the archives since 6kqs.5) carry
 ``"results": {<name>: {"ok": bool, "command": str|null, "output_tail":
 str|null}}`` in place of ``steps`` and ``checks``. They derive the same
 ``lenses.provenance`` entry (status UNAVAILABLE when
-``results.provenance_checks`` exists and is not ok, else ok; the findings
+``results.provenance_checks`` exists, is not ok and the event has no
+finding: its result is ok only on exit 0, so a not-ok result with findings
+is a run that hit, exit 2, and one without is exit 1, checks that could not
+run; else ok; the findings
 as logged, cut to ``FINDING_KEYS``) and NO ``preflight`` object: an old
 result has no argv, exit, duration or byte count, and nothing unmeasured is
 invented. Their verdict is checked as before: ``PREFLIGHT_FAILED`` exactly
@@ -619,8 +622,11 @@ def _preflight_round(event: dict, head: str | None) -> tuple[dict, bool]:
     if steps_shape:
         available = event["checks"]["available"]
     else:
+        # The checks' result is ok only on exit 0 (r5-supervise round 0): a hit
+        # (exit 2) is not ok but comes with findings, so only a not-ok result
+        # with no finding is the exit 1 of checks that could not run.
         checks = event["results"].get("provenance_checks")
-        available = checks is None or checks["ok"]
+        available = checks is None or checks["ok"] or bool(event["findings"])
     entry = {"model": None, "status": "ok" if available else "UNAVAILABLE",
              "findings": [{k: copy.deepcopy(f[k]) for k in FINDING_KEYS if k in f}
                           for f in event["findings"]]}

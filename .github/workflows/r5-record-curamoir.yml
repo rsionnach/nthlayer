@@ -3,7 +3,7 @@ name: r5-record-curamoir
 # opensrm-6kqs.20: a preflight round (round 0) that scripts/r5_record.py
 # derives must pass cúramóir's own round-record validator unchanged (Rob's
 # ruling, 2026-11-30). cúramóir owns the section 6 shape; this runs
-# test/test_r5_record_curamoir.py, which builds round 0 from round0_completed
+# test/test_curamoir_record_seam.py, which builds round 0 from round0_completed
 # events and stores it through curamoir.gate.record's public API (start,
 # append_round), asserting nothing is refused or dropped.
 #
@@ -27,7 +27,7 @@ on:
       # r5_findings, as r5_record does.
       - scripts/r5_provenance_checks.py
       - scripts/r5_findings.py
-      - test/test_r5_record_curamoir.py
+      - test/test_curamoir_record_seam.py
       - .github/workflows/r5-record-curamoir.yml
   pull_request:
     branches: [main]
@@ -37,7 +37,7 @@ on:
       # r5_findings, as r5_record does.
       - scripts/r5_provenance_checks.py
       - scripts/r5_findings.py
-      - test/test_r5_record_curamoir.py
+      - test/test_curamoir_record_seam.py
       - .github/workflows/r5-record-curamoir.yml
   schedule:
     - cron: "50 4 * * *"
@@ -65,4 +65,4 @@ jobs:
           CURAMOIR_SRC: ${{ github.workspace }}/curamoir
         run: >
           uv run --no-project --python 3.12 --with pytest --with pyyaml
-          pytest -q test/test_r5_record_curamoir.py
+          pytest -q test/test_curamoir_record_seam.py
