@@ -48,7 +48,7 @@ REPOS = {
 }
 LEGS = ("main", "released")
 USAGE = "three_tier_refs.py --leg main|released --components common,core,... [--overrides 'core=v4.0.12 ...']"
-# Characters a branch, tag or SHA may use here. Anything else (spaces, "..",
+# Characters a branch or tag name may use here. Anything else (spaces, "..",
 # "?", "#", "%") could change the API path the ref is placed in.
 _REF_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/")
 
