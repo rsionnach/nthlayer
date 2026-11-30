@@ -222,8 +222,13 @@ examples, generator-specific scripts.
     `r5_baseline.py` re-derives a record's rounds to check them. Tests:
     `test/test_r5_record.py`, on the runner's Python and on 3.9.
     A `round0_completed` audit event becomes a `preflight` round, round 1
-    (opensrm-6kqs.5). A `verdict_recorded` event, logged last, becomes the
-    record's `verdict` (state, `tree_sha`, `head_sha`); `check <record or
+    (opensrm-6kqs.5), in the spec's v1.16 shape that cúramóir validates:
+    the R5-R33 hits under `lenses.provenance` with `model` null, and
+    `preflight: {"steps": [...]}` with each tool run's argv, exit, duration,
+    output tail and byte count. Events logged before opensrm-6kqs.20 carry
+    no steps, so their round has no `preflight` object. A `verdict_recorded`
+    event, logged last, becomes the record's `verdict` (state, `tree_sha`,
+    `head_sha`); `check <record or
     verdict.json> (--repo <path> [--ref <rev>] | --tree <sha>)` is section 6's
     verdict check, which r5-supervise and epic-executor run before `bd close`:
     exit 0 when the verdict is CLEAN for that exact tree, 2 refused (naming
@@ -318,6 +323,11 @@ examples, generator-specific scripts.
     the content checks the three-tier run makes on the breach, snapshot,
     case, heartbeat and bench result, each shown to refuse a wrong row
     (opensrm-yze8).
+  - `r5-record-curamoir.yml` — `test/test_curamoir_record_seam.py`: a
+    preflight round `scripts/r5_record.py` derives goes through cúramóir's
+    own `record.start` and `append_round` unchanged, at a pinned cúramóir
+    commit (`CURAMOIR_SRC`; unset fails, never skips). On PRs touching
+    r5_record or the test, and nightly (opensrm-6kqs.20).
   - `override-binding-smoke.yml` — `test/test_jmy18_smoke.py`, the real
     override-adapter against the real core app in one process, siblings at
     `main`; nightly, and on PRs/pushes touching the test (opensrm-qgmy).
