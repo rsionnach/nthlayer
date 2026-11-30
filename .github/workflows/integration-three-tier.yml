@@ -53,7 +53,7 @@
 # Trigger policy:
 #   - cron 04:00 UTC nightly: both legs
 #   - workflow_dispatch: both legs, optionally with `refs` overriding single
-#     components in both, e.g. `workers=v4.3.0 common=main`
+#     components in both, e.g. `workers=v4.4.0 common=main`
 #   - NOT on push/PR: the test takes ~5 min and boots Docker
 
 name: integration-three-tier
@@ -62,7 +62,7 @@ on:
   workflow_dispatch:
     inputs:
       refs:
-        description: "component=ref pairs, space-separated, applied to both legs (e.g. workers=v4.3.0)"
+        description: "component=ref pairs, space-separated, applied to both legs (e.g. workers=v4.4.0); a ref older than the harness may fail"
         required: false
         default: ""
         type: string

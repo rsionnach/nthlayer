@@ -381,7 +381,7 @@ two blockers it named, opensrm-saun.1.2 and saun.1.3, are closed).
     against the latest released common.
 
   The front door (the harness) is at the workflow's own ref in both.
-  `refs` (`component=ref` pairs, e.g. `workers=v4.3.0`) overrides single
+  `refs` (`component=ref` pairs, e.g. `workers=v4.4.0`) overrides single
   components in both legs.
 - Reading a red: `main` red is a break on main. `released` red with a
   component's main ahead of its tag (the job summary's table says how
