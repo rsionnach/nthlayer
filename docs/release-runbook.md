@@ -75,7 +75,13 @@ BREAKING CHANGE: minimum Python is now 3.11.
 4. **Merge the release PR.** `release-please` then:
    - Creates a GitHub release at the new tag
    - For most repos: tag is `v{X}.{Y}.{Z}`
-   - For the meta-package: tag is `meta-v{X}.{Y}.{Z}`
+   - For the meta-package: tag is `meta-v{X}.{Y}.{Z}`. Until
+     opensrm-j7uw lands (2026-11-30): the releases before 1.0.4 are
+     tagged `meta-vv…`, so 1.0.4's changelog compare link names a
+     `meta-v1.0.3` tag that does not exist (expected; never push it,
+     `release.yml` would publish on it). After 1.0.4 publishes, remove
+     `last-release-sha` and `commit-search-depth` from
+     `release-please-config.json` under opensrm-j7uw.
 5. **Watch `release.yml` fire.** Triggered by GitHub release publish.
    Steps: build wheel + sdist → `twine check` → smoke gate (Docker
    container, `tests/smoke/`) → PyPI publish via trusted publishing.

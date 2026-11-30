@@ -135,3 +135,11 @@ jobs:
         run: uv run --no-project --with pytest pytest -q test/test_three_tier_refs.py
       - name: three-tier-refs tests (Python 3.9)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_three_tier_refs.py
+
+      # The meta-package's next release tag, as release-please builds and reads
+      # it (opensrm-j6ou): meta-v<version>, not meta-vv<version>, matched by
+      # release.yml, with the last-release-sha bridge from meta-vv1.0.3.
+      - name: release-please tag tests
+        run: uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
+      - name: release-please tag tests (Python 3.9)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_release_please_tags.py
