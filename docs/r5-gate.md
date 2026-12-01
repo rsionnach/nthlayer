@@ -215,6 +215,25 @@ between the check and the merge cannot merge an unjudged tree. Doc-only PRs
 are exempt. A gate over several repos records no verdict: gate each repo on
 its own.
 
+#### A PR that changes the record format (opensrm-pu5l)
+
+The hook reads records with main's `scripts/r5_record.py` (and the
+`scripts/r5_findings.py` it imports). A PR that changes the archive format,
+as nthlayer#246 did, ends its own gate with a record in the new format, and
+main's builder refuses it (`record_refused`), however clean the gate was. The
+hook still refuses that merge: running the PR's own reader would let a PR
+choose its judge. It names the case instead, when main refused the record
+and the PR changes one of those two files (or its file list is truncated, so
+it may). The owner then checks the verdict with the PR's own reader, from
+the bead's worktree at the PR head:
+
+```bash
+python3 scripts/r5_record.py check <root>/.claude/r5-state-<id>-completed.json --tree <tree>
+```
+
+and, on exit 0, merges by hand. Reading only the `verdict_recorded` event,
+so a format change stops tripping the check at all, is opensrm-kz22 (parked).
+
 ## Records
 
 The shapes are the R5 Gate v2 spec's section 6, which cúramóir owns and this

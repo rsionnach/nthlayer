@@ -59,6 +59,10 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
 7. Allowed when one of the bead's archives (whose record names this bead)
    passes ``r5_record.check`` for that tree. Otherwise refused, naming each
    archive's reason.
+8. ``r5_record`` here is main's, never the PR's. When main's builder refuses
+   a record (``record_refused``) and the PR changes ``READERS``, the record
+   is probably in the PR's new format: still refused, but the message names
+   that case and the owner's hand-merge (opensrm-pu5l; docs/r5-gate.md).
 
 Standard library only, Python 3.9 compatible, like the other gate scripts.
 """
@@ -86,10 +90,21 @@ HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z0-9_.-]+)\2")
 MERGE_WORDS = re.compile(r"""(?<![\w-])['"]?gh['"]?\s+['"]?pr['"]?\s+['"]?merge(?![\w-])""")
 BEAD = re.compile(r"\bopensrm-[0-9a-z]+(?:\.[0-9]+)*\b")
 PR_URL = re.compile(r"^https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)/?$")
+# The code this check reads gate records with, in the front door
+# (opensrm-pu5l): r5_record.py builds them, with r5_findings.py's lens and
+# severity tables. The hook runs main's copies, never a PR's.
+FRONT_DOOR = "nthlayer"
+READERS = ("scripts/r5_record.py", "scripts/r5_findings.py")
 
 
 class Refused(Exception):
-    """The merge is refused; the message says why."""
+    """The merge is refused; the message says why. ``bootstrap`` is set when
+    the refusal is the archive-format case (``reader_change``): "changes" or
+    "may change", else None."""
+
+    def __init__(self, message: str, bootstrap: str | None = None):
+        super().__init__(message)
+        self.bootstrap = bootstrap
 
 
 class GhError(RuntimeError):
@@ -443,6 +458,18 @@ def archives_for(root: Path, bead: str, repo_name: str) -> list[Path]:
     return out
 
 
+def reader_change(facts: dict, repo_name: str) -> str | None:
+    """Whether the PR "changes" or "may change" (its file list is truncated)
+    the front door's record readers, or None (opensrm-pu5l)."""
+    if repo_name != FRONT_DOOR:
+        return None
+    if any(f in READERS for f in facts["files"]):
+        return "changes"
+    if facts["changed"] > len(facts["files"]):
+        return "may change"
+    return None
+
+
 def head_tree(repo: str, sha: str) -> str:
     tree = gh(["api", f"repos/{repo}/commits/{sha}", "--jq", ".commit.tree.sha"]).strip()
     if not r5_record._full_sha(tree):
@@ -489,6 +516,7 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
                       + ("" if match is None else f" (got {match})"))
     name = repo.split("/", 1)[1]
     reasons = []
+    unreadable = False  # main's builder refused a record of this bead
     for bead in beads:
         paths = archives_for(root, bead, name)
         if not paths:
@@ -516,8 +544,19 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
                 return (f"{repo}#{number}: {bead} verdict CLEAN for tree {tree} "
                         f"({path.name})")
             reasons.append(f"{path.name}: {result['reason']}: {result['detail']}")
-    raise Refused(f"{repo}#{number} (head {facts['head'][:12]}, tree {tree[:12]}): "
-                  + "; ".join(reasons))
+            unreadable = unreadable or result["reason"] == "record_refused"
+    message = (f"{repo}#{number} (head {facts['head'][:12]}, tree {tree[:12]}): "
+               + "; ".join(reasons))
+    change = reader_change(facts, name) if unreadable else None
+    if change:
+        # Still refused: a PR's own reader never judges it (Rob, 2026-12-01).
+        message += (f". This PR {change} {' or '.join(READERS)}, which this check "
+                    "reads gate records with, and main's copy refused the record: a "
+                    "record in the PR's new format is expected to be unreadable to "
+                    "main (the archive-format bootstrap, opensrm-pu5l). If the gate "
+                    "was CLEAN for this tree, the owner merges by hand "
+                    "(docs/r5-gate.md, \"A PR that changes the record format\")")
+    raise Refused(message, bootstrap=change)
 
 
 # --------------------------------------------------------------------- CLI

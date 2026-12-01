@@ -242,7 +242,9 @@ examples, generator-specific scripts.
     head's tree (from `gh api`), and the merge is bound to that head
     (`--match-head-commit`, no `--auto`). Doc-only (`.md`, `.rst`,
     `.txt`), release-please and dependabot PRs are exempt. A merge it cannot
-    judge is refused. Standard library only. Tests:
+    judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
+    PR that changes the record format is refused with that case named, and
+    the owner merges it by hand (opensrm-pu5l). Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
     (R5 Gate v2 Phase A.5, opensrm-6kqs.5; R5-R1, R5-R33): over the test
