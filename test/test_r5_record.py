@@ -2328,7 +2328,11 @@ def test_a_duration_that_is_not_finite_seconds_is_still_refused(d):
 
 
 def test_step_gives_the_tool_no_stdin():
-    """A tool that reads stdin gets EOF at once instead of hanging round 0."""
-    rc, s, _ = _step("reads", "--", sys.executable, "-c",
-                     "import sys; print(repr(sys.stdin.read()))")
-    assert rc == 0 and s["exit"] == 0 and s["output_tail"].strip() == "''"
+    """A tool that reads stdin gets EOF at once instead of hanging round 0.
+    The CLI is handed a stdin with data in it: pytest already points fd 0 at
+    /dev/null, so an inherited stdin would look empty too (6kqs.21 provenance)."""
+    out = subprocess.run([sys.executable, str(SCRIPT), "step", "reads", "--", sys.executable,
+                          "-c", "import sys; print(repr(sys.stdin.read()))"],
+                         input="leak", capture_output=True, text=True)
+    s = json.loads(out.stdout)
+    assert out.returncode == 0 and s["exit"] == 0 and s["output_tail"].strip() == "''"
