@@ -2190,3 +2190,28 @@ def test_a_state_that_cannot_be_removed_leaves_no_archive(tmp_path, monkeypatch)
         r5_record.archive(st, root)
     assert st.exists()
     assert sorted(p.name for p in (root / ".claude").iterdir()) == [st.name]
+
+
+def test_a_rerun_after_a_crash_finishes_instead_of_archiving_twice(tmp_path):
+    """Killed after the link, before the state's removal: both files remain.
+    The re-run recognises its own record (edix edge-cases pass)."""
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True)
+    plain = root / ".claude" / "r5-state-fx.1-completed.json"
+    plain.write_text(json.dumps(r5_record.build(_finished())))
+    out, st, claude = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(plain)
+    assert not st.exists()
+    assert sorted(p.name for p in claude.glob("r5-state-*")) == [plain.name]
+
+
+def test_a_failed_round_0_archives(tmp_path):
+    """Round 0's failure path: only the preflight round and its verdict, status
+    failed (r5-supervise Round 0, step 4; edix edge-cases pass)."""
+    record = dict(_stopped(round0(suite_exit=1, verdict="PREFLIGHT_FAILED")), status="failed")
+    built = r5_record.build(record)
+    assert [r["kind"] for r in built["rounds"]] == ["preflight"]
+    out, st, claude = _archive(tmp_path, record)
+    assert out.returncode == 0, out.stderr
+    assert not st.exists()

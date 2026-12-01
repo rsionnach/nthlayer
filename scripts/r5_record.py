@@ -1325,6 +1325,17 @@ def archive(state_path: Path, root: Path) -> Path:
     if isinstance(record.get("repo"), str):
         names.append(f"r5-state-{ident}-{record['repo']}-completed.json")
     directory = root / ".claude"
+    # A run killed between the link and the state's removal leaves both; the
+    # re-run finds its own record and finishes, rather than writing the gate
+    # a second time under the next name (edix edge-cases pass).
+    for name in names:
+        try:
+            done = _load(str(directory / name)) == record
+        except (OSError, ValueError):
+            done = False
+        if done:
+            state_path.unlink()
+            return directory / name
     tmp = directory / f".r5-archive-{ident}-{os.getpid()}.tmp"
     try:
         tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n",
