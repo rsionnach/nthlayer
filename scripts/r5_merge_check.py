@@ -60,7 +60,8 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    passes ``r5_record.check`` for that tree. Otherwise refused, naming each
    archive's reason.
 8. ``r5_record`` here is main's, never the PR's. When main's builder refuses
-   a record (``record_refused``) and the PR changes ``READERS``, the record
+   a record (``record_refused``) and the PR changes ``READERS`` (or may: its
+   file list is truncated), the record
    is probably in the PR's new format: still refused, but the message names
    that case and the owner's hand-merge (opensrm-pu5l; docs/r5-gate.md).
 
@@ -100,7 +101,8 @@ READERS = ("scripts/r5_record.py", "scripts/r5_findings.py")
 class Refused(Exception):
     """The merge is refused; the message says why. ``bootstrap`` is set when
     the refusal is the archive-format case (``reader_change``): "changes" or
-    "may change", else None."""
+    "may change", else None. It is the structured form of that case, for
+    callers and tests; the message carries the same fact for the session."""
 
     def __init__(self, message: str, bootstrap: str | None = None):
         super().__init__(message)

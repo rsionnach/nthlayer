@@ -225,10 +225,11 @@ hook still refuses that merge: running the PR's own reader would let a PR
 choose its judge. It names the case instead, when main refused the record
 and the PR changes one of those two files (or its file list is truncated, so
 it may). The owner then checks the verdict with the PR's own reader, from
-the bead's worktree at the PR head:
+the bead's worktree at the PR head, against the archive the refusal names
+(`<id>` is the bead without its `opensrm-` prefix):
 
 ```bash
-python3 scripts/r5_record.py check <root>/.claude/r5-state-<id>-completed.json --tree <tree>
+python3 scripts/r5_record.py check <root>/.claude/r5-state-<id>-completed.json --repo .
 ```
 
 and, on exit 0, merges by hand. Reading only the `verdict_recorded` event,
