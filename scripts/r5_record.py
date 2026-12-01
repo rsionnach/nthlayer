@@ -29,7 +29,8 @@ the re-derivation over the whole archive a change in the shape needs.
 ``archive`` builds, refuses a state that is not finished or a record with no
 rounds, validates, writes ``<root>/.claude/r5-state-<id>-completed.json``
 (else ``-<repo>-``) without overwriting, then removes the state file and
-prints the archive's path: exit 0; 2 refused (nothing changed); 1 usage or
+prints the archive's path (a re-run that finds its own record there only
+removes the state file): exit 0; 2 refused (nothing changed); 1 usage or
 unreadable. A ``completed_passes`` entry with no string ``name`` is refused
 (``summary_without_name``), not skipped: five archives keyed it ``pass`` and
 passed every check (opensrm-edix).
@@ -1287,7 +1288,7 @@ ARCHIVE_REFUSALS = {
     "bad_bead": "target_bead is not an opensrm-<id> string",
     "no_rounds": "the built record has no rounds: nothing the gate did is recorded",
     "invalid": "the built record fails validate",
-    "archive_exists": "both 3a names are taken (r5-state-<id>-completed.json and "
+    "archive_exists": "every 3a name is taken (r5-state-<id>-completed.json and "
                       "r5-state-<id>-<repo>-completed.json): name it by hand",
 }
 
@@ -1305,7 +1306,9 @@ def archive(state_path: Path, root: Path) -> Path:
     ``r5-state-<id>-completed.json``, else ``r5-state-<id>-<repo>-completed.json``,
     never over an existing file, and only then remove the state file. Returns
     the archive's path; BuildRefused or ArchiveRefused leave every file as it
-    was. Archives written by hand skipped the build (no ``rounds[]``) on
+    was. A re-run that finds its own record already under a 3a name (a run
+    stopped between the write and the state's removal) only removes the
+    state file. Archives written by hand skipped the build (no ``rounds[]``) on
     2026-11-17/18; one command cannot be half-run."""
     data = _load(str(state_path))
     if not isinstance(data, dict) or data.get("status") not in ("completed", "failed"):
@@ -1349,8 +1352,8 @@ def archive(state_path: Path, root: Path) -> Path:
             try:
                 state_path.unlink()
             except OSError:
-                # Kept state means no archive: a re-run would otherwise
-                # write the gate a second time under the -<repo>- name.
+                # If the state file cannot be removed, take the archive back
+                # out, so a re-run does not write the gate twice.
                 target.unlink()
                 raise
             return target
