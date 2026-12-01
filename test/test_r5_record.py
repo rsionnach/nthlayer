@@ -416,6 +416,9 @@ REFUSAL_CASES = {
     # 6kqs.2 logged sha as a JSON number: unreadable, so the head is unknown.
     "bad_commit_event": lambda: _with_commit(sha=5859972),
     "bad_summary": lambda: dict(full_gate(), completed_passes=5),
+    # opensrm-edix: a summary keyed "pass", as five archived gates wrote them.
+    "summary_without_name": lambda: dict(full_gate(), completed_passes=[
+        {"pass": "correctness", "fix_iterations": 1}]),
     # A reviewer dispatched and never answered: dropping it would record a
     # gate with one review fewer than it ran.
     "dispatch_unanswered": lambda: dict(full_gate(), audit_trail=full_gate()["audit_trail"] + [
@@ -476,7 +479,7 @@ def test_a_per_repo_map_of_shas_names_its_commits_not_its_repos():
 # Collected at import, so guarded at import: an empty list would collect zero
 # cases and pass (R5-R33, collection-time parametrise without a minimum).
 REFUSAL_REASONS = sorted(REFUSAL_CASES)
-assert len(REFUSAL_REASONS) >= 24
+assert len(REFUSAL_REASONS) >= 25
 
 
 @pytest.mark.parametrize("reason", REFUSAL_REASONS)
@@ -489,7 +492,7 @@ def test_each_refusal(reason, monkeypatch):
 def test_every_refusal_reason_has_a_case():
     # The parametrise list above must not shrink silently below the set.
     assert set(REFUSAL_CASES) == set(r5_record.REFUSALS)
-    assert len(REFUSAL_CASES) >= 24
+    assert len(REFUSAL_CASES) >= 25
 
 
 # --------------------------------------------------------------- validate
@@ -2024,3 +2027,141 @@ def test_a_pause_for_a_hyphenated_pass_after_the_cutoff_is_ambiguous():
         "event": "supervisor_blocked", "pass": "edge-cases",
         "reason": "reviewer stalled; escalated to the user"}], started_at=r5_record.STEP3_CUTOFF)
     assert _refusal(record) == "blocked_resend_ambiguous"
+
+
+# ------------------------------------------------- pass summaries (edix)
+#
+# opensrm-edix: five archives carried completed_passes entries keyed "pass",
+# not the skill's schema "name" (r5-supervise, "Step 9": {"name": "<pass>",
+# "findings_count_initial", "findings_count_final", "fix_iterations", ...}).
+# build skipped every such entry, so their summaries were never checked
+# against the rounds, and validate passed. The shapes below are the keys those
+# archives held (.claude/r5-archive-backup-2026-12-01-pass-key/), with
+# synthetic values.
+EDIX_SHAPES = {
+    "6kqs.13-taz2-x0r9": {"pass": "correctness", "final_counts": {"critical": 0},
+                          "fix_iterations": 1},
+    "he37-xt9b": {"pass": "correctness", "completed_at": "2026-11-30T12:00:00+00:00",
+                  "findings": 1, "iterations": 1},
+}
+
+
+@pytest.mark.parametrize("summary", list(EDIX_SHAPES.values()), ids=list(EDIX_SHAPES))
+def test_a_summary_keyed_pass_is_refused_not_skipped(summary):
+    record = dict(full_gate(), completed_passes=[
+        summary, {"name": "edge-cases", "fix_iterations": 0},
+        {"name": "provenance", "fix_iterations": 0}])
+    assert _refusal(record) == "summary_without_name"
+
+
+@pytest.mark.parametrize("entry", ["correctness", None, ["correctness", 1]],
+                         ids=["string", "null", "list"])
+def test_a_summary_that_is_not_an_object_is_refused(entry):
+    assert _refusal(dict(full_gate(), completed_passes=[entry])) == "bad_summary"
+
+
+def test_a_summary_whose_name_is_not_a_string_is_refused():
+    assert _refusal(dict(full_gate(), completed_passes=[
+        {"name": 3, "fix_iterations": 1}])) == "summary_without_name"
+
+
+# ---------------------------------------------------------- archive (edix)
+#
+# r5-supervise Final step 3a: target r5-state-<bead>-completed.json (<bead>
+# without "opensrm-"), else r5-state-<bead>-<repo>-completed.json, else stop;
+# build, validate, move without overwriting, and only then remove the state
+# file. opensrm-edix makes that one command so it cannot be half-done.
+
+def _finished(record: dict | None = None) -> dict:
+    """Final step 3 sets status completed before 3a archives."""
+    return dict(record or full_gate(), status="completed")
+
+
+def _archive(tmp_path, record, *extra) -> tuple:
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True, exist_ok=True)
+    st = root / ".claude" / "r5-active-nthlayer.json"
+    st.write_text(json.dumps(record))
+    out = _cli("archive", str(st), "--root", str(root), *extra)
+    return out, st, root / ".claude"
+
+
+def test_archive_writes_the_built_record_and_removes_the_state(tmp_path):
+    out, st, claude = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    target = claude / "r5-state-fx.1-completed.json"
+    assert out.stdout.strip() == str(target)
+    written = json.loads(target.read_text())
+    assert written == r5_record.build(_finished())
+    assert r5_record.validate(written)["valid"] is True
+    assert not st.exists()
+
+
+def test_archive_takes_the_repo_name_when_the_plain_one_exists(tmp_path):
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True)
+    first = root / ".claude" / "r5-state-fx.1-completed.json"
+    first.write_text("{}")
+    out, st, claude = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    assert first.read_text() == "{}"  # never overwritten
+    assert (claude / "r5-state-fx.1-nthlayer-completed.json").is_file()
+    assert not st.exists()
+
+
+def _refused_archive(tmp_path, record, before=()) -> tuple:
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True, exist_ok=True)
+    for name in before:
+        (root / ".claude" / name).write_text("{}")
+    out, st, claude = _archive(tmp_path, record)
+    archives = sorted(p.name for p in claude.glob("r5-state-*-completed.json"))
+    return out, st, archives
+
+
+def test_archive_refuses_when_both_names_are_taken(tmp_path):
+    taken = ("r5-state-fx.1-completed.json", "r5-state-fx.1-nthlayer-completed.json")
+    out, st, archives = _refused_archive(tmp_path, _finished(), taken)
+    assert out.returncode == 2
+    assert "archive_exists" in out.stderr
+    assert st.exists() and archives == sorted(taken)
+
+
+@pytest.mark.parametrize("make,reason", [
+    (lambda: _finished(dict(full_gate(), completed_passes=[EDIX_SHAPES["he37-xt9b"]])),
+     "summary_without_name"),
+    (lambda: _finished(state([], [])), "no_rounds"),
+    (lambda: dict(_finished(), status="in_progress"), "not_finished"),
+    (lambda: dict(_finished(), target_bead="fx.1"), "bad_bead"),
+    (lambda: dict(_finished(), target_bead=None), "bad_bead"),
+], ids=["pass-keyed-summary", "no-rounds", "in-progress",
+        "bead-without-prefix", "no-bead"])
+def test_archive_refuses_and_leaves_everything_in_place(tmp_path, make, reason):
+    record = make()
+    out, st, archives = _refused_archive(tmp_path, record)
+    assert out.returncode == 2
+    assert reason in out.stderr
+    assert st.exists() and json.loads(st.read_text()) == record
+    assert archives == []
+
+
+def test_a_failed_gate_archives(tmp_path):
+    """Round 0's failure path archives a status "failed" record (3a)."""
+    out, st, claude = _archive(tmp_path, dict(_finished(), status="failed"))
+    assert out.returncode == 0, out.stderr
+
+
+@pytest.mark.parametrize("args", [
+    ["archive"], ["archive", "s.json"], ["archive", "s.json", "--root"],
+    ["archive", "s.json", "--rot", "x"],
+])
+def test_archive_usage_exits_1(args):
+    assert _cli(*args).returncode == 1
+
+
+def test_archive_of_a_missing_root_or_state_exits_1(tmp_path):
+    st = tmp_path / "s.json"
+    st.write_text(json.dumps(_finished()))
+    assert _cli("archive", str(st), "--root", str(tmp_path / "nope")).returncode == 1
+    (tmp_path / ".claude").mkdir()
+    assert _cli("archive", str(tmp_path / "missing.json"), "--root", str(tmp_path)).returncode == 1

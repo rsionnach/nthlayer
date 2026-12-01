@@ -174,7 +174,8 @@ examples, generator-specific scripts.
     which derivation each pass used, `rounds` for a record that carries
     `rounds[]` (opensrm-6kqs.14). Its hook-refused dispatches are
     `r5_record.py`'s `KNOWN_REFUSED`, read by import, not a copy
-    (opensrm-6kqs.16). Standard library
+    (opensrm-6kqs.16). It names every archive it refuses, then exits 2
+    (opensrm-edix). Standard library
     only. Tests: `test/test_r5_baseline.py`, run by `ci.yml` on the runner's
     Python and on 3.9 (as the shim runs), over synthetic fixtures, one per
     archive pattern (opensrm-6kqs.8). The
@@ -217,8 +218,11 @@ examples, generator-specific scripts.
     (opensrm-6kqs.14), the one table of hook-refused dispatches, which
     `r5_baseline.py` imports too (opensrm-6kqs.16). It never edits its
     input and refuses, with a reason from a fixed set, a record whose rounds
-    would contradict its own `completed_passes`. r5-supervise calls it at
-    archive time through the workspace shim `.claude/bin/r5-record.sh`, and
+    would contradict its own `completed_passes`, or one of whose pass
+    summaries has no `name` (opensrm-edix). `archive <state> --root <root>`
+    is Final step 3a in one command: build, validate, the archive name,
+    a move that never overwrites, then the state file removed. r5-supervise
+    calls it through the workspace shim `.claude/bin/r5-record.sh`, and
     `r5_baseline.py` re-derives a record's rounds to check them. Tests:
     `test/test_r5_record.py`, on the runner's Python and on 3.9.
     A `round0_completed` audit event becomes a `preflight` round, round 1

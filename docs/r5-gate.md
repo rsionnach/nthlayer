@@ -260,7 +260,12 @@ file does not restate; NthLayer's scripts implement them.
   by hand: round 0 (`preflight`), then one `review` or `verify` round per
   reviewer and one `fix` round per fix, each with its head, timestamps and
   per-lens measurements (null when unmeasured, never 0). It ends in the
-  `verdict`, below.
+  `verdict`, below. The supervisor archives with one command,
+  `r5-record.sh archive <state file> --root <ecosystem root>`, which builds,
+  validates, names and moves the record and removes the state file, or
+  changes nothing (opensrm-edix: three archives were written by hand with no
+  `rounds[]`, and two had pass summaries keyed `pass`, which the build used
+  to skip).
 - **Verdict** (opensrm-6kqs.6): state, `tree_sha`, `head_sha`; see "The
   verdict is keyed to a tree".
 
