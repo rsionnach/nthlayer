@@ -865,6 +865,13 @@ def test_every_refused_archive_is_named_not_only_the_first(tmp_path, capsys):
     first, so each repair surfaced the next. Every one is named, exit 2."""
     bad = {"completed_passes": [{"pass": "correctness", "fix_iterations": 1}],
            "audit_trail": []}  # the keys the edix archives held
+    # Every fixture beside them reads, so exit 2 can come only from the
+    # refused ones (edix provenance pass: with none readable, the "no live,
+    # reviewed gate" check returned 2 on its own).
+    for fixture in FIXTURES.glob("r5-state-*-completed.json"):
+        (tmp_path / fixture.name).write_text(fixture.read_text())
+    assert r5_baseline.main(["--archive-dir", str(tmp_path)]) == 0
+    capsys.readouterr()
     for name in ("r5-state-a-completed.json", "r5-state-b-completed.json"):
         (tmp_path / name).write_text(json.dumps(bad))
     (tmp_path / "r5-state-c-completed.json").write_bytes(b"{not json")

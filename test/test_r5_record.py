@@ -2215,3 +2215,20 @@ def test_a_failed_round_0_archives(tmp_path):
     out, st, claude = _archive(tmp_path, record)
     assert out.returncode == 0, out.stderr
     assert not st.exists()
+
+
+def test_a_record_that_fails_validate_is_not_archived(tmp_path, monkeypatch):
+    """No real archive builds into an invalid record (the live sweep has none),
+    so the branch is reached as test_sweep_does_not_count_an_invalid_record_as_built
+    reaches sweep's: a build whose rounds are broken (edix provenance pass)."""
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True)
+    st = root / ".claude" / "r5-active-nthlayer.json"
+    st.write_text(json.dumps(_finished()))
+    real = r5_record.build
+    monkeypatch.setattr(r5_record, "build", lambda rec: dict(real(rec), rounds=[{"n": "broken"}]))
+    with pytest.raises(r5_record.ArchiveRefused) as caught:
+        r5_record.archive(st, root)
+    assert caught.value.reason == "invalid"
+    assert st.exists()
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [st.name]
