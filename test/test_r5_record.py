@@ -2046,7 +2046,12 @@ EDIX_SHAPES = {
 }
 
 
-@pytest.mark.parametrize("summary", list(EDIX_SHAPES.values()), ids=list(EDIX_SHAPES))
+# Collected at import, so guarded at import (R5-R33): both archived shapes.
+EDIX_SUMMARIES = list(EDIX_SHAPES.values())
+assert len(EDIX_SUMMARIES) == 2, EDIX_SUMMARIES
+
+
+@pytest.mark.parametrize("summary", EDIX_SUMMARIES, ids=list(EDIX_SHAPES))
 def test_a_summary_keyed_pass_is_refused_not_skipped(summary):
     record = dict(full_gate(), completed_passes=[
         summary, {"name": "edge-cases", "fix_iterations": 0},
