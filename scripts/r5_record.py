@@ -1296,7 +1296,10 @@ def run_step(name: str, argv: list[str], cwd: str | None = None) -> dict:
     ``duration_s`` from a monotonic clock, the last PREFLIGHT_TAIL_CHARS of
     its combined stdout and stderr, and the full output's length in bytes.
     A tool that cannot start has no exit (null), no output (0 bytes), and the
-    reason it did not start as its tail."""
+    reason it did not start as its tail. There is no timeout: the step ends
+    when every process holding the output pipe closes it, a background child
+    the tool left running included, so the caller's own timeout bounds a hung
+    tool (an exit the tool never gave is not one to invent)."""
     started = time.monotonic()
     try:
         # No stdin: a tool that waits on it would hang round 0.
