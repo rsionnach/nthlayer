@@ -73,6 +73,8 @@ jobs:
           uv run --no-project --python 3.12 --with pytest --with pyyaml
           pytest -q test/test_curamoir_record_seam.py
 
+  # Keep these steps in step with curamoir-validator's: only the ref and the
+  # summary line differ (a matrix would let a PR run the floating ref).
   curamoir-main:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

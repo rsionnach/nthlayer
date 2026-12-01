@@ -221,11 +221,11 @@ examples, generator-specific scripts.
     would contradict its own `completed_passes`, or one of whose pass
     summaries has no `name` (opensrm-edix). `archive <state> --root <root>`
     is Final step 3a in one command: build, validate, the archive name,
-    a move that never overwrites, then the state file removed.
-    `step <name> [--cwd <dir>] -- <argv...>` runs one round-0 tool and prints
-    its measured step (opensrm-6kqs.21). r5-supervise
+    a move that never overwrites, then the state file removed. r5-supervise
     calls it through the workspace shim `.claude/bin/r5-record.sh`, and
-    `r5_baseline.py` re-derives a record's rounds to check them. Tests:
+    `r5_baseline.py` re-derives a record's rounds to check them.
+    `step <name> [--cwd <dir>] -- <argv...>` runs one round-0 tool and prints
+    its measured step (opensrm-6kqs.21). Tests:
     `test/test_r5_record.py`, on the runner's Python and on 3.9.
     A `round0_completed` audit event becomes a `preflight` round, round 1
     (opensrm-6kqs.5), in the spec's v1.16 shape that cúramóir validates:

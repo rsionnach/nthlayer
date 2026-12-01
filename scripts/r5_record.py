@@ -712,10 +712,10 @@ def _preflight_round_problems(rnd: dict) -> list[str]:
 
 
 def _round0_outcome_problems(rnd: dict, verdict: Any, where: str, n_rounds: int) -> list[str]:
-    """Whether a well-formed preflight round agrees with the record: no round
-    after a failed round 0, and a verdict that matches it. ``round0_failed``
-    says True or False when the round shows the outcome; None for an old-shape
-    round with no steps, whose failure only the verdict carries."""
+    """Problems with a well-formed round 0's outcome: a round after a failed
+    round 0, or a verdict that disagrees with it. The outcome is
+    ``round0_failed``'s when the round shows one; an old-shape round with no
+    steps (``round0_failed`` None) takes it from ``verdict.state``."""
     v_state = verdict.get("state") if isinstance(verdict, dict) else None
     shown = round0_failed(rnd)
     failed = shown if shown is not None else v_state == "PREFLIGHT_FAILED"
