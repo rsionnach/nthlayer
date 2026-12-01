@@ -743,3 +743,106 @@ def test_a_backslash_inside_single_quotes_does_not_hide_a_redirection():
     string and the > after it is a redirection, stripped."""
     assert mc.merges_in("gh pr merge 5 -R o/r --body 'a\\' > b") == \
         [["5", "-R", "o/r", "--body", "a\\"]]
+
+
+# ------------------------------------------- archive-format bootstrap (pu5l)
+#
+# opensrm-pu5l: the hook judges with main's r5_record.py, so a PR that changes
+# the archive format has its own gate record refused by main's builder
+# (nthlayer#246: "record_refused: bad_preflight_event"). Rob's ruling
+# 2026-12-01, option (b): still refused, but the refusal names the case.
+# The fixture is that failure's shape: a round0_completed event in a format
+# main does not know. r5_record's _preflight_round reads exactly one of
+# "steps" (v1.16) or "results" (before 6kqs.20); a later format carrying a
+# new key in their place is "carries neither", bad_preflight_event.
+READER = "scripts/r5_record.py"
+
+
+def future_format_archive(root: Path, name: str = "r5-state-fx.1-completed.json") -> Path:
+    path = archive(root, name)
+    rec = json.loads(path.read_text())
+    rec["audit_trail"].insert(0, {"ts": "2026-11-14T10:05:00+00:00",
+                                  "event": "round0_completed", "probes": []})
+    path.write_text(json.dumps(rec))
+    return path
+
+
+def test_the_future_format_fixture_is_refused_by_main_s_builder(tmp_path):
+    """The fixture must be what main cannot read, or every test below
+    passes for the wrong reason."""
+    rec = json.loads(future_format_archive(tmp_path).read_text())
+    result = mc.r5_record.check(rec, TREE)
+    assert (result["ok"], result["reason"]) == (False, "record_refused")
+    assert "bad_preflight_event" in result["detail"]
+
+
+@pytest.mark.parametrize("reader", [READER, "scripts/r5_findings.py"])
+def test_a_pr_changing_the_reader_whose_record_main_refuses_names_the_bootstrap(
+        tmp_path, stub, reader):
+    """r5_findings.py counts: r5_record builds with its LENSES and schema_lens."""
+    future_format_archive(tmp_path)
+    stub["view"] = view(files=(reader, "test/test_r5_record.py"))
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap == "changes"
+    assert "record_refused" in str(caught.value) and "opensrm-pu5l" in str(caught.value)
+
+
+def test_a_truncated_file_list_may_hide_the_reader(tmp_path, stub):
+    """gh lists at most 100 files; past that the reader may be among the rest."""
+    future_format_archive(tmp_path)
+    stub["view"] = view(files=("scripts/x.py",), changed=150)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap == "may change"
+
+
+def test_a_refused_record_with_the_reader_untouched_is_not_the_bootstrap(tmp_path, stub):
+    """Main's reader is the PR's reader here: an unreadable record is broken."""
+    future_format_archive(tmp_path)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap is None
+    assert "record_refused" in str(caught.value)
+
+
+@pytest.mark.parametrize("state,tree,why", [
+    ("ESCALATED", TREE, "not_clean"),
+    ("CLEAN", OTHER_TREE, "tree_mismatch"),
+], ids=["not-clean", "tree-mismatch"])
+def test_a_record_main_can_read_is_never_the_bootstrap(tmp_path, stub, state, tree, why):
+    """A verdict main reads is judged as read: the PR's format explains nothing."""
+    archive(tmp_path, "r5-state-fx.1-completed.json", state=state, tree=tree)
+    stub["view"] = view(files=(READER,))
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap is None
+    assert why in str(caught.value)
+
+
+def test_no_archive_is_never_the_bootstrap(tmp_path, stub):
+    stub["view"] = view(files=(READER,))
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap is None
+
+
+def test_the_reader_path_in_another_repo_is_not_the_front_door_s_reader(
+        tmp_path, stub, monkeypatch):
+    """Only the front door's scripts are the reader the hook runs."""
+    other = "rsionnach/nthlayer-common"
+    future_format_archive(tmp_path)
+    stub["view"] = view(files=(READER,))
+    inner = mc.gh  # the stub answers for REPO's paths
+    monkeypatch.setattr(mc, "gh", lambda args: inner([a.replace(other, REPO) for a in args]))
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, other, "7", BOUND)
+    assert caught.value.bootstrap is None
+
+
+def test_the_bootstrap_still_exits_2_through_the_hook(tmp_path, stub, capsys):
+    """Named, not let through: head code never judges (Rob, 2026-12-01)."""
+    future_format_archive(tmp_path)
+    stub["view"] = view(files=(READER,))
+    assert mc.hook(tmp_path, payload(f"gh pr merge 7 -R {REPO} --match-head-commit {HEAD}")) == 2
+    assert "opensrm-pu5l" in capsys.readouterr().err
