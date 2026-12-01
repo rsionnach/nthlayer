@@ -452,15 +452,19 @@ def unmatched_table_entries(rows: list[dict]) -> list[tuple]:
     return sorted((k for k in keys - hits if held_here(k)), key=str)
 
 
-def load_records(archive_dir: Path) -> list[tuple[str, dict]]:
-    """Every archived record, by file name, sorted by name for a stable report."""
+def load_records(archive_dir: Path, errors: list[str] | None = None) -> list[tuple[str, dict]]:
+    """Every archived record, by file name, sorted by name for a stable report.
+    An unreadable one raises RecordError, or, given ``errors``, is named there
+    and the rest are still read (opensrm-edix)."""
     out = []
     for path in sorted(archive_dir.glob("r5-state-*-completed.json")):
         try:
             with path.open(encoding="utf-8") as handle:
                 out.append((path.name, json.load(handle)))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RecordError(f"{path.name}: unreadable ({exc})") from exc
+            if errors is None:
+                raise RecordError(f"{path.name}: unreadable ({exc})") from exc
+            errors.append(f"{path.name}: unreadable ({exc})")
     return out
 
 
@@ -610,12 +614,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.archive_dir.is_dir():
         print(f"r5-baseline: no such directory {args.archive_dir}", file=sys.stderr)
         return 2
-    try:
-        records = load_records(args.archive_dir)
-    except RecordError as exc:
-        print(f"r5-baseline: {exc}", file=sys.stderr)
-        return 2
-    if not records:
+    # Every refused archive is named, not only the first: stopping there made
+    # each repair surface the next (opensrm-edix, five archives).
+    errors: list[str] = []
+    records = load_records(args.archive_dir, errors)
+    if not records and not errors:
         print(f"r5-baseline: no r5-state-*-completed.json in {args.archive_dir}", file=sys.stderr)
         return 2
     rows = []
@@ -627,8 +630,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise RecordError("has no target_bead")
             rows.append(row)
         except RecordError as exc:
-            print(f"r5-baseline: {name}: {exc}", file=sys.stderr)
-            return 2
+            errors.append(f"{name}: {exc}")
+    for error in errors:
+        print(f"r5-baseline: {error}", file=sys.stderr)
+    if errors:
+        return 2
     unmatched = unmatched_table_entries(rows)
     for key in unmatched:
         name, script = table_of(key)

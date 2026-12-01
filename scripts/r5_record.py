@@ -17,6 +17,8 @@ shape is a re-derivation over the whole archive, not a migration.
     r5_record.py sweep <dir>              build + validate every archive in <dir>
     r5_record.py check <record|verdict.json> (--repo <path> [--ref <rev>] | --tree <sha>)
                                           the verdict check (opensrm-6kqs.6)
+    r5_record.py archive <state.json> --root <ecosystem root>
+                                          Final step 3a in one step (opensrm-edix)
 
 Exit codes: 0 ok; 2 the record cannot be derived (``build``, with a named
 reason) or does not match the shape (``validate``); 1 usage or unreadable file.
@@ -24,6 +26,14 @@ reason) or does not match the shape (``validate``); 1 usage or unreadable file.
 either builds into a valid record or refuses with a reason in ``REFUSALS``,
 and 2 when any built record fails ``validate`` or no archive is found: it is
 the re-derivation over the whole archive a change in the shape needs.
+``archive`` builds, refuses a state that is not finished or a record with no
+rounds, validates, writes ``<root>/.claude/r5-state-<id>-completed.json``
+(else ``-<repo>-``) without overwriting, then removes the state file and
+prints the archive's path (a re-run that finds its own record there only
+removes the state file): exit 0; 2 refused (nothing changed); 1 usage or
+unreadable. A ``completed_passes`` entry with no string ``name`` is refused
+(``summary_without_name``), not skipped: five archives keyed it ``pass`` and
+passed every check (opensrm-edix).
 
 Field rules (opensrm-6kqs.4):
 
@@ -195,6 +205,7 @@ import copy
 import datetime
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -324,7 +335,9 @@ REFUSALS = {
     "pass_without_review": "a completed pass has no reviewer receipt in audit_trail",
     "verify_count_mismatch": "a lens's derived verify rounds differ from its fix_iterations",
     "bad_commit_event": "a commit_made sha or shas is not a string, a list of strings or a map to strings",
-    "bad_summary": "completed_passes is present but not a list",
+    "bad_summary": "completed_passes is present but not a list of objects",
+    "summary_without_name": "a completed_passes entry has no string name (Step 9's "
+                            "shape; opensrm-edix found entries keyed pass)",
     "dispatch_unanswered": "a reviewer dispatch has no receipt by the end of audit_trail",
     "blocked_resend_ambiguous": "from STEP3_CUTOFF on, a supervisor_blocked lies between a "
                                 "dispatch and its re-send with no reviewer_dispatch_blocked",
@@ -965,8 +978,12 @@ def check_against_summary(record: dict, rounds: list[dict]) -> None:
     if summaries is not None and not isinstance(summaries, list):
         raise BuildRefused("bad_summary", type(summaries).__name__)
     for summary in summaries or []:
-        if not isinstance(summary, dict) or not isinstance(summary.get("name"), str):
-            continue
+        # Skipping an entry it cannot read would leave that pass unchecked
+        # and the record valid (opensrm-edix: five archives keyed it "pass").
+        if not isinstance(summary, dict):
+            raise BuildRefused("bad_summary", repr(summary)[:120])
+        if not isinstance(summary.get("name"), str):
+            raise BuildRefused("summary_without_name", repr(summary)[:120])
         lens = _lens_of({"pass": summary["name"]})
         got = tally.get(lens)
         if got is None:
@@ -1264,6 +1281,110 @@ def _load(path: str) -> Any:
         return json.load(handle)
 
 
+# Why ``archive`` refuses, beyond build's REFUSALS and validate's errors.
+ARCHIVE_REFUSALS = {
+    "not_finished": "the state's status is not completed or failed (Final step 3 "
+                    "sets it before 3a archives)",
+    "bad_bead": "target_bead is not an opensrm-<id> string",
+    "no_rounds": "the built record has no rounds: nothing the gate did is recorded",
+    "invalid": "the built record fails validate",
+    "archive_exists": "every 3a name is taken (r5-state-<id>-completed.json and "
+                      "r5-state-<id>-<repo>-completed.json): name it by hand",
+}
+
+
+class ArchiveRefused(Exception):
+    def __init__(self, reason: str, detail: str = ""):
+        assert reason in ARCHIVE_REFUSALS, reason
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+
+
+def archive(state_path: Path, root: Path) -> Path:
+    """r5-supervise Final step 3a as one step (opensrm-edix): build the state
+    file, validate the record, write it under ``<root>/.claude`` as
+    ``r5-state-<id>-completed.json``, else ``r5-state-<id>-<repo>-completed.json``,
+    never over an existing file, and only then remove the state file. Returns
+    the archive's path; BuildRefused or ArchiveRefused leave every file as it
+    was. A re-run that finds its own record already under a 3a name (a run
+    stopped between the write and the state's removal) only removes the
+    state file. Archives written by hand skipped the build (no ``rounds[]``) on
+    2026-11-17/18; one command cannot be half-run."""
+    data = _load(str(state_path))
+    if not isinstance(data, dict) or data.get("status") not in ("completed", "failed"):
+        status = data.get("status") if isinstance(data, dict) else None
+        raise ArchiveRefused("not_finished", f"status {status!r}")
+    bead = data.get("target_bead")
+    if not isinstance(bead, str) or not bead.startswith("opensrm-") or bead == "opensrm-":
+        raise ArchiveRefused("bad_bead", repr(bead))
+    record = build(data)
+    if not record["rounds"]:
+        raise ArchiveRefused("no_rounds", bead)
+    result = validate(record)
+    if not result["valid"]:
+        raise ArchiveRefused("invalid", "; ".join(result["errors"])[:300])
+    ident = bead[len("opensrm-"):]
+    names = [f"r5-state-{ident}-completed.json"]
+    if isinstance(record.get("repo"), str):
+        names.append(f"r5-state-{ident}-{record['repo']}-completed.json")
+    directory = root / ".claude"
+    # A run killed between the link and the state's removal leaves both; the
+    # re-run finds its own record and finishes, rather than writing the gate
+    # a second time under the next name (edix edge-cases pass).
+    for name in names:
+        try:
+            done = _load(str(directory / name)) == record
+        except (OSError, ValueError):
+            done = False
+        if done:
+            state_path.unlink()
+            return directory / name
+    tmp = directory / f".r5-archive-{ident}-{os.getpid()}.tmp"
+    try:
+        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        for name in names:
+            target = directory / name
+            try:
+                os.link(tmp, target)  # fails if target exists: never overwrites
+            except FileExistsError:
+                continue
+            try:
+                state_path.unlink()
+            except OSError:
+                # If the state file cannot be removed, take the archive back
+                # out, so a re-run does not write the gate twice.
+                target.unlink()
+                raise
+            return target
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    raise ArchiveRefused("archive_exists", ", ".join(names))
+
+
+def _archive_cli(args: list) -> int:
+    usage = "usage: r5_record.py archive <state.json> --root <ecosystem root>"
+    if len(args) != 3 or args[1] != "--root":
+        print(usage, file=sys.stderr)
+        return 1
+    state_path, root = Path(args[0]), Path(args[2])
+    if not (root / ".claude").is_dir():
+        print(f"r5_record: {root}/.claude is not a directory", file=sys.stderr)
+        return 1
+    try:
+        target = archive(state_path, root)
+    # BuildRefused is a ValueError: the refusals are caught first.
+    except (BuildRefused, ArchiveRefused) as exc:
+        print(f"r5_record: archive refused: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(f"r5_record: cannot archive {state_path}: {exc}", file=sys.stderr)
+        return 1
+    print(target)
+    return 0
+
+
 def sweep(directory: Path) -> dict:
     """Build and validate every archived record in ``directory``."""
     outcome: dict[str, Any] = {"built": [], "refused": {}, "invalid": {}, "unreadable": {}}
@@ -1294,8 +1415,11 @@ def sweep(directory: Path) -> dict:
 def main(argv: list) -> int:
     if argv[:1] == ["check"]:
         return _check_cli(argv[1:])
+    if argv[:1] == ["archive"]:
+        return _archive_cli(argv[1:])
     if len(argv) != 2 or argv[0] not in ("build", "validate", "sweep"):
         print("usage: r5_record.py build <state.json> | validate <record.json> | sweep <dir>"
+              " | archive <state.json> --root <dir>"
               " | check <record|verdict.json> (--repo <path> [--ref <rev>] | --tree <sha>)",
               file=sys.stderr)
         return 1
