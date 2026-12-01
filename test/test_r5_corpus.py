@@ -2100,3 +2100,30 @@ def test_a_leak_refusal_names_each_form_and_file_for_three_entries():
         assert all(f"{form} in {file}" in message for file, form in leaking[entry]), entry
     assert "opensrm-d" not in message
     assert message.startswith("4 entries")
+
+
+# --- round 0's tool output never reaches the corpus (opensrm-6kqs.20) -------
+
+def test_round_0_step_output_is_not_published(workspace, capsys):
+    """Spec section 6, publication rule: "preflight tool output never enter[s]
+    the corpus or any fixture". The round0_completed event is the shape
+    r5_record's docstring gives r5-supervise to log, each step cúramóir's
+    PREFLIGHT_STEP_KEYS; its tail carries a marker that must appear in no
+    written file."""
+    ws = workspace["ws"]
+    marker = "ROUND0-TAIL-MARKER-7f3a"
+    rec = record("opensrm-rrr", {"demo": {"base": workspace["base"], "head": workspace["head"]}},
+                 [("correctness", {"critical": 0, "important": 0, "minor": 1}, None)])
+    rec["audit_trail"].insert(0, {
+        "ts": "2000-01-01T00:00:00Z", "event": "round0_completed", "head": workspace["head"],
+        "steps": [{"name": "suite", "argv": ["pytest", "-q", marker], "exit": 0, "duration_s": 0.5,
+                   "output_tail": f"{marker}\n3 passed\n", "output_bytes": 4096}],
+        "checks": {"available": True}, "findings": [], "verdict": "ok"})
+    write_record(ws, "rrr", rec)
+    out = ws / "out"
+    assert r5_corpus.main(["--out", str(out), "--archive-dir", str(ws / ".claude"),
+                           "--workspace", str(ws), "--no-bd"]) == 0
+    capsys.readouterr()
+    written = [p for p in out.rglob("*") if p.is_file()]
+    assert any(p.parent.name == "opensrm-rrr" for p in written), "the entry must be written"
+    assert not [p for p in written if marker in p.read_text(errors="replace")]

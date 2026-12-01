@@ -1,0 +1,69 @@
+name: r5-record-curamoir
+
+# opensrm-6kqs.20: a preflight round (round 0) that scripts/r5_record.py
+# derives must pass cúramóir's own round-record validator unchanged (Rob's
+# ruling, 2026-11-30). cúramóir owns the section 6 shape; this runs
+# test/test_curamoir_record_seam.py, which builds round 0 from round0_completed
+# events and stores it through curamoir.gate.record's public API (start,
+# append_round), asserting nothing is refused or dropped.
+#
+# cúramóir is checked out at a PINNED commit, not main. The test asserts that
+# the two implementations agree; a floating checkout would turn a front-door
+# PR red for a cúramóir change nobody here made, and a green run would not say
+# which cúramóir it agreed with. The pin is the commit whose gate/record.py
+# carries the v1.16 preflight shape (_preflight, PREFLIGHT_STEP_KEYS). Move it
+# deliberately, in a PR of its own, when cúramóir's record shape changes. The
+# nightly run guards against toolchain rot (uv, Python, actions) between
+# front-door changes; being pinned, it does not notice cúramóir moving on.
+#
+# Python 3.12: cúramóir's pyproject requires >=3.12. The test takes cúramóir's
+# root from CURAMOIR_SRC and FAILS (never skips) when it is unset or wrong.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/r5_record.py
+      # The test builds its hits with r5_provenance_checks, which imports
+      # r5_findings, as r5_record does.
+      - scripts/r5_provenance_checks.py
+      - scripts/r5_findings.py
+      - test/test_curamoir_record_seam.py
+      - .github/workflows/r5-record-curamoir.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/r5_record.py
+      # The test builds its hits with r5_provenance_checks, which imports
+      # r5_findings, as r5_record does.
+      - scripts/r5_provenance_checks.py
+      - scripts/r5_findings.py
+      - test/test_curamoir_record_seam.py
+      - .github/workflows/r5-record-curamoir.yml
+  schedule:
+    - cron: "50 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  curamoir-validator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: rsionnach/curamoir
+          ref: e64708098b6b34dff3a0f766f379a90fda2b458f
+          path: curamoir
+
+      - name: install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: r5_record's round 0 through cúramóir's validator
+        env:
+          CURAMOIR_SRC: ${{ github.workspace }}/curamoir
+        run: >
+          uv run --no-project --python 3.12 --with pytest --with pyyaml
+          pytest -q test/test_curamoir_record_seam.py
