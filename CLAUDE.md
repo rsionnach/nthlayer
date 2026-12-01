@@ -221,7 +221,9 @@ examples, generator-specific scripts.
     would contradict its own `completed_passes`, or one of whose pass
     summaries has no `name` (opensrm-edix). `archive <state> --root <root>`
     is Final step 3a in one command: build, validate, the archive name,
-    a move that never overwrites, then the state file removed. r5-supervise
+    a move that never overwrites, then the state file removed.
+    `step <name> [--cwd <dir>] -- <argv...>` runs one round-0 tool and prints
+    its measured step (opensrm-6kqs.21). r5-supervise
     calls it through the workspace shim `.claude/bin/r5-record.sh`, and
     `r5_baseline.py` re-derives a record's rounds to check them. Tests:
     `test/test_r5_record.py`, on the runner's Python and on 3.9.
@@ -334,7 +336,10 @@ examples, generator-specific scripts.
     own `record.start` and `append_round` unchanged, at a pinned cúramóir
     commit (`CURAMOIR_SRC`; unset fails, never skips). On PRs touching
     `r5_record.py`, the `r5_provenance_checks.py` and `r5_findings.py` it
-    imports, the test or the workflow, and nightly (opensrm-6kqs.20).
+    imports, the test or the workflow, and nightly (opensrm-6kqs.20). Its
+    `curamoir-main` job runs the same test against cúramóir's main, nightly
+    and on dispatch only, so cúramóir moving shows up there, never on a
+    front-door PR (opensrm-6kqs.21).
   - `override-binding-smoke.yml` — `test/test_jmy18_smoke.py`, the real
     override-adapter against the real core app in one process, siblings at
     `main`; nightly, and on PRs/pushes touching the test (opensrm-qgmy).

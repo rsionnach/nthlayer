@@ -298,8 +298,11 @@ the wrong version and still produces a clean record (opensrm-p3bm).
 
 Before any reviewer is dispatched, and with no model involved, the supervisor
 runs each affected repo's lint, its type check where one is configured, its
-full suite, and `scripts/r5_provenance_checks.py` over `BASE..HEAD`. The
-checks read the changed test files for a module-level skip, a
+full suite, and `scripts/r5_provenance_checks.py` over `BASE..HEAD`. Each
+tool runs through `r5-record.sh step <name> [--cwd <dir>] -- <argv...>`,
+which measures it (argv, exit, duration, output tail and bytes) and prints the
+step round 0's event records, so no step is measured by hand
+(opensrm-6kqs.21). The checks read the changed test files for a module-level skip, a
 layout-relative path, an early return in a test body, a swallowing except
 and a collection-time parametrise list with no minimum, and run them for a
 module that collects nothing and a new test that is skipped or deselected.

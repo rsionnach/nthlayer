@@ -16,6 +16,11 @@ name: r5-record-curamoir
 # nightly run guards against toolchain rot (uv, Python, actions) between
 # front-door changes; being pinned, it does not notice cúramóir moving on.
 #
+# The second job, curamoir-main, is the one that notices (opensrm-6kqs.21): the
+# same test against cúramóir's main, nightly and on dispatch only, never on a
+# push or PR, so a cúramóir change turns the nightly red, not a front-door PR.
+# Red there means: move the pin above, in its own PR, after reading the change.
+#
 # Python 3.12: cúramóir's pyproject requires >=3.12. The test takes cúramóir's
 # root from CURAMOIR_SRC and FAILS (never skips) when it is unset or wrong.
 
@@ -62,6 +67,30 @@ jobs:
         uses: astral-sh/setup-uv@v6
 
       - name: r5_record's round 0 through cúramóir's validator
+        env:
+          CURAMOIR_SRC: ${{ github.workspace }}/curamoir
+        run: >
+          uv run --no-project --python 3.12 --with pytest --with pyyaml
+          pytest -q test/test_curamoir_record_seam.py
+
+  curamoir-main:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: rsionnach/curamoir
+          ref: main
+          path: curamoir
+
+      - name: install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: which cúramóir
+        run: git -C curamoir log -1 --format='curamoir main at %H (%cs)' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: r5_record's round 0 through cúramóir main's validator
         env:
           CURAMOIR_SRC: ${{ github.workspace }}/curamoir
         run: >
