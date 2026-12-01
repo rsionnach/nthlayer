@@ -2170,3 +2170,23 @@ def test_archive_of_a_missing_root_or_state_exits_1(tmp_path):
     assert _cli("archive", str(st), "--root", str(tmp_path / "nope")).returncode == 1
     (tmp_path / ".claude").mkdir()
     assert _cli("archive", str(tmp_path / "missing.json"), "--root", str(tmp_path)).returncode == 1
+
+
+def test_a_state_that_cannot_be_removed_leaves_no_archive(tmp_path, monkeypatch):
+    """Exit 1 keeps the state, so it must keep no archive either: a re-run
+    would write the gate twice (edix correctness pass)."""
+    root = tmp_path / "root"
+    (root / ".claude").mkdir(parents=True)
+    st = root / ".claude" / "r5-active-nthlayer.json"
+    st.write_text(json.dumps(_finished()))
+    real = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self == st:
+            raise PermissionError(13, "denied", str(self))
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(PermissionError):
+        r5_record.archive(st, root)
+    assert st.exists()
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [st.name]

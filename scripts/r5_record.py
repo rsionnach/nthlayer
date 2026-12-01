@@ -1335,7 +1335,13 @@ def archive(state_path: Path, root: Path) -> Path:
                 os.link(tmp, target)  # fails if target exists: never overwrites
             except FileExistsError:
                 continue
-            state_path.unlink()
+            try:
+                state_path.unlink()
+            except OSError:
+                # Kept state means no archive: a re-run would otherwise
+                # write the gate a second time under the -<repo>- name.
+                target.unlink()
+                raise
             return target
     finally:
         if tmp.exists():
