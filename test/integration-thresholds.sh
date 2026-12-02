@@ -186,6 +186,9 @@ pass "core serves ${BREACH_SERVICE}'s calibration threshold: ${served}"
 # names is read as no data and the wait below times out with no cause given
 # (opensrm-v4aq: common 5.15.0 renamed gen_ai_calibration_* under an
 # unchanged workers floor). Check the names first, so a rename fails here.
+# Names and kinds only: a change to THRESHOLD_SERIES' labels, or to the
+# manifests' bins/window, passes this check and still shows up as the wait's
+# timeout.
 log "The exposition exports the calibration series workers query"
 series=$(${RUN_WORKERS} python -c '
 from importlib.metadata import version
