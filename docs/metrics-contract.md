@@ -96,32 +96,42 @@ their selectors from the same constant, so the test covers them too.
 
 ## AI-Gate / Judgment SLO Metrics
 
-### KNOWN GAP: No recording rules exist in nthlayer-generate for judgment SLOs yet.
+The raw series are the ones OPENSRM-TELEMETRY-ADDENDUM-v2 §4.5 names: a
+series OpenSRM defines uses the `nthlayer_` prefix (N1) and carries `service`
+= the manifest's `metadata.name` (N3). There is no fallback to the older
+`gen_ai_*` or `ai_gate_*` names: an exporter still writing them is read as no
+data (opensrm-vgub, opensrm-wo62.3.1).
 
-The ai-gate spec (`examples/opensrm/ai-gate.reliability.yaml`) declares judgment SLOs (reversal_rate, high_confidence_failure) but nthlayer-generate does not yet produce recording rules for them. Calibration and feedback latency are judgment thresholds now, not SLOs (see "Judgment threshold metrics").
+| Quantity | Series (kind) | Read by |
+|---|---|---|
+| Decisions | `nthlayer_decisions_total` (counter) | generate's reversal-rate and decision-rate rules; workers' reversal_rate query |
+| Reversals | `nthlayer_reversals_total` (counter, its own series, not a label on decisions) | generate's reversal-rate rule; workers' reversal_rate query |
+| Decision confidence | `nthlayer_decision_confidence` (gauge) | generate's `service:ai_gate_confidence:avg` |
+| Expected calibration error | `nthlayer_calibration_ece` (gauge) | generate's calibration rules; workers' threshold sampler (below) |
+| Brier score | `nthlayer_calibration_brier` (gauge) | as above |
+| Feedback latency | `nthlayer_feedback_latency_seconds` (classic histogram) | as above |
 
-**Interim path for nthlayer-measure:** Query raw metrics directly until generate templates are extended.
+nthlayer-generate reads these from 5.0.0. Its recording-rule OUTPUT names
+(`ai_gate:...`, `service:ai_gate_...`) are unchanged (opensrm-fyxh).
 
-| OTel GenAI Convention | Prometheus Metric Name (interim) | Purpose | Generate Rule |
-|----------------------|----------------------------------|---------|---------------|
-| `gen_ai.decision` event counter | `gen_ai_decisions_total{service, action}` | Decision count (reversal rate denominator) | **NOT YET GENERATED** |
-| `gen_ai.override` event counter | `gen_ai_overrides_total{service}` | Human override count (reversal rate numerator) | **NOT YET GENERATED** |
-| `gen_ai.override` with confidence > threshold | `gen_ai_overrides_hcf_total{service}` | High-confidence failure count | **NOT YET GENERATED** |
-| `gen_ai.client.operation.duration` (histogram) | `gen_ai_client_operation_duration_seconds` | AI operation latency | **NOT YET GENERATED** |
-| Custom: calibration error | `gen_ai_calibration_error{service}` | Expected Calibration Error | **superseded — now judgment thresholds, see 'Judgment threshold metrics'** |
-| Custom: feedback latency | `gen_ai_feedback_latency_seconds{service}` | Time to ground truth | **superseded — now judgment thresholds, see 'Judgment threshold metrics'** |
+**high_confidence_failure is not on §4.5's series yet.** §4.5 redefines it
+over outcomes (`nthlayer_high_confidence_failures_total` over
+`nthlayer_outcomes_total`); until opensrm-9v3o, generate's rules read
+`ai_gate_decisions_total{confidence_bucket="high",outcome=...}` and workers'
+query reads `gen_ai_overrides_hcf_total` over
+`gen_ai_decisions_total{confidence_bucket="high"}`.
 
-### Interim Judgment SLO Queries (for nthlayer-measure Prometheus adapter)
-
-Until generate templates produce recording rules for judgment SLOs, measure queries raw metrics:
+### Judgment SLO queries (nthlayer-workers measure)
 
 ```promql
-# Reversal rate (7d window)
-sum(increase(gen_ai_overrides_total{service="fraud-detect"}[7d]))
+# Reversal rate (7d window). Reversals are counted separately from
+# decisions, so a window can exceed 1 when reversals of earlier decisions
+# outnumber new decisions.
+sum(increase(nthlayer_reversals_total{service="fraud-detect"}[7d]))
 /
-sum(increase(gen_ai_decisions_total{service="fraud-detect"}[7d]))
+sum(increase(nthlayer_decisions_total{service="fraud-detect"}[7d]))
 
-# High confidence failure rate (7d window)
+# High confidence failure rate (7d window), pre-A1 until opensrm-9v3o
 sum(increase(gen_ai_overrides_hcf_total{service="fraud-detect"}[7d]))
 /
 sum(increase(gen_ai_decisions_total{service="fraud-detect",confidence_bucket="high"}[7d]))
@@ -135,7 +145,9 @@ slo:error_budget_remaining:ratio{service="fraud-detect",slo="availability"}
 Judgment thresholds (OPENSRM-CORE-v2 §5.5) are bounds on error magnitudes,
 evaluated by nthlayer-workers per §5.5.6. The bound → series table below is
 defined in code as `nthlayer_common.manifest.THRESHOLD_SERIES`; that table is
-the source of truth and this section documents it. Each threshold is
+the source of truth and this section documents it. The names are §4.5's from
+nthlayer-common 5.15.0 (they were `gen_ai_*` before); workers' sampler reads
+them once its floor reaches 5.15.0 (opensrm-7pv8). Each threshold is
 evaluated every `MEASURE_THRESHOLD_INTERVAL` seconds (default 900, so the
 series are queried at most that often) and the result is emitted as a
 `judgment_threshold_evaluation` assessment — including when it is not
@@ -150,9 +162,9 @@ Label values are the manifest's literal strings (`bins="10"`,
 
 | Threshold | Bound | Series | Labels | Query |
 |---|---|---|---|---|
-| calibration | `maximum_expected_calibration_error` | `gen_ai_calibration_ece` (gauge) | `service`, `bins`, `window` | `max(gen_ai_calibration_ece{service="S",bins="B",window="W"})` |
-| calibration | `maximum_brier_score` | `gen_ai_calibration_brier` (gauge) | `service`, `bins`, `window` | `max(gen_ai_calibration_brier{service="S",bins="B",window="W"})` |
-| feedback_latency | `maximum_p50`, `maximum_p90` | `gen_ai_feedback_latency_seconds` (histogram) | `service` | `sum by (le) (increase(gen_ai_feedback_latency_seconds_bucket{service="S"}[30d]))` — one query; p50 and p90 are computed by the sampler from the bucket counts |
+| calibration | `maximum_expected_calibration_error` | `nthlayer_calibration_ece` (gauge) | `service`, `bins`, `window` | `max(nthlayer_calibration_ece{service="S",bins="B",window="W"})` |
+| calibration | `maximum_brier_score` | `nthlayer_calibration_brier` (gauge) | `service`, `bins`, `window` | `max(nthlayer_calibration_brier{service="S",bins="B",window="W"})` |
+| feedback_latency | `maximum_p50`, `maximum_p90` | `nthlayer_feedback_latency_seconds` (histogram) | `service` | `sum by (le) (increase(nthlayer_feedback_latency_seconds_bucket{service="S"}[30d]))` — one query; p50 and p90 are computed by the sampler from the bucket counts |
 | segments, stability, audit_backlog | — | no series yet | — | none sent; evaluated as not evaluable (`no_data_source`) |
 
 A bound that cannot be measured is reported as not evaluable, with one of
@@ -178,7 +190,7 @@ Rules:
   `service`/`bins`/`window`; if several match (e.g. one per instance), the
   query's `max()` takes the worst, a conservative fallback rather than a
   supported shape.
-- `gen_ai_feedback_latency_seconds` must be exposed as a Prometheus classic
+- `nthlayer_feedback_latency_seconds` must be exposed as a Prometheus classic
   histogram, i.e. with `_bucket` (including `le="+Inf"`) and `_count` /
   `_sum` series; the query reads `_bucket`. Prometheus native
   (sparse) histograms have no `_bucket` series and are not supported: the
@@ -211,10 +223,9 @@ Rules:
   nothing about what the query path can see, and would wrongly report
   `insufficient_window`.
 - Superseded: the single gauges `gen_ai_calibration_error{service}` and
-  `gen_ai_feedback_latency_seconds{service}` are no longer read. The
-  histogram above reuses the latter's base name, so an exporter cannot
-  register both: cut over from the gauge to the histogram in one release. A
-  plain gauge of that name is not read.
+  `gen_ai_feedback_latency_seconds{service}` are no longer read, nor are the
+  `gen_ai_calibration_ece`, `gen_ai_calibration_brier` and
+  `gen_ai_feedback_latency_seconds` histogram names that preceded §4.5's.
 
 ## Labels Contract
 
