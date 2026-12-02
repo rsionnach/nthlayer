@@ -148,20 +148,11 @@ Label values are the manifest's literal strings (`bins="10"`,
 `window="30d"`, not `30 days` or `720h`), escaped for PromQL (`\` → `\\`,
 `"` → `\"`, newline → `\n`).
 
-The series are the A1 §4.5 `nthlayer_*` names, which `THRESHOLD_SERIES`
-uses since nthlayer-common 5.15.0 (opensrm-wo62.3.1). Before that release
-they were `gen_ai_calibration_ece`, `gen_ai_calibration_brier` and
-`gen_ai_feedback_latency_seconds`. The sampler reads whichever names the
-installed common gives, with no fallback, and a workers release whose range
-admits 5.15.0 reads the new names whether or not its floor was raised:
-export the `nthlayer_*` names (see nthlayer-common's
-`docs/upgrading-5.15.md`).
-
 | Threshold | Bound | Series | Labels | Query |
 |---|---|---|---|---|
-| calibration | `maximum_expected_calibration_error` | `nthlayer_calibration_ece` (gauge) | `service`, `bins`, `window` | `max(nthlayer_calibration_ece{service="S",bins="B",window="W"})` |
-| calibration | `maximum_brier_score` | `nthlayer_calibration_brier` (gauge) | `service`, `bins`, `window` | `max(nthlayer_calibration_brier{service="S",bins="B",window="W"})` |
-| feedback_latency | `maximum_p50`, `maximum_p90` | `nthlayer_feedback_latency_seconds` (histogram) | `service` | `sum by (le) (increase(nthlayer_feedback_latency_seconds_bucket{service="S"}[30d]))` — one query; p50 and p90 are computed by the sampler from the bucket counts |
+| calibration | `maximum_expected_calibration_error` | `gen_ai_calibration_ece` (gauge) | `service`, `bins`, `window` | `max(gen_ai_calibration_ece{service="S",bins="B",window="W"})` |
+| calibration | `maximum_brier_score` | `gen_ai_calibration_brier` (gauge) | `service`, `bins`, `window` | `max(gen_ai_calibration_brier{service="S",bins="B",window="W"})` |
+| feedback_latency | `maximum_p50`, `maximum_p90` | `gen_ai_feedback_latency_seconds` (histogram) | `service` | `sum by (le) (increase(gen_ai_feedback_latency_seconds_bucket{service="S"}[30d]))` — one query; p50 and p90 are computed by the sampler from the bucket counts |
 | segments, stability, audit_backlog | — | no series yet | — | none sent; evaluated as not evaluable (`no_data_source`) |
 
 A bound that cannot be measured is reported as not evaluable, with one of
@@ -187,7 +178,7 @@ Rules:
   `service`/`bins`/`window`; if several match (e.g. one per instance), the
   query's `max()` takes the worst, a conservative fallback rather than a
   supported shape.
-- `nthlayer_feedback_latency_seconds` must be exposed as a Prometheus classic
+- `gen_ai_feedback_latency_seconds` must be exposed as a Prometheus classic
   histogram, i.e. with `_bucket` (including `le="+Inf"`) and `_count` /
   `_sum` series; the query reads `_bucket`. Prometheus native
   (sparse) histograms have no `_bucket` series and are not supported: the
