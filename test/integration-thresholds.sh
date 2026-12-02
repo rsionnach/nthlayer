@@ -186,9 +186,10 @@ pass "core serves ${BREACH_SERVICE}'s calibration threshold: ${served}"
 # names is read as no data and the wait below times out with no cause given
 # (opensrm-v4aq: common 5.15.0 renamed gen_ai_calibration_* under an
 # unchanged workers floor). Check the names first, so a rename fails here.
-# Names and kinds only: a change to THRESHOLD_SERIES' labels, or to the
-# manifests' bins/window, passes this check and still shows up as the wait's
-# timeout.
+# Each series needs its TYPE line and a sample for both services. Label
+# names and values beyond service are not checked: a change to
+# THRESHOLD_SERIES' labels, or to the manifests' bins/window, passes this
+# check and still shows up as the wait's timeout.
 log "The exposition exports the calibration series workers query"
 series=$(${RUN_WORKERS} python -c '
 from importlib.metadata import version
@@ -203,6 +204,10 @@ while read -r metric kind; do
     if [[ "${metric}" == "common" ]]; then common_version="${kind}"; continue; fi
     grep -qxF "# TYPE ${metric} ${kind}" "${EXPOSITION_DIR}/metrics" \
         || fail "nthlayer-common ${common_version} reads ${metric} (${kind}); ${EXPOSITION_DIR}/metrics has no '# TYPE ${metric} ${kind}' line"
+    for svc in "${BREACH_SERVICE}" "${WITHIN_SERVICE}"; do
+        grep -q "^${metric}{.*service=\"${svc}\"" "${EXPOSITION_DIR}/metrics" \
+            || fail "nthlayer-common ${common_version} reads ${metric}; ${EXPOSITION_DIR}/metrics has no ${metric} sample for service ${svc}"
+    done
     checked=$((checked + 1))
 done <<<"${series}"
 [[ ${checked} -ge 2 ]] || fail "THRESHOLD_SERIES names ${checked} calibration series, expected ECE and Brier"
