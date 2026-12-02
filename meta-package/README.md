@@ -18,8 +18,19 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 4.x, bench 1.x, generate 4.x). A new
+current major version (core 4.x, workers 4.x, bench 1.x, generate 5.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
+
+`pip install nthlayer` now installs nthlayer-generate 5.x. Its AI-gate recording
+rules read the Prometheus series the OpenSRM Telemetry Addendum (A1 §4.5) names
+(`nthlayer_decisions_total`, `nthlayer_reversals_total`,
+`nthlayer_decision_confidence`, `nthlayer_calibration_ece`,
+`nthlayer_calibration_brier`, `nthlayer_feedback_latency_seconds`) in place of
+the `ai_gate_*` names, with no fallback. **Export the new names**, or those
+rules read no data. Recording-rule output names do not change. The full table
+is in nthlayer-generate's README, "Upgrading to 5.0.0" (opensrm-omij).
 
 ## When to install the meta-package vs. individual components
 
