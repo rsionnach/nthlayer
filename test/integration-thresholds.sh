@@ -32,8 +32,10 @@
 # The gauges are nthlayer_calibration_ece / nthlayer_calibration_brier, the
 # A1 section 4.5 names nthlayer-common's THRESHOLD_SERIES (and so workers)
 # reads since common 5.15.0. Workers' range admits that release without a
-# floor bump, so both legs read them. Before waiting, the run checks the
-# fixture against the installed THRESHOLD_SERIES (opensrm-v4aq).
+# floor bump, so workers reads them whether common comes from the sibling
+# checkout (the CI main leg) or from PyPI (the released leg). Before waiting,
+# the run checks the fixture against the installed THRESHOLD_SERIES
+# (opensrm-v4aq).
 #
 # Workers run with MEASURE_THRESHOLD_INTERVAL=5 (default 900), so a first
 # run that precedes the first scrape (not evaluable) is retried within
