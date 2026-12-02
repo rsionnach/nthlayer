@@ -19,6 +19,9 @@ shape is a re-derivation over the whole archive, not a migration.
                                           the verdict check (opensrm-6kqs.6)
     r5_record.py archive <state.json> --root <ecosystem root>
                                           Final step 3a in one step (opensrm-edix)
+    r5_record.py step <name> [--cwd <dir>] -- <argv...>
+                                          run one round-0 tool, print its step
+                                          (opensrm-6kqs.21)
 
 Exit codes: 0 ok; 2 the record cannot be derived (``build``, with a named
 reason) or does not match the shape (``validate``); 1 usage or unreadable file.
@@ -208,6 +211,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -558,7 +562,9 @@ def _step_problems(steps: Any) -> list[str]:
         if step["exit"] is not None and type(step["exit"]) is not int:
             errors.append(f"{where}.exit: not an integer or null")
         d = step["duration_s"]
-        if type(d) not in (int, float) or not math.isfinite(d) or d < 0:
+        # An int is always finite, and math.isfinite raises OverflowError on
+        # one too large for a float (6kqs.21; cúramóir accepts it).
+        if type(d) not in (int, float) or (type(d) is float and not math.isfinite(d)) or d < 0:
             errors.append(f"{where}.duration_s: not a finite number of seconds >= 0")
         tail = step["output_tail"]
         if not isinstance(tail, str) or len(tail) > PREFLIGHT_TAIL_CHARS:
@@ -705,11 +711,22 @@ def _preflight_round_problems(rnd: dict) -> list[str]:
     return errors
 
 
-def _logged_round0_failed(trail: list) -> bool:
-    """Whether the round0_completed event, already checked by derive_rounds,
-    says round 0 failed."""
-    return any(isinstance(e, dict) and e.get("event") == ROUND0
-               and e.get("verdict") == "PREFLIGHT_FAILED" for e in trail)
+def _round0_outcome_problems(rnd: dict, verdict: Any, where: str, n_rounds: int) -> list[str]:
+    """Problems with a well-formed round 0's outcome: a round after a failed
+    round 0, or a verdict that disagrees with it. The outcome is
+    ``round0_failed``'s when the round shows one; an old-shape round with no
+    steps (``round0_failed`` None) takes it from ``verdict.state``."""
+    v_state = verdict.get("state") if isinstance(verdict, dict) else None
+    shown = round0_failed(rnd)
+    failed = shown if shown is not None else v_state == "PREFLIGHT_FAILED"
+    errors = []
+    if failed and n_rounds > 1:
+        errors.append(f"{where}: rounds follow a PREFLIGHT_FAILED round 0")
+    if shown is True and isinstance(verdict, dict) and v_state != "PREFLIGHT_FAILED":
+        errors.append(f"verdict.state: {v_state!r} after a PREFLIGHT_FAILED round 0")
+    if shown is False and v_state == "PREFLIGHT_FAILED":
+        errors.append("verdict.state: 'PREFLIGHT_FAILED' after a round 0 that passed")
+    return errors
 
 
 def _full_sha(value: Any) -> bool:
@@ -746,9 +763,11 @@ def _refuse_round_after_verdict(record: dict) -> None:
         seen = seen or name == VERDICT
 
 
-def derive_verdict(record: dict, rounds: list[dict], head: str | None) -> dict | None:
+def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> dict | None:
     """The record's ``verdict`` from its one ``verdict_recorded`` event, or None
-    for a gate that logged none (every archive before opensrm-6kqs.6)."""
+    for a gate that logged none (every archive before opensrm-6kqs.6).
+    ``preflight_failed`` is the derivation's own reading of round 0, so the
+    trail is not scanned a second time (opensrm-6kqs.21)."""
     trail = record["audit_trail"]
     at = [i for i, e in enumerate(trail) if e.get("event") == VERDICT]
     if not at:
@@ -765,11 +784,10 @@ def derive_verdict(record: dict, rounds: list[dict], head: str | None) -> dict |
     problems = verdict_problems(verdict)
     if problems:
         raise BuildRefused("bad_verdict_event", "; ".join(problems))
-    failed = bool(rounds) and rounds[0]["kind"] == "preflight" and _logged_round0_failed(trail)
-    if failed != (verdict["state"] == "PREFLIGHT_FAILED"):
+    if preflight_failed != (verdict["state"] == "PREFLIGHT_FAILED"):
         raise BuildRefused("verdict_state_mismatch",
                            f"{verdict['state']} with round 0 "
-                           + ("failed" if failed else "not failed"))
+                           + ("failed" if preflight_failed else "not failed"))
     if head is not None and not _same_commit(verdict["head_sha"], head):
         raise BuildRefused("verdict_head_mismatch", f"{verdict['head_sha']} vs head {head}")
     return verdict
@@ -786,7 +804,8 @@ def refused_dispatches(record: dict) -> list[tuple[str, Any, str]]:
     return _derive(record)[1]
 
 
-def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]]]:
+def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]:
+    """(rounds, refused dispatches, whether round 0 ran and failed)."""
     trail = record.get("audit_trail")
     if not isinstance(trail, list):
         raise BuildRefused("no_audit_trail", type(trail).__name__)
@@ -935,7 +954,7 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]]]:
             rnd["head"] = commits[-1]
             if len(commits) == 1:
                 rnd["fix"]["commit"] = commits[0]
-    return [_ordered(r) for r in rounds], refusals
+    return [_ordered(r) for r in rounds], refusals, preflight_failed
 
 
 def _ordered(rnd: dict) -> dict:
@@ -999,7 +1018,7 @@ def build(record: Any) -> dict:
     if not isinstance(record, dict):
         raise BuildRefused("not_an_object", type(record).__name__)
     _refuse_round_after_verdict(record)
-    rounds = derive_rounds(record)
+    rounds, _, preflight_failed = _derive(record)
     check_against_summary(record, rounds)
     out = {k: copy.deepcopy(v) for k, v in record.items() if k not in DERIVED_KEYS}
     repo, base, head = _single_repo(record.get("diff_range"))
@@ -1013,7 +1032,7 @@ def build(record: Any) -> dict:
                 # r5-state records no branch (Step 1's shape, 0 of 96 archives).
                 "branch": None,
                 "base": base, "head": head, "rounds": rounds,
-                "verdict": derive_verdict(record, rounds, head)})
+                "verdict": derive_verdict(record, head, preflight_failed)})
     return out
 
 
@@ -1129,21 +1148,11 @@ def validate(record: Any) -> dict:
                 errors.append(f"{where}: a preflight round is round 1 or absent")
             problems = _preflight_round_problems(rnd)
             errors += [f"{where}.{p}" for p in problems]
-            v = record.get("verdict")
-            v_state = v.get("state") if isinstance(v, dict) else None
-            # flag: True failed, False passed (the round shows it), None the
-            # round cannot say: a malformed round (problems already reported,
-            # and round0_failed must not read it) or an old-shape round with no
-            # steps, whose failure only the record's verdict carries.
-            flag = None if problems else round0_failed(rnd)
-            failed = flag is True or (flag is None and not problems
-                                      and v_state == "PREFLIGHT_FAILED")
-            if failed and len(rounds) > 1:
-                errors.append(f"{where}: rounds follow a PREFLIGHT_FAILED round 0")
-            if flag is True and isinstance(v, dict) and v_state != "PREFLIGHT_FAILED":
-                errors.append(f"verdict.state: {v_state!r} after a PREFLIGHT_FAILED round 0")
-            if flag is False and v_state == "PREFLIGHT_FAILED":
-                errors.append("verdict.state: 'PREFLIGHT_FAILED' after a round 0 that passed")
+            # A malformed round is reported above and not read for failure:
+            # round0_failed must not interpret a shape it does not know.
+            if not problems:
+                errors += _round0_outcome_problems(rnd, record.get("verdict"), where,
+                                                   len(rounds))
         elif "preflight" in rnd:
             errors.append(f"{where}: preflight object on a {kind} round")
     if isinstance(record.get("audit_trail"), list):
@@ -1279,6 +1288,55 @@ def _check_cli(args: list) -> int:
 def _load(path: str) -> Any:
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def run_step(name: str, argv: list[str], cwd: str | None = None) -> dict:
+    """Run one round-0 tool and measure it as r5-supervise's Round 0 step 1
+    asks (opensrm-6kqs.21): its argv as given (no shell), its integer exit,
+    ``duration_s`` from a monotonic clock, the last PREFLIGHT_TAIL_CHARS of
+    its combined stdout and stderr, and the full output's length in bytes.
+    A tool that cannot start has no exit (null), no output (0 bytes), and the
+    reason it did not start as its tail. There is no timeout: the step ends
+    when every process holding the output pipe closes it, a background child
+    the tool left running included, so the caller's own timeout bounds a hung
+    tool (an exit the tool never gave is not one to invent)."""
+    started = time.monotonic()
+    try:
+        # No stdin: a tool that waits on it would hang round 0.
+        done = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              check=False)
+    except OSError as exc:
+        code, raw, text = None, b"", f"could not start: {type(exc).__name__}: {exc}"
+    else:
+        code, raw = done.returncode, done.stdout
+        text = raw.decode("utf-8", "replace")
+    return {"name": name, "argv": list(argv), "exit": code,
+            "duration_s": round(time.monotonic() - started, 3),
+            "output_tail": text[-PREFLIGHT_TAIL_CHARS:], "output_bytes": len(raw)}
+
+
+def _step_cli(args: list) -> int:
+    usage = "usage: r5_record.py step <name> [--cwd <dir>] -- <argv...>"
+    if "--" not in args:
+        print(usage, file=sys.stderr)
+        return 1
+    split = args.index("--")
+    head, argv = args[:split], args[split + 1:]
+    cwd = None
+    if len(head) == 3 and head[1] == "--cwd":
+        cwd = head[2]
+    elif len(head) != 1:
+        head = []
+    if not head or not head[0].strip() or not argv or (cwd is not None and cwd.startswith("-")):
+        print(usage, file=sys.stderr)
+        return 1
+    if cwd is not None and not Path(cwd).is_dir():
+        print(f"r5_record: {cwd} is not a directory", file=sys.stderr)
+        return 1
+    json.dump(run_step(head[0], argv, cwd), sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
 
 
 # Why ``archive`` refuses, beyond build's REFUSALS and validate's errors.
@@ -1417,9 +1475,11 @@ def main(argv: list) -> int:
         return _check_cli(argv[1:])
     if argv[:1] == ["archive"]:
         return _archive_cli(argv[1:])
+    if argv[:1] == ["step"]:
+        return _step_cli(argv[1:])
     if len(argv) != 2 or argv[0] not in ("build", "validate", "sweep"):
         print("usage: r5_record.py build <state.json> | validate <record.json> | sweep <dir>"
-              " | archive <state.json> --root <dir>"
+              " | archive <state.json> --root <dir> | step <name> [--cwd <dir>] -- <argv...>"
               " | check <record|verdict.json> (--repo <path> [--ref <rev>] | --tree <sha>)",
               file=sys.stderr)
         return 1

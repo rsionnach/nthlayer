@@ -2232,3 +2232,107 @@ def test_a_record_that_fails_validate_is_not_archived(tmp_path, monkeypatch):
     assert caught.value.reason == "invalid"
     assert st.exists()
     assert sorted(p.name for p in (root / ".claude").iterdir()) == [st.name]
+
+
+# ---------------------------------------------------- step (6kqs.21 item 1)
+#
+# The supervisor measured each round-0 step by hand (r5-supervise Round 0,
+# step 1: argv, integer exit or null, duration from a monotonic clock, the last
+# 4,000 characters of combined output, the output's length in bytes). `step`
+# runs one argv and prints exactly that object, PREFLIGHT_STEP_KEYS.
+
+def _step(*args, cwd=None) -> tuple:
+    out = _cli("step", *args) if cwd is None else _cli("step", *args[:1], "--cwd", str(cwd),
+                                                       *args[1:])
+    return out.returncode, (json.loads(out.stdout) if out.returncode == 0 else None), out
+
+
+def test_step_measures_one_run_in_the_documented_shape():
+    code = "import sys; print('hi'); print('err', file=sys.stderr); sys.exit(3)"
+    rc, s, _ = _step("suite", "--", sys.executable, "-c", code)
+    assert rc == 0
+    assert list(s) == list(r5_record.PREFLIGHT_STEP_KEYS)
+    assert (s["name"], s["argv"], s["exit"]) == ("suite", [sys.executable, "-c", code], 3)
+    assert "hi" in s["output_tail"] and "err" in s["output_tail"]  # stderr kept
+    assert s["output_bytes"] == len(s["output_tail"].encode())
+    assert isinstance(s["duration_s"], float) and s["duration_s"] >= 0
+    assert r5_record._step_problems([s]) == []
+
+
+def test_step_keeps_the_last_4000_characters_and_counts_every_byte():
+    code = "import sys; sys.stdout.write('a' * 5000 + 'é' * 10 + 'END')"
+    rc, s, _ = _step("lint", "--", sys.executable, "-c", code)
+    assert rc == 0 and s["exit"] == 0
+    assert len(s["output_tail"]) == r5_record.PREFLIGHT_TAIL_CHARS == 4000
+    assert s["output_tail"].endswith("é" * 10 + "END")
+    assert s["output_bytes"] == 5000 + 20 + 3  # é is two bytes in UTF-8
+
+
+def test_step_that_cannot_start_has_a_null_exit_and_still_validates(tmp_path):
+    missing = str(tmp_path / "no-such-tool")
+    rc, s, _ = _step("suite", "--", missing)
+    assert rc == 0
+    assert s["exit"] is None and s["output_bytes"] == 0 and s["output_tail"]
+    assert r5_record._step_problems([s]) == []
+
+
+def test_step_runs_in_the_cwd_it_is_given(tmp_path):
+    rc, s, _ = _step("where", "--", sys.executable, "-c", "import os; print(os.getcwd())",
+                     cwd=tmp_path)
+    assert rc == 0 and s["output_tail"].strip() == str(tmp_path)
+
+
+def test_steps_it_prints_build_into_a_round_0_that_validates():
+    ok = _step("lint", "--", sys.executable, "-c", "print('ok')")[1]
+    bad = _step("suite", "--", sys.executable, "-c", "raise SystemExit(1)")[1]
+    event = round0(steps=[ok, bad], verdict="PREFLIGHT_FAILED")
+    built = r5_record.build(_stopped(event))
+    assert built["rounds"][0]["preflight"]["steps"] == [ok, bad]
+    assert r5_record.validate(built)["valid"] is True
+
+
+@pytest.mark.parametrize("args", [
+    ["step"], ["step", "lint"], ["step", "lint", "--"], ["step", "", "--", "true"],
+    ["step", "lint", "true"], ["step", "lint", "--cwd", "--", "true"],
+    ["step", "lint", "--bogus", "x", "--", "true"],
+])
+def test_step_usage_exits_1(args):
+    assert _cli(*args).returncode == 1
+
+
+def test_step_with_a_cwd_that_does_not_exist_exits_1(tmp_path):
+    assert _cli("step", "x", "--cwd", str(tmp_path / "nope"), "--", "true").returncode == 1
+
+
+# ------------------------------------------- huge duration_s (6kqs.21 item 4)
+#
+# JSON has no integer limit, and cúramóir's validator accepts any non-negative
+# integer duration_s; math.isfinite on one too large for a float raised
+# OverflowError out of build and validate instead of answering.
+
+def _with_duration(d) -> dict:
+    event = round0()
+    event["steps"][0]["duration_s"] = d
+    return _stopped(event)
+
+
+def test_an_integer_duration_too_large_for_a_float_builds_and_validates():
+    built = r5_record.build(_with_duration(10 ** 400))
+    assert built["rounds"][0]["preflight"]["steps"][0]["duration_s"] == 10 ** 400
+    assert r5_record.validate(built)["valid"] is True
+
+
+@pytest.mark.parametrize("d", [float("inf"), float("nan"), -1, True])
+def test_a_duration_that_is_not_finite_seconds_is_still_refused(d):
+    assert _refusal(_with_duration(d)) == "bad_preflight_event"
+
+
+def test_step_gives_the_tool_no_stdin():
+    """A tool that reads stdin gets EOF at once instead of hanging round 0.
+    The CLI is handed a stdin with data in it: pytest already points fd 0 at
+    /dev/null, so an inherited stdin would look empty too (6kqs.21 provenance)."""
+    out = subprocess.run([sys.executable, str(SCRIPT), "step", "reads", "--", sys.executable,
+                          "-c", "import sys; print(repr(sys.stdin.read()))"],
+                         input="leak", capture_output=True, text=True)
+    s = json.loads(out.stdout)
+    assert out.returncode == 0 and s["exit"] == 0 and s["output_tail"].strip() == "''"
