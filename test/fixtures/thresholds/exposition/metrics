@@ -3,18 +3,19 @@
 #
 # Series names and labels: nthlayer-common's THRESHOLD_SERIES
 # (nthlayer_common/manifest/threshold_series.py), documented in the front
-# door's docs/metrics-contract.md. gen_ai_calibration_* is what workers reads
-# today; Addendum A1 section 4.5 renames it to nthlayer_calibration_*, which is
-# future work in common and workers, not this fixture.
+# door's docs/metrics-contract.md: since nthlayer-common 5.15.0 the A1
+# section 4.5 names nthlayer_calibration_* (opensrm-wo62.3.1). The harness
+# checks this file against the installed THRESHOLD_SERIES before it waits,
+# so a rename shows up as that mismatch, not a timeout (opensrm-v4aq).
 # bins/window are the manifests' measurement values as literal strings.
 #
 # calibration-breach-gate: ECE 0.12 > bound 0.03 (breach), Brier 0.02 <= 0.05.
 # calibration-within-gate: both within: the negative control.
-# HELP gen_ai_calibration_ece Expected calibration error of the gate's confidence.
-# TYPE gen_ai_calibration_ece gauge
-gen_ai_calibration_ece{service="calibration-breach-gate",bins="10",window="30d"} 0.12
-gen_ai_calibration_ece{service="calibration-within-gate",bins="10",window="30d"} 0.01
-# HELP gen_ai_calibration_brier Brier score of the gate's confidence.
-# TYPE gen_ai_calibration_brier gauge
-gen_ai_calibration_brier{service="calibration-breach-gate",bins="10",window="30d"} 0.02
-gen_ai_calibration_brier{service="calibration-within-gate",bins="10",window="30d"} 0.02
+# HELP nthlayer_calibration_ece Expected calibration error of the gate's confidence.
+# TYPE nthlayer_calibration_ece gauge
+nthlayer_calibration_ece{service="calibration-breach-gate",bins="10",window="30d"} 0.12
+nthlayer_calibration_ece{service="calibration-within-gate",bins="10",window="30d"} 0.01
+# HELP nthlayer_calibration_brier Brier score of the gate's confidence.
+# TYPE nthlayer_calibration_brier gauge
+nthlayer_calibration_brier{service="calibration-breach-gate",bins="10",window="30d"} 0.02
+nthlayer_calibration_brier{service="calibration-within-gate",bins="10",window="30d"} 0.02

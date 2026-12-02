@@ -93,9 +93,11 @@ cross-reference.
   `spec/v2/examples/judgment-thresholds/calibration-both-bounds.yaml`) and a
   static exposition (`test/fixtures/thresholds/exposition/metrics`) served
   on a port `prometheus.yml`'s fake-services job scrapes. The exposition
-  carries `gen_ai_calibration_ece` / `gen_ai_calibration_brier` (what
-  `THRESHOLD_SERIES` reads today; A1 §4.5's `nthlayer_calibration_*` rename
-  is future work in common and workers). Workers run with
+  carries `nthlayer_calibration_ece` / `nthlayer_calibration_brier`, the
+  A1 §4.5 names `THRESHOLD_SERIES` reads since nthlayer-common 5.15.0; the
+  run checks the fixture against the installed `THRESHOLD_SERIES` before it
+  waits, so a rename fails there rather than as a timeout (opensrm-v4aq).
+  Workers run with
   `MEASURE_THRESHOLD_INTERVAL=5`, `MEASURE_THRESHOLD_AUTONOMY` unset
   (default off). Asserts via core's API: a `judgment_threshold_evaluation`
   for `calibration-breach-gate` with `maximum_expected_calibration_error`
