@@ -33,7 +33,8 @@ rules read no data. One exception: `high_confidence_failure` still reads
 `ai_gate_decisions_total` with its `confidence_bucket` and `outcome` labels,
 so keep exporting that series while you use it. Recording-rule output names
 do not change. The full table is in nthlayer-generate's README, "Upgrading to
-5.0.0" (opensrm-omij).
+5.0.0" (opensrm-omij). Not ready to export them yet? Pin `nthlayer<2`, which
+keeps generate 4.x.
 
 ## When to install the meta-package vs. individual components
 
