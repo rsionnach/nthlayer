@@ -29,8 +29,11 @@ rules read the Prometheus series the OpenSRM Telemetry Addendum (A1 §4.5) names
 `nthlayer_decision_confidence`, `nthlayer_calibration_ece`,
 `nthlayer_calibration_brier`, `nthlayer_feedback_latency_seconds`) in place of
 the `ai_gate_*` names, with no fallback. **Export the new names**, or those
-rules read no data. Recording-rule output names do not change. The full table
-is in nthlayer-generate's README, "Upgrading to 5.0.0" (opensrm-omij).
+rules read no data. One exception: `high_confidence_failure` still reads
+`ai_gate_decisions_total` with its `confidence_bucket` and `outcome` labels,
+so keep exporting that series while you use it. Recording-rule output names
+do not change. The full table is in nthlayer-generate's README, "Upgrading to
+5.0.0" (opensrm-omij).
 
 ## When to install the meta-package vs. individual components
 
