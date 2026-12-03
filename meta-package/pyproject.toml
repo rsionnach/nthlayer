@@ -44,7 +44,7 @@ dependencies = [
     "nthlayer-core>=4.0.10,<5",
     "nthlayer-workers>=4.0.2,<5",
     "nthlayer-bench>=1.7.17,<2",
-    "nthlayer-generate>=4.0.10,<5",
+    "nthlayer-generate>=5.0.0,<6",
 ]
 
 [project.urls]
