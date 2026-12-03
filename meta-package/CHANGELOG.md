@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v1.0.3...meta-v2.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer now installs nthlayer-generate 5, whose AI-gate recording rules read the A1 section 4.5 nthlayer_* series with no fallback to ai_gate_*. Operators must export the new names; see meta-package/README.md and nthlayer-generate's "Upgrading to 5.0.0".
+
+### Features
+
+* meta-package installs nthlayer-generate 5.x (opensrm-omij) ([fc43b3a](https://github.com/rsionnach/nthlayer/commit/fc43b3ab50b926b34fd7608d44cd80853a0bc259))
+
+
+### Documentation
+
+* align CLAUDE.md and meta-package README with the new pitch ([bcf3dcf](https://github.com/rsionnach/nthlayer/commit/bcf3dcfd8a9500bd365a372b9870436278520b67))
+* align CLAUDE.md and meta-package README with the new pitch ([28c916c](https://github.com/rsionnach/nthlayer/commit/28c916c343e844a0583a231ca5b47c20f1abe78c))
+
 ## [1.0.3](https://github.com/rsionnach/nthlayer/compare/meta-vv1.0.2...meta-vv1.0.3) (2026-11-02)
 
 
