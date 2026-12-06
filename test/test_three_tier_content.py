@@ -131,9 +131,11 @@ def shape(request) -> str:
 
 def _measure_verdict(shape: str, *, verdict_id: str, service: str, created_at: str,
                      payload: dict, summary: str | None = None,
-                     evidence: tuple[str, ...] = ()) -> dict:
+                     evidence: tuple[str, ...] = (),
+                     relation: tuple[str, str] = ("evidence", "assessment")) -> dict:
     """A measure verdict as workers writes it: the legacy flat dict, or the
-    Verdict.to_dict shape of opensrm-bdpr."""
+    Verdict.to_dict shape of opensrm-bdpr. ``relation`` is the (kind,
+    target_kind) each ``evidence`` id is related by in the to_dict shape."""
     if shape == "legacy":
         data = dict(payload)
         if summary is not None:
@@ -149,7 +151,8 @@ def _measure_verdict(shape: str, *, verdict_id: str, service: str, created_at: s
         metadata={"custom": dict(payload)},
     )
     v.id, v.verdict_type, v.service = verdict_id, "quality_breach", service
-    v.relations = [verdicts.Relation(kind="evidence", id=a, target_kind="assessment")
+    kind, target_kind = relation
+    v.relations = [verdicts.Relation(kind=kind, id=a, target_kind=target_kind)
                    for a in evidence]
     row = verdicts.to_dict(v)
     row["created_at"] = created_at
@@ -649,6 +652,32 @@ async def test_a_to_dict_threshold_breach_is_not_judged_on_its_parent_ids(core, 
     with pytest.raises(SystemExit):
         await tta.cmd_wait_threshold_breach(_tb_args())
 
+
+
+# Relations RELATION_RULES allows a to_dict verdict to carry that name the
+# evaluation but are not the "evidence -> assessment" the threshold breach is
+# judged on: a trigger of the assessment, or evidence that is a verdict.
+OTHER_RELATIONS = [("trigger", "assessment"), ("evidence", "verdict")]
+
+
+@pytest.mark.parametrize("relation", OTHER_RELATIONS)
+async def test_a_to_dict_threshold_breach_related_otherwise_is_refused(core, capsys, relation):
+    assert len(OTHER_RELATIONS) == 2
+    kind, target_kind = relation
+    assert target_kind in verdicts.RELATION_RULES[kind].target_kinds
+    await _evaluation(core)
+    await _post(core.submit_verdict(_measure_verdict(
+        "to_dict", verdict_id=TB_BREACH, service=TB_SERVICE,
+        created_at="2026-11-27T10:00:01+00:00", payload=_tb_payload(),
+        summary=f"calibration threshold breach on {TB_SERVICE}: {ECE} 0.12 > 0.03",
+        evidence=(TB_EVAL,), relation=relation,
+    )))
+
+    with pytest.raises(SystemExit) as exc_info:
+        await tta.cmd_wait_threshold_breach(_tb_args())
+
+    assert exc_info.value.code == 1
+    assert capsys.readouterr().out == ""
 
 # --- PATH=VALUE ---------------------------------------------------------------
 
