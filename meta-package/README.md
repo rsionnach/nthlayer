@@ -18,8 +18,29 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 4.x, bench 1.x, generate 4.x). A new
+current major version (core 4.x, workers 4.x, bench 1.x, generate 5.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
+
+`pip install nthlayer` now installs nthlayer-generate 5.x. Its judgment
+recording rules read the Prometheus series the OpenSRM Telemetry Addendum
+(A1 §4.5) names (`nthlayer_decisions_total`, `nthlayer_reversals_total`,
+`nthlayer_decision_confidence`, `nthlayer_calibration_ece`,
+`nthlayer_calibration_brier`, `nthlayer_feedback_latency_seconds`) in place of
+the `ai_gate_*` names, with no fallback. **Export the new names**, or those
+rules read no data.
+
+- One exception: `ai_gate:high_confidence_failure:ratio` still reads
+  `ai_gate_decisions_total` with its `confidence_bucket` and `outcome` labels,
+  so keep exporting that series while you use that rule.
+- Recording-rule output names (`ai_gate:...`, `service:ai_gate_...`) do not
+  change.
+- Not ready to export the new names? Pin `nthlayer<2`, which keeps generate 4.x.
+
+The old-to-new table is in the
+[nthlayer-generate README](https://github.com/rsionnach/nthlayer-generate#readme),
+section "Upgrading to 5.0.0: judgment rules read the `nthlayer_*` series".
 
 ## When to install the meta-package vs. individual components
 

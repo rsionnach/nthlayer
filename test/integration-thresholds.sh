@@ -29,10 +29,13 @@
 #   3. a within evaluation for calibration-within-gate (ECE 0.01), and no
 #      quality_breach for that service.
 #
-# The gauges are gen_ai_calibration_ece / gen_ai_calibration_brier, what
-# nthlayer-common's THRESHOLD_SERIES (and so workers) reads today. Addendum
-# A1 section 4.5 renames them to nthlayer_calibration_*; moving to that name
-# is future work in common and workers, and this fixture follows them.
+# The gauges are nthlayer_calibration_ece / nthlayer_calibration_brier, the
+# A1 section 4.5 names nthlayer-common's THRESHOLD_SERIES (and so workers)
+# reads since common 5.15.0. Workers' range admits that release without a
+# floor bump, so workers reads them whether common comes from the sibling
+# checkout (the CI main leg) or from PyPI (the released leg). Before waiting,
+# the run checks the fixture against the installed THRESHOLD_SERIES
+# (opensrm-v4aq).
 #
 # Workers run with MEASURE_THRESHOLD_INTERVAL=5 (default 900), so a first
 # run that precedes the first scrape (not evaluable) is retried within
@@ -179,6 +182,38 @@ served=$(curl -fsS "${CORE_URL}/manifests/${BREACH_SERVICE}" \
 [[ "${served}" == "[{\"maximum_brier_score\":0.05,\"${ECE_BOUND}\":0.03}]" ]] \
     || fail "core serves ${BREACH_SERVICE} calibration bounds ${served}, expected [{\"maximum_brier_score\":0.05,\"${ECE_BOUND}\":0.03}]"
 pass "core serves ${BREACH_SERVICE}'s calibration threshold: ${served}"
+
+# Workers query the series nthlayer-common's THRESHOLD_SERIES names, from
+# whichever common release their range resolves. A fixture exporting other
+# names is read as no data and the wait below times out with no cause given
+# (opensrm-v4aq: common 5.15.0 renamed gen_ai_calibration_* under an
+# unchanged workers floor). Check the names first, so a rename fails here.
+# Each series needs its TYPE line and a sample for both services. Label
+# names and values beyond service are not checked: a change to
+# THRESHOLD_SERIES' labels, or to the manifests' bins/window, passes this
+# check and still shows up as the wait's timeout.
+log "The exposition exports the calibration series workers query"
+series=$(${RUN_WORKERS} python -c '
+from importlib.metadata import version
+from nthlayer_common.manifest.threshold_series import THRESHOLD_SERIES
+print("common", version("nthlayer-common"))
+for s in THRESHOLD_SERIES["calibration"].values():
+    print(s.metric, s.kind)
+') || fail "could not read THRESHOLD_SERIES from the workers environment"
+common_version=""
+checked=0
+while read -r metric kind; do
+    if [[ "${metric}" == "common" ]]; then common_version="${kind}"; continue; fi
+    grep -qxF "# TYPE ${metric} ${kind}" "${EXPOSITION_DIR}/metrics" \
+        || fail "nthlayer-common ${common_version} reads ${metric} (${kind}); ${EXPOSITION_DIR}/metrics has no '# TYPE ${metric} ${kind}' line"
+    for svc in "${BREACH_SERVICE}" "${WITHIN_SERVICE}"; do
+        grep -q "^${metric}{.*service=\"${svc}\"" "${EXPOSITION_DIR}/metrics" \
+            || fail "nthlayer-common ${common_version} reads ${metric}; ${EXPOSITION_DIR}/metrics has no ${metric} sample for service ${svc}"
+    done
+    checked=$((checked + 1))
+done <<<"${series}"
+[[ ${checked} -ge 2 ]] || fail "THRESHOLD_SERIES names ${checked} calibration series, expected ECE and Brier"
+pass "fixture exports all ${checked} calibration series nthlayer-common ${common_version} reads"
 
 # ---------------------------------------------------------------------------
 # Assertions (core API only)
