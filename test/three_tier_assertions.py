@@ -91,10 +91,74 @@ def _fail(message: str) -> NoReturn:
 _MISSING = object()
 
 
+# --- measure verdicts in either shape (opensrm-ff9w) --------------------------
+#
+# opensrm-bdpr moves measure's quality_breach and autonomy_change verdicts to
+# verdicts.Verdict.to_dict (decision: docs/superpowers/decisions/
+# verdict-wire-shape.md). The structured values leave the top-level ``data``
+# for ``metadata.custom``, the human-readable line moves to
+# ``subject.summary``, and the evaluated assessment becomes an ``evidence``
+# relation instead of a ``parent_ids`` entry. The harness runs workers at
+# main, so it reads both shapes until workers 5.0.0 is its floor; then the
+# legacy branch goes.
+#
+# The shape decides where to read, never the key: a to_dict verdict is read
+# only in its new places, a legacy one only in ``data``, so a half-migrated
+# verdict cannot pass by mixing the two.
+
+PAYLOAD = "payload"
+
+
+def _is_to_dict_shape(verdict: Any) -> bool:
+    metadata = verdict.get("metadata") if isinstance(verdict, dict) else None
+    return isinstance(metadata, dict) and isinstance(metadata.get("custom"), dict)
+
+
+def verdict_payload(verdict: Any) -> dict | None:
+    """A measure verdict's structured values: ``metadata.custom`` in the
+    to_dict shape, else the legacy top-level ``data``; None when that place
+    holds no object."""
+    if _is_to_dict_shape(verdict):
+        return verdict["metadata"]["custom"]
+    data = verdict.get("data") if isinstance(verdict, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def verdict_summary(verdict: Any) -> Any:
+    """A measure verdict's human-readable line: ``subject.summary`` in the
+    to_dict shape, else the legacy ``data.summary``; None when absent."""
+    if _is_to_dict_shape(verdict):
+        subject = verdict.get("subject")
+        return subject.get("summary") if isinstance(subject, dict) else None
+    return (verdict_payload(verdict) or {}).get("summary")
+
+
+def verdict_evidence(verdict: Any) -> list:
+    """The assessment ids a measure verdict was judged on: its ``evidence``
+    relations to an assessment in the to_dict shape, else the legacy
+    ``parent_ids``."""
+    if _is_to_dict_shape(verdict):
+        relations = verdict.get("relations")
+        if not isinstance(relations, list):
+            return []
+        return [r.get("id") for r in relations if isinstance(r, dict)
+                and r.get("kind") == "evidence" and r.get("target_kind") == "assessment"]
+    parents = verdict.get("parent_ids") if isinstance(verdict, dict) else None
+    return list(parents) if isinstance(parents, list) else []
+
+
 def _lookup(row: Any, path: str) -> Any:
-    """The value at a dotted *path* into nested dicts, or _MISSING."""
-    value = row
-    for key in path.split("."):
+    """The value at a dotted *path* into nested dicts, or _MISSING. A path
+    starting ``payload.`` reads a measure verdict's structured values in
+    whichever shape it has (verdict_payload); no row has a top-level
+    ``payload`` key of its own."""
+    value: Any = row
+    keys = path.split(".")
+    if keys[0] == PAYLOAD:
+        value, keys = verdict_payload(row), keys[1:]
+        if value is None:
+            return _MISSING
+    for key in keys:
         if not isinstance(value, dict) or key not in value:
             return _MISSING
         value = value[key]
@@ -150,7 +214,7 @@ def _content_mismatch(row: dict, args: argparse.Namespace) -> str | None:
                 or actual < expected):
             return f"{path} is {_show(actual)}, expected a number >= {expected!r}"
     if getattr(args, "severity_by_budget", False):
-        return _budget_severity_mismatch(row.get("data"))
+        return _budget_severity_mismatch(verdict_payload(row))
     return None
 
 
@@ -178,26 +242,27 @@ def budget_severity(target: float, current_value: float) -> str:
 
 
 def _budget_severity_mismatch(data: Any) -> str | None:
-    """Why a quality_breach's data is not a self-consistent budget breach.
+    """Why a quality_breach's payload (verdict_payload) is not a
+    self-consistent budget breach.
 
     A consistency check, not a fixed expectation: the first breach may fire
     anywhere between "just under target" and the scenario's settled SLI, so
     the severity is checked against the target and value the SAME verdict
     reports."""
     if not isinstance(data, dict):
-        return f"data is {data!r}, expected an object"
+        return f"payload is {data!r}, expected an object"
     target, current = data.get("target"), data.get("current_value")
     for name, value in (("target", target), ("current_value", current)):
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            return f"data.{name} is {value!r}, expected a number"
+            return f"payload.{name} is {value!r}, expected a number"
     if not _PERCENT_FLOOR < target <= 100.0:
-        return f"data.target is {target!r}, expected a percentage (e.g. 98.5, not 0.985)"
+        return f"payload.target is {target!r}, expected a percentage (e.g. 98.5, not 0.985)"
     if not _PERCENT_FLOOR < current < target:
-        return (f"data.current_value is {current!r}, expected a percentage below the "
+        return (f"payload.current_value is {current!r}, expected a percentage below the "
                 f"target {target!r} and above {_PERCENT_FLOOR}")
     expected = budget_severity(target, current)
     if data.get("severity") != expected:
-        return (f"data.severity is {data.get('severity')!r}, expected {expected!r} for "
+        return (f"payload.severity is {data.get('severity')!r}, expected {expected!r} for "
                 f"target {target!r} and current_value {current!r}")
     return None
 
@@ -299,7 +364,7 @@ async def cmd_wait_verdict_type(args: argparse.Namespace) -> None:
         VERDICT_ID=verdict.get("id", ""),
         VERDICT_CREATED_AT=verdict.get("created_at", ""),
         VERDICT_SERVICE=verdict.get("service", "") or "",
-        VERDICT_SEVERITY=(verdict.get("data") or {}).get("severity", "") or "",
+        VERDICT_SEVERITY=(verdict_payload(verdict) or {}).get("severity", "") or "",
     )
 
 
@@ -401,10 +466,10 @@ async def cmd_wait_threshold_evaluation(args: argparse.Namespace) -> None:
 
 async def cmd_wait_threshold_breach(args: argparse.Namespace) -> None:
     """Poll until a threshold quality_breach for --service names --bound with
-    --measured, at --severity; then check its parent is a breaching
-    judgment_threshold_evaluation of the same threshold_key.
+    --measured, at --severity; then check its evidence (verdict_evidence) is
+    a breaching judgment_threshold_evaluation of the same threshold_key.
 
-    Only a threshold breach matches (data.threshold_type is set): an SLO
+    Only a threshold breach matches (payload.threshold_type is set): an SLO
     quality_breach of the same service carries slo_name instead."""
     async with CoreAPIClient(base_url=args.core_url) as client:
         async def fetch(c):
@@ -414,8 +479,8 @@ async def cmd_wait_threshold_breach(args: argparse.Namespace) -> None:
 
         def predicate(result: APIResult):
             for v in result.data or []:
-                data = v.get("data") or {}
-                if not isinstance(data, dict) or data.get("threshold_type") != args.threshold_type:
+                data = verdict_payload(v) or {}
+                if data.get("threshold_type") != args.threshold_type:
                     continue
                 for row in data.get("breaching_bounds") or []:
                     if (isinstance(row, dict) and row.get("bound") == args.bound
@@ -432,7 +497,7 @@ async def cmd_wait_threshold_breach(args: argparse.Namespace) -> None:
             timeout_seconds=args.timeout,
             interval_seconds=args.interval,
         )
-        data = verdict["data"]
+        data = verdict_payload(verdict)
         if data.get("severity") != args.severity:
             _fail(f"threshold quality_breach {verdict.get('id')!r}: severity "
                   f"{data.get('severity')!r}, expected {args.severity!r}")
@@ -441,10 +506,11 @@ async def cmd_wait_threshold_breach(args: argparse.Namespace) -> None:
         if names != sorted(args.expect_breaching):
             _fail(f"threshold quality_breach {verdict.get('id')!r}: breaching_bounds "
                   f"{names!r}, expected {sorted(args.expect_breaching)!r}")
-        if args.bound not in str(data.get("summary", "")):
+        summary = verdict_summary(verdict)
+        if not isinstance(summary, str) or args.bound not in summary:
             _fail(f"threshold quality_breach {verdict.get('id')!r}: summary "
-                  f"{data.get('summary')!r} does not name {args.bound!r}")
-        parents = verdict.get("parent_ids") or []
+                  f"{summary!r} does not name {args.bound!r}")
+        parents = verdict_evidence(verdict)
         assessments = await client.get_assessments(
             kind="judgment_threshold_evaluation", service=args.service, limit=100,
         )
@@ -454,7 +520,7 @@ async def cmd_wait_threshold_breach(args: argparse.Namespace) -> None:
         parent = next((a for a in assessments.data or []
                        if a.get("id") in parents and _threshold_row(a, status_args)), None)
         if parent is None:
-            _fail(f"threshold quality_breach {verdict.get('id')!r}: parent_ids {parents!r} "
+            _fail(f"threshold quality_breach {verdict.get('id')!r}: evidence {parents!r} "
                   f"name no breaching judgment_threshold_evaluation of {args.service!r}")
         if (parent.get("data") or {}).get("threshold_key") != data.get("threshold_key"):
             _fail(f"threshold quality_breach {verdict.get('id')!r}: threshold_key "
@@ -869,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--service", default=None)
     _add_content_options(p)
     p.add_argument("--severity-by-budget", action="store_true",
-                   help="the verdict's data must be a self-consistent judgment "
+                   help="the verdict's payload must be a self-consistent judgment "
                         "breach: target and current_value are percentages, "
                         "current_value is below target, and severity is what "
                         "the documented budget thresholds give for the two")

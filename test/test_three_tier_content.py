@@ -13,6 +13,18 @@ source at ``main`` on 2026-11-27, not from this helper:
 
 - measure's SLO breach, ``measure/worker.py``: ``data`` = slo_name, slo_key,
   severity, judgment_type, target, current_value (percentages, opensrm-5fff.1).
+  Every breach test runs twice (opensrm-ff9w): in that legacy shape, and in
+  the shape opensrm-bdpr moves it to, built with nthlayer-common's own
+  ``verdicts.create`` and ``to_dict``, with the values placed where Rob's
+  2026-11-29 rulings on bdpr put them: the structured values in
+  ``metadata.custom``, the human-readable line in ``subject.summary``, the
+  evaluated assessment as an ``evidence`` relation, and no top-level ``data``.
+- measure's threshold breach, ``measure/thresholds/phase.py``: ``data`` =
+  threshold_key, threshold_type, severity (``THRESHOLD_BREACH_SEVERITY``,
+  ``high``), outcome, breaching_bounds, summary; ``parent_ids`` = the
+  evaluation's id. The evaluation's ``data`` is threshold_key and
+  ``ThresholdOutcome.to_dict()``, built here with nthlayer-common's own
+  classes. Assessments keep ``data`` under bdpr.
 - correlate's snapshot, ``correlate/worker.py``: ``data.domain.service``,
   ``data.event_count``, ``data.parent_ids`` (the triggering breach ids).
 - respond's case, ``respond/worker.py``: ``underlying_verdict`` is the
@@ -44,7 +56,9 @@ from pathlib import Path
 import httpx
 import pytest
 from httpx import ASGITransport
+from nthlayer_common import verdicts
 from nthlayer_common.api_client import CoreAPIClient
+from nthlayer_common.manifest.evaluation import BoundResult, ThresholdOutcome
 from nthlayer_core import server
 from nthlayer_core.store import Store
 
@@ -106,6 +120,45 @@ async def _post(result_coro) -> None:
     assert result.ok, (result.status_code, result.error, result.detail)
 
 
+SHAPES = ["legacy", "to_dict"]
+
+
+@pytest.fixture(params=SHAPES)
+def shape(request) -> str:
+    assert len(SHAPES) == 2
+    return request.param
+
+
+def _measure_verdict(shape: str, *, verdict_id: str, service: str, created_at: str,
+                     payload: dict, summary: str | None = None,
+                     evidence: tuple[str, ...] = ()) -> dict:
+    """A measure verdict as workers writes it: the legacy flat dict, or the
+    Verdict.to_dict shape of opensrm-bdpr."""
+    if shape == "legacy":
+        data = dict(payload)
+        if summary is not None:
+            data["summary"] = summary
+        return {"id": verdict_id, "type": "quality_breach", "service": service,
+                "created_at": created_at, "parent_ids": list(evidence), "data": data}
+    assert shape == "to_dict", shape
+    v = verdicts.create(
+        subject={"type": "custom", "ref": f"{service}:{payload.get('slo_name')}",
+                 "summary": summary or f"quality breach on {service}", "service": service},
+        judgment={"action": "flag", "confidence": 1.0},
+        producer={"system": "nthlayer-measure"},
+        metadata={"custom": dict(payload)},
+    )
+    v.id, v.verdict_type, v.service = verdict_id, "quality_breach", service
+    v.relations = [verdicts.Relation(kind="evidence", id=a, target_kind="assessment")
+                   for a in evidence]
+    row = verdicts.to_dict(v)
+    row["created_at"] = created_at
+    # The rulings' "no top-level data mirror": a row with both would let a
+    # reader that mixes the two places pass.
+    assert "data" not in row and row["parent_ids"] == []
+    return row
+
+
 def _breach_data(**overrides) -> dict:
     """measure's breach data for the harness scenario: reversal_rate, target
     98.5, settled SLI 92.0, which is 433% of the budget: high."""
@@ -117,19 +170,18 @@ def _breach_data(**overrides) -> dict:
     return {**data, **overrides}
 
 
-async def _breach(core, *, breach_id: str = BREACH, service: str = "fraud-detect",
+async def _breach(core, shape: str, *, breach_id: str = BREACH, service: str = "fraud-detect",
                   minute: int = 0, **data) -> None:
-    await _post(core.submit_verdict({
-        "id": breach_id, "type": "quality_breach", "service": service,
-        "created_at": f"2026-11-27T10:{minute:02d}:00+00:00", "parent_ids": [],
-        "data": _breach_data(**data),
-    }))
+    await _post(core.submit_verdict(_measure_verdict(
+        shape, verdict_id=breach_id, service=service,
+        created_at=f"2026-11-27T10:{minute:02d}:00+00:00", payload=_breach_data(**data),
+    )))
 
 
 BREACH_ARGS = {
     "verdict_type": "quality_breach", "service": "fraud-detect",
-    "where": ["data.slo_name=reversal_rate", "data.judgment_type=reversal_rate",
-              "data.target=98.5"],
+    "where": ["payload.slo_name=reversal_rate", "payload.judgment_type=reversal_rate",
+              "payload.target=98.5"],
     "severity_by_budget": True,
 }
 
@@ -163,8 +215,8 @@ def test_budget_severity_follows_the_documented_thresholds(target, current, seve
 # --- finding 1: the breach ---------------------------------------------------
 
 
-async def test_a_consistent_breach_is_accepted(core, capsys):
-    await _breach(core)
+async def test_a_consistent_breach_is_accepted(core, shape, capsys):
+    await _breach(core, shape)
 
     await tta.cmd_wait_verdict_type(_args(**BREACH_ARGS))
 
@@ -177,10 +229,10 @@ async def test_a_consistent_breach_is_accepted(core, capsys):
 
 
 @pytest.mark.parametrize(("current", "severity"), [(98.0, "low"), (92.0, "high"), (60.0, "critical")])
-async def test_each_severity_is_accepted_when_the_value_earns_it(core, capsys, current, severity):
+async def test_each_severity_is_accepted_when_the_value_earns_it(core, shape, capsys, current, severity):
     """The first breach may fire anywhere between just under target and the
     settled SLI, so no one severity is expected, only the consistent one."""
-    await _breach(core, current_value=current, severity=severity)
+    await _breach(core, shape, current_value=current, severity=severity)
 
     await tta.cmd_wait_verdict_type(_args(**BREACH_ARGS))
 
@@ -208,9 +260,9 @@ WRONG_BREACHES = [
 
 
 @pytest.mark.parametrize("wrong", WRONG_BREACHES)
-async def test_a_breach_with_wrong_content_is_refused(core, capsys, wrong):
+async def test_a_breach_with_wrong_content_is_refused(core, shape, capsys, wrong):
     assert len(WRONG_BREACHES) == 12
-    await _breach(core, **wrong)
+    await _breach(core, shape, **wrong)
     # The same row passes the presence check this replaces.
     await tta.cmd_wait_verdict_type(_args(verdict_type="quality_breach", service="fraud-detect"))
     assert _kv(capsys)["VERDICT_ID"] == BREACH
@@ -223,7 +275,7 @@ async def test_a_breach_with_wrong_content_is_refused(core, capsys, wrong):
 
 # Breaches whose severity agrees with their own arithmetic, so only the
 # percentage bounds refuse them. Checked with --severity-by-budget alone:
-# BREACH_ARGS' data.target=98.5 would refuse them first.
+# BREACH_ARGS' payload.target=98.5 would refuse them first.
 NOT_PERCENTAGES = [
     {"target": 100.5, "severity": "critical"},                    # over 100: no budget, "critical"
     {"target": 0.985, "current_value": 0.92, "severity": "low"},  # ratios: 0.07% of the budget
@@ -231,9 +283,9 @@ NOT_PERCENTAGES = [
 
 
 @pytest.mark.parametrize("wrong", NOT_PERCENTAGES)
-async def test_a_self_consistent_breach_outside_the_percentage_range_is_refused(core, capsys, wrong):
+async def test_a_self_consistent_breach_outside_the_percentage_range_is_refused(core, shape, capsys, wrong):
     assert len(NOT_PERCENTAGES) == 2
-    await _breach(core, **wrong)
+    await _breach(core, shape, **wrong)
 
     with pytest.raises(TimeoutError):
         await tta.cmd_wait_verdict_type(_args(
@@ -242,44 +294,44 @@ async def test_a_self_consistent_breach_outside_the_percentage_range_is_refused(
     assert capsys.readouterr().out == ""
 
 
-async def test_a_value_of_another_type_does_not_match_its_spelling(core, capsys):
+async def test_a_value_of_another_type_does_not_match_its_spelling(core, shape, capsys):
     """--where compares a string with a string: JSON true is not "True"."""
-    await _breach(core, slo_name=True)
+    await _breach(core, shape, slo_name=True)
 
     with pytest.raises(TimeoutError):
         await tta.cmd_wait_verdict_type(_args(
-            verdict_type="quality_breach", service="fraud-detect", where=["data.slo_name=True"]))
+            verdict_type="quality_breach", service="fraud-detect", where=["payload.slo_name=True"]))
 
     assert capsys.readouterr().out == ""
 
 
-async def test_a_number_matches_to_within_rounding(core, capsys):
+async def test_a_number_matches_to_within_rounding(core, shape, capsys):
     """98.5 computed (98.50000000001) is still the target 98.5; 98.6 is not."""
-    await _breach(core, target=98.5 + 1e-11)
+    await _breach(core, shape, target=98.5 + 1e-11)
 
     await tta.cmd_wait_verdict_type(_args(
-        verdict_type="quality_breach", service="fraud-detect", where=["data.target=98.5"]))
+        verdict_type="quality_breach", service="fraud-detect", where=["payload.target=98.5"]))
     assert _kv(capsys)["VERDICT_ID"] == BREACH
 
     with pytest.raises(TimeoutError):
         await tta.cmd_wait_verdict_type(_args(
-            verdict_type="quality_breach", service="fraud-detect", where=["data.target=98.6"]))
+            verdict_type="quality_breach", service="fraud-detect", where=["payload.target=98.6"]))
 
 
-async def test_the_matching_breach_is_found_behind_a_newer_one_that_does_not_match(core, capsys):
+async def test_the_matching_breach_is_found_behind_a_newer_one_that_does_not_match(core, shape, capsys):
     """Core returns verdicts newest first. A second, newer row must not hide
     the one the harness is waiting for (the review's finding 8)."""
-    await _breach(core, minute=0)
-    await _breach(core, breach_id="vrd-breach-newer", minute=5, slo_name="availability")
+    await _breach(core, shape, minute=0)
+    await _breach(core, shape, breach_id="vrd-breach-newer", minute=5, slo_name="availability")
 
     await tta.cmd_wait_verdict_type(_args(**BREACH_ARGS))
 
     assert _kv(capsys)["VERDICT_ID"] == BREACH
 
 
-async def test_no_options_still_means_the_newest_row(core, capsys):
-    await _breach(core, minute=0)
-    await _breach(core, breach_id="vrd-breach-newer", minute=5, slo_name="availability")
+async def test_no_options_still_means_the_newest_row(core, shape, capsys):
+    await _breach(core, shape, minute=0)
+    await _breach(core, shape, breach_id="vrd-breach-newer", minute=5, slo_name="availability")
 
     await tta.cmd_wait_verdict_type(_args(verdict_type="quality_breach", service="fraud-detect"))
 
@@ -326,7 +378,7 @@ WRONG_SNAPSHOTS = [
 
 
 @pytest.mark.parametrize("wrong", WRONG_SNAPSHOTS)
-async def test_a_snapshot_with_wrong_content_is_refused(core, capsys, wrong):
+async def test_a_snapshot_with_wrong_content_is_refused(core, shape, capsys, wrong):
     assert len(WRONG_SNAPSHOTS) == 4
     await _snapshot(core, **wrong)
     # Present, for the check this replaces (which named no service).
@@ -342,25 +394,25 @@ async def test_a_snapshot_with_wrong_content_is_refused(core, capsys, wrong):
 # --- finding 4: the case's anchor --------------------------------------------
 
 
-async def _case(core, *, underlying_verdict: str = BREACH) -> None:
-    await _breach(core)
+async def _case(core, shape, *, underlying_verdict: str = BREACH) -> None:
+    await _breach(core, shape)
     await _post(core.create_case({
         "id": "case-1", "kind": "incident", "created_at": "2026-11-27T10:02:00+00:00",
         "underlying_verdict": underlying_verdict, "service": "fraud-detect", "priority": "P1",
     }))
 
 
-async def test_the_case_anchored_on_the_breach_is_accepted(core, capsys):
-    await _case(core)
+async def test_the_case_anchored_on_the_breach_is_accepted(core, shape, capsys):
+    await _case(core, shape)
 
     await tta.cmd_wait_case(_args(service="fraud-detect", where=[f"underlying_verdict={BREACH}"]))
 
     assert _kv(capsys)["CASE_UNDERLYING_VERDICT"] == BREACH
 
 
-async def test_a_case_anchored_on_another_verdict_is_refused(core, capsys):
-    await _breach(core, breach_id="vrd-breach-of-another-run", minute=1)
-    await _case(core, underlying_verdict="vrd-breach-of-another-run")
+async def test_a_case_anchored_on_another_verdict_is_refused(core, shape, capsys):
+    await _breach(core, shape, breach_id="vrd-breach-of-another-run", minute=1)
+    await _case(core, shape, underlying_verdict="vrd-breach-of-another-run")
     await tta.cmd_wait_case(_args(service="fraud-detect"))
     assert _kv(capsys)["CASE_ID"] == "case-1"
 
@@ -445,6 +497,159 @@ async def test_bench_returning_only_other_cases_is_refused(core, bench, capsys):
     assert capsys.readouterr().out == ""
 
 
+# --- the shape decides where a measure verdict is read (opensrm-ff9w) ---------
+
+
+async def test_a_to_dict_breach_is_not_read_from_a_stray_legacy_data(core, capsys):
+    """A to_dict verdict is read only in metadata.custom: right values left in
+    a top-level data beside an empty custom do not pass."""
+    row = _measure_verdict("to_dict", verdict_id=BREACH, service="fraud-detect",
+                           created_at="2026-11-27T10:00:00+00:00", payload={})
+    row["data"] = _breach_data()
+    await _post(core.submit_verdict(row))
+
+    with pytest.raises(TimeoutError):
+        await tta.cmd_wait_verdict_type(_args(**BREACH_ARGS))
+
+    assert capsys.readouterr().out == ""
+
+
+def test_a_payload_path_on_a_row_with_no_payload_is_absent():
+    assert tta._lookup({"id": "x"}, "payload.slo_name") is tta._MISSING
+    assert tta._lookup({"id": "x", "data": [1]}, "payload.slo_name") is tta._MISSING
+    assert tta._lookup({"id": "x", "data": {"slo_name": "a"}}, "payload.slo_name") == "a"
+
+
+# --- the threshold breach (integration-thresholds.sh) -------------------------
+
+TB_SERVICE = "calibration-breach-gate"
+ECE = "maximum_expected_calibration_error"
+BRIER = "maximum_brier_score"
+TB_KEY = "calibration-breach-gate:calibration~a1b2c3d4"
+TB_EVAL = "jte-calibration-breach-gate-calibration-1a2b3c4d"
+TB_BREACH = "vrd-tbreach-calibration-breach-gate-calibration-1a2b3c4d"
+
+# The scenario of integration-thresholds.sh: ECE 0.12 > 0.03 breaches, Brier
+# 0.02 <= 0.05 is within.
+TB_OUTCOME = ThresholdOutcome(type="calibration", status="breach", bounds=(
+    BoundResult(bound=BRIER, status="within", measured=0.02, limit=0.05, reason=None),
+    BoundResult(bound=ECE, status="breach", measured=0.12, limit=0.03, reason=None),
+))
+TB_WITHIN = ThresholdOutcome(type="calibration", status="within", bounds=(
+    BoundResult(bound=BRIER, status="within", measured=0.02, limit=0.05, reason=None),
+    BoundResult(bound=ECE, status="within", measured=0.01, limit=0.03, reason=None),
+))
+
+
+async def _evaluation(core, *, assessment_id: str = TB_EVAL, outcome=TB_OUTCOME,
+                      threshold_key: str = TB_KEY) -> None:
+    await _post(core.submit_assessment({
+        "id": assessment_id, "kind": "judgment_threshold_evaluation", "service": TB_SERVICE,
+        "created_at": "2026-11-27T10:00:00+00:00",
+        "data": {"threshold_key": threshold_key, "outcome": outcome.to_dict()},
+    }))
+
+
+def _tb_payload(**overrides) -> dict:
+    payload = {
+        "threshold_key": TB_KEY, "threshold_type": "calibration", "severity": "high",
+        "outcome": TB_OUTCOME.to_dict(),
+        "breaching_bounds": [{"bound": ECE, "measured": 0.12, "limit": 0.03}],
+    }
+    return {**payload, **overrides}
+
+
+async def _threshold_breach(core, shape: str, *, summary: str | None = None,
+                            evidence: tuple[str, ...] = (TB_EVAL,), **payload) -> None:
+    await _post(core.submit_verdict(_measure_verdict(
+        shape, verdict_id=TB_BREACH, service=TB_SERVICE,
+        created_at="2026-11-27T10:00:01+00:00", payload=_tb_payload(**payload),
+        summary=(f"calibration threshold breach on {TB_SERVICE}: {ECE} 0.12 > 0.03"
+                 if summary is None else summary),
+        evidence=evidence,
+    )))
+
+
+def _tb_args() -> argparse.Namespace:
+    return _args(service=TB_SERVICE, bound=ECE, measured=0.12, severity="high",
+                 expect_breaching=[ECE], threshold_type="calibration")
+
+
+async def test_the_threshold_breach_and_its_evaluation_are_accepted(core, shape, capsys):
+    await _evaluation(core)
+    await _threshold_breach(core, shape)
+
+    await tta.cmd_wait_threshold_breach(_tb_args())
+
+    assert _kv(capsys) == {
+        "THRESHOLD_BREACH_ID": TB_BREACH, "THRESHOLD_BREACH_SEVERITY": "high",
+        "THRESHOLD_BREACH_PARENT": TB_EVAL, "THRESHOLD_BREACH_LIMIT": "0.03",
+    }
+
+
+# Each is wrong in one respect the command checks after it has found the
+# breach naming the bound, so each must end in _fail, not a timeout.
+WRONG_THRESHOLD_BREACHES = [
+    {"severity": "critical"},
+    {"breaching_bounds": [{"bound": ECE, "measured": 0.12, "limit": 0.03},
+                          {"bound": BRIER, "measured": 0.02, "limit": 0.05}]},
+    {"summary": f"calibration threshold breach on {TB_SERVICE}"},  # names no bound
+    {"evidence": ()},                                              # judged on nothing
+    {"evidence": ("jte-not-on-core",)},
+    {"threshold_key": "calibration-breach-gate:calibration~ffffffff"},
+]
+
+
+@pytest.mark.parametrize("wrong", WRONG_THRESHOLD_BREACHES)
+async def test_a_threshold_breach_with_wrong_content_is_refused(core, shape, capsys, wrong):
+    assert len(WRONG_THRESHOLD_BREACHES) == 6
+    await _evaluation(core)
+    await _threshold_breach(core, shape, **wrong)
+
+    with pytest.raises(SystemExit) as exc_info:
+        await tta.cmd_wait_threshold_breach(_tb_args())
+
+    assert exc_info.value.code == 1
+    assert capsys.readouterr().out == ""
+
+
+async def test_a_threshold_breach_judged_on_a_within_evaluation_is_refused(core, shape, capsys):
+    await _evaluation(core, outcome=TB_WITHIN)
+    await _threshold_breach(core, shape)
+
+    with pytest.raises(SystemExit):
+        await tta.cmd_wait_threshold_breach(_tb_args())
+
+    assert capsys.readouterr().out == ""
+
+
+async def test_a_breach_without_the_threshold_type_is_not_a_threshold_breach(core, shape, capsys):
+    """An SLO breach of the same service carries slo_name, not threshold_type."""
+    await _evaluation(core)
+    await _threshold_breach(core, shape, threshold_type=None)
+
+    with pytest.raises(TimeoutError):
+        await tta.cmd_wait_threshold_breach(_tb_args())
+
+    assert capsys.readouterr().out == ""
+
+
+async def test_a_to_dict_threshold_breach_is_not_judged_on_its_parent_ids(core, capsys):
+    """In the to_dict shape the evaluation is an evidence relation; the same
+    id in parent_ids, where the ruling forbids assessment ids, does not count."""
+    await _evaluation(core)
+    row = _measure_verdict(
+        "to_dict", verdict_id=TB_BREACH, service=TB_SERVICE,
+        created_at="2026-11-27T10:00:01+00:00", payload=_tb_payload(),
+        summary=f"calibration threshold breach on {TB_SERVICE}: {ECE} 0.12 > 0.03",
+    )
+    row["parent_ids"] = [TB_EVAL]
+    await _post(core.submit_verdict(row))
+
+    with pytest.raises(SystemExit):
+        await tta.cmd_wait_threshold_breach(_tb_args())
+
+
 # --- PATH=VALUE ---------------------------------------------------------------
 
 # What a caller types -> what the row must hold. Only a finite number is read
@@ -477,11 +682,11 @@ def test_a_spec_without_a_path_or_a_value_is_refused(spec):
     assert exc_info.value.code == 1
 
 
-async def test_a_string_field_matches_a_word_that_is_also_json(core, capsys):
-    await _breach(core, slo_name="true")
+async def test_a_string_field_matches_a_word_that_is_also_json(core, shape, capsys):
+    await _breach(core, shape, slo_name="true")
 
     await tta.cmd_wait_verdict_type(_args(
-        verdict_type="quality_breach", service="fraud-detect", where=["data.slo_name=true"],
+        verdict_type="quality_breach", service="fraud-detect", where=["payload.slo_name=true"],
     ))
 
     assert _kv(capsys)["VERDICT_ID"] == BREACH
@@ -490,17 +695,17 @@ async def test_a_string_field_matches_a_word_that_is_also_json(core, capsys):
 # --- the option parser, as the scripts call it -------------------------------
 
 
-async def test_the_scripts_argument_lists_parse_and_pass(core, capsys):
+async def test_the_scripts_argument_lists_parse_and_pass(core, shape, capsys):
     """The exact options integration-three-tier.sh passes, through main()."""
-    await _case(core)
+    await _case(core, shape)
     await _snapshot(core)
     common = ["--core-url", CORE_URL, "--timeout", "0.3", "--interval", "0.05"]
 
     codes = [
         await _main(["wait-verdict-type", "quality_breach", "--service", "fraud-detect",
-                     "--where", "data.slo_name=reversal_rate",
-                     "--where", "data.judgment_type=reversal_rate",
-                     "--where", "data.target=98.5", "--severity-by-budget", *common]),
+                     "--where", "payload.slo_name=reversal_rate",
+                     "--where", "payload.judgment_type=reversal_rate",
+                     "--where", "payload.target=98.5", "--severity-by-budget", *common]),
         await _main(["wait-assessment-kind", "correlation_snapshot", "--service", "fraud-detect",
                      "--where", "data.domain.service=fraud-detect",
                      "--contains", f"data.parent_ids={BREACH}",
@@ -513,8 +718,8 @@ async def test_the_scripts_argument_lists_parse_and_pass(core, capsys):
     assert _kv(capsys)["CASE_UNDERLYING_VERDICT"] == BREACH
 
 
-async def test_main_exits_one_when_the_content_never_matches(core, capsys):
-    await _breach(core, severity="critical")
+async def test_main_exits_one_when_the_content_never_matches(core, shape, capsys):
+    await _breach(core, shape, severity="critical")
 
     code = await _main(["wait-verdict-type", "quality_breach", "--service", "fraud-detect",
                         "--severity-by-budget", "--core-url", CORE_URL,
