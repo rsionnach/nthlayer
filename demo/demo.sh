@@ -939,6 +939,12 @@ cmd_reviewer() {
     mkdir -p "$OUTPUT_DIR"
 
     rm -f "$summary"
+    # Counters are cumulative and outlive a replay by the collector's
+    # metric_expiration (60m): wait for this replay's decisions on top of
+    # whatever an earlier one left.
+    local before
+    before=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}') || before=0
+    before=${before:-0}
     info "Gate records: $records_dir"
     info "Replaying the reviewer's decisions at $rate a second ..."
     uv run --directory "$WORKSPACE_ROOT/nthlayer-common" --extra otel \
@@ -951,15 +957,19 @@ cmd_reviewer() {
     info "Waiting for the collector's counts to reach Prometheus ..."
     local seen=0 i
     for i in $(seq 1 60); do
-        seen=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}')
-        [[ "${seen:-0}" -ge "$want" ]] && break
+        # A failed poll is retried, not fatal under set -e.
+        seen=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}') || seen=0
+        [[ "${seen:-0}" -ge $((before + want)) ]] && break
         sleep 2
     done
-    if [[ "${seen:-0}" -lt "$want" ]]; then
-        error "Prometheus counts ${seen:-0} of $want decisions after 120s"
+    if [[ "${seen:-0}" -lt $((before + want)) ]]; then
+        error "Prometheus counts $(( ${seen:-0} - before )) of this replay's $want decisions after 120s"
         exit 1
     fi
     success "Prometheus counts all $want"
+    if [[ "$before" -gt 0 ]]; then
+        warn "the totals below include $before decisions from an earlier replay (they expire 60m after it)"
+    fi
 
     echo ""
     info "Decisions per lens (nthlayer_decisions_total, plain series):"

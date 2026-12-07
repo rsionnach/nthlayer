@@ -271,6 +271,16 @@ def test_summary_goes_to_the_named_file_and_stderr_stays_free(tmp_path, capsys):
     assert json.loads(out_file.read_text())["decisions"]["gate:pass"] == 1
 
 
+def test_an_unreadable_record_is_skipped_and_the_rest_still_read(tmp_path, capsys):
+    (tmp_path / "r5-state-x-completed.json").write_text("{not json")
+    _write(tmp_path, "y", [gate()])
+    _write(tmp_path, "z", gate())
+    assert A.main(["--records", str(tmp_path), "--dry-run"]) == 0
+    summary = json.loads(capsys.readouterr().err)
+    assert summary["skipped"] == {"record:unreadable": 1, "record:not_an_object": 1}
+    assert summary["records_with_decisions"] == 1
+
+
 def test_an_empty_directory_is_an_error(tmp_path):
     with pytest.raises(SystemExit) as exc:
         A.main(["--records", str(tmp_path), "--dry-run"])
