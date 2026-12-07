@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # demo.sh — NthLayer ecosystem demo orchestrator
 #
-# Usage: ./demo/demo.sh {start|demo|scenario|teardown}
+# Usage: ./demo/demo.sh {start|demo|scenario|reviewer|teardown}
 #
 # Three-tier rewrite (opensrm-saun.3): start launches nthlayer-core +
 # nthlayer-workers rather than the deprecated nthlayer-* CLI components.
@@ -892,16 +892,114 @@ cmd_teardown() {
 }
 
 # ---------------------------------------------------------------------------
+# reviewer — the R5 gate's AI reviewer, measured as an ai-gate (opensrm-lw3j)
+# ---------------------------------------------------------------------------
+#
+# Replays the archived R5 gate records as A1 §4.1 nthlayer.decision events
+# (test/reviewer_adapter.py) into the collector `start` launched, then shows
+# what NthLayer now measures about the reviewer (demo/specs/r5-gate.yaml):
+# per lens, its decisions and its block share, as plain series; and the
+# gate's known escape rate SLO, which reads NO_DATA until there are gate
+# decisions and counts only the escapes Rob has marked (none are emitted yet).
+#
+# The collector counts each event when it arrives, so the replay is paced
+# (REVIEWER_RATE decisions a second, default 20) and its totals live for the
+# collector's metric_expiration (60m). Replaying twice counts twice.
+# R5_RECORDS_DIR overrides where the gate records are read (default: the
+# workspace root's .claude/).
+
+reviewer_promql() {
+    # One instant query; prints "label value" lines, the label "-" when the
+    # series has none.
+    local query="$1" label="$2"
+    curl -sf --get "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=$query" \
+        | jq -r --arg l "$label" '.data.result[] | "\(.metric[$l] // "-") \(.value[1])"'
+}
+
+cmd_reviewer() {
+    header "NthLayer Demo — Measuring the R5 Reviewer"
+
+    local records_dir="${R5_RECORDS_DIR:-$WORKSPACE_ROOT/.claude}"
+    local rate="${REVIEWER_RATE:-20}"
+    local summary="$OUTPUT_DIR/reviewer-adapter.json"
+    local svc='service="r5-gate"'
+
+    if ! curl -sf "$CORE_URL/health" >/dev/null 2>&1; then
+        error "core is not answering at $CORE_URL — run ./demo/demo.sh start first"
+        exit 1
+    fi
+    if ! curl -sf "$PROMETHEUS_URL/-/ready" >/dev/null 2>&1; then
+        error "Prometheus is not ready at $PROMETHEUS_URL — run ./demo/demo.sh start first"
+        exit 1
+    fi
+    if ! compgen -G "$records_dir/r5-state-*-completed.json" >/dev/null; then
+        error "no r5-state-*-completed.json under $records_dir (set R5_RECORDS_DIR)"
+        exit 1
+    fi
+    mkdir -p "$OUTPUT_DIR"
+
+    info "Gate records: $records_dir"
+    info "Replaying the reviewer's decisions at $rate a second ..."
+    uv run --directory "$WORKSPACE_ROOT/nthlayer-common" --extra otel \
+        python "$TEST_DIR/reviewer_adapter.py" \
+        --records "$records_dir" --rate "$rate" 2>"$summary"
+    local want
+    want=$(jq '[.decisions[]] | add // 0' "$summary")
+    success "emitted $want decisions ($(jq -c .skipped "$summary") skipped)"
+
+    info "Waiting for the collector's counts to reach Prometheus ..."
+    local seen=0 i
+    for i in $(seq 1 60); do
+        seen=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}')
+        [[ "${seen:-0}" -ge "$want" ]] && break
+        sleep 2
+    done
+    if [[ "${seen:-0}" -lt "$want" ]]; then
+        error "Prometheus counts ${seen:-0} of $want decisions after 120s"
+        exit 1
+    fi
+    success "Prometheus counts all $want"
+
+    echo ""
+    info "Decisions per lens (nthlayer_decisions_total, plain series):"
+    reviewer_promql "sum by (decision_type) (nthlayer_decisions_total{$svc})" decision_type \
+        | sort | while read -r lens n; do info "  $(printf '%-12s %6d' "$lens" "$n")"; done
+    info "Block share per lens (no SLO on it):"
+    # A lens with no block has no block series: `or ... * 0` gives it 0%.
+    reviewer_promql "(sum by (decision_type) (nthlayer_decisions_total{$svc,decision_value=\"block\"}) or sum by (decision_type) (nthlayer_decisions_total{$svc}) * 0) / sum by (decision_type) (nthlayer_decisions_total{$svc})" decision_type \
+        | sort | while read -r lens v; do info "  $(awk -v l="$lens" -v v="$v" 'BEGIN { printf "%-12s %6.1f%%", l, v * 100 }')"; done
+
+    echo ""
+    local query
+    query=$(curl -sf "$CORE_URL/manifests" \
+        | jq -r '.[] | select(.name=="r5-gate") | .slos[] | select(.name=="outcomes") | .indicator_query')
+    if [[ -z "$query" ]]; then
+        error "core does not serve r5-gate's outcomes SLO (demo/specs/r5-gate.yaml)"
+        exit 1
+    fi
+    local sli
+    sli=$(reviewer_promql "$query" "-" | awk '{print $2}')
+    info "Known escape rate of clean gates (r5-gate SLO 'outcomes', target 95% clean):"
+    if [[ -z "$sli" ]]; then
+        info "  NO_DATA (no gate decisions yet)"
+    else
+        info "  SLI $(awk -v v="$sli" 'BEGIN { printf "%.1f", v * 100 }')% — escapes count once Rob marks them"
+    fi
+    success "Reviewer measured. measure evaluates the SLO each cycle (60 s)."
+}
+
+# ---------------------------------------------------------------------------
 # Usage
 # ---------------------------------------------------------------------------
 
 usage() {
     echo ""
-    echo "Usage: $(basename "$0") {start|demo|scenario|teardown}"
+    echo "Usage: $(basename "$0") {start|demo|scenario|reviewer|teardown}"
     echo ""
     echo "  start     — pre-flight, Docker stack, fake services, core + workers"
     echo "  demo      — HTTP server + open browser (live + guided tabs)"
     echo "  scenario  — run cascading failure scenario (8-step trigger chain)"
+    echo "  reviewer  — replay the R5 gate records: NthLayer measuring an AI reviewer"
     echo "  teardown  — stop everything and clean up"
     echo ""
     echo "Note: to re-run the scenario from a clean baseline, run teardown"
@@ -921,6 +1019,7 @@ case "$COMMAND" in
     start)    cmd_start ;;
     demo)     cmd_demo ;;
     scenario) cmd_scenario ;;
+    reviewer) cmd_reviewer ;;
     teardown) cmd_teardown ;;
     *)
         error "Unknown command: '${COMMAND}'"

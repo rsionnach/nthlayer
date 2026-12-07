@@ -111,6 +111,14 @@ jobs:
       - name: r5-record tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_record.py
 
+      # reviewer_adapter's tests (opensrm-lw3j): the R5 gate records as A1
+      # §4.1 nthlayer.decision events, over synthetic records built with
+      # test_r5_record.py's fixtures and r5_findings' parser; no network, no
+      # collector (the emitting path needs nthlayer-common[otel] and runs in
+      # `demo/demo.sh reviewer`).
+      - name: reviewer-adapter tests
+        run: uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
+
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a
       # tiny pytest project with the current interpreter; no network.

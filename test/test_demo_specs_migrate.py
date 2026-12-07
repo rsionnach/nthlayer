@@ -52,13 +52,18 @@ DEMO_SPECS = [
     "fraud-detect.yaml",
     "order-service.yaml",
     "payment-api.yaml",
+    "r5-gate.yaml",
 ]
 
 # The demo's judgment SLOs, by file. fraud-detect's reversal_rate is the one
 # the demo's measure -> correlate -> respond -> learn chain starts from; in
 # srm/v1 a judgment SLO is named for its type. Everything else is a classical
 # SLO read by its query.
-EXPECTED_JUDGMENT = {"fraud-detect.yaml": {"reversal_rate"}}
+EXPECTED_JUDGMENT = {
+    "fraud-detect.yaml": {"reversal_rate"},
+    # The reviewer's known escape rate of clean gates (opensrm-lw3j).
+    "r5-gate.yaml": {"outcomes"},
+}
 
 V2_API_VERSION = "opensrm.nthlayer.io/v2"
 
