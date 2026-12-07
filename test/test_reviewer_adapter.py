@@ -26,6 +26,7 @@ import copy
 import datetime
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -115,9 +116,15 @@ def test_each_blocking_review_and_the_verdict_is_one_decision():
 
 
 def test_an_advisory_lens_is_not_a_decision():
-    """clarity is advisory in this record (its passes list), so its read,
+    """clarity is advisory in this record (its passes list), so its review,
     even one reporting an IMPORTANT, is no decision."""
-    assert "clarity" not in {d.type for d in _decide(gate())[0]}
+    record = gate()
+    record["audit_trail"].insert(-1, received("09:25", "clarity", 1,
+                                              _report("clarity", ("IMPORTANT", "unclear"))))
+    r5_record.build(record)
+    decisions, summary = _decide(record)
+    assert "clarity" not in {d.type for d in decisions}
+    assert summary.skipped == {"event:lens_not_blocking": 1}
 
 
 def test_a_lens_that_was_blocking_then_is_a_decision():
@@ -129,7 +136,16 @@ def test_a_lens_that_was_blocking_then_is_a_decision():
     assert ("clarity", "block") in _pairs(_decide(record)[0])
 
 
-@pytest.mark.parametrize("state_", ["ESCALATED", "BUDGET"])
+# The verdict states a gate can end in after a review: section 6's, as
+# r5_record holds them (docs/r5-gate.md, "A gate's record ends in a
+# verdict"), less CLEAN and round 0's PREFLIGHT_FAILED. No archive holds one
+# yet (2026-12-07: 109 CLEAN, 11 PREFLIGHT_FAILED), so the spec is the only
+# source; the adapter must still count them as blocks when one is recorded.
+REVIEWED_NON_CLEAN = [s for s in r5_record.VERDICT_STATES if s not in ("CLEAN", "PREFLIGHT_FAILED")]
+assert REVIEWED_NON_CLEAN, "r5_record.VERDICT_STATES lost its non-CLEAN states"
+
+
+@pytest.mark.parametrize("state_", REVIEWED_NON_CLEAN)
 def test_any_verdict_but_clean_is_a_gate_block(state_):
     decisions, _ = _decide(gate(state_))
     assert _pairs(decisions)[-1] == ("gate", "block")
@@ -176,6 +192,32 @@ def test_a_review_without_readable_counts_is_skipped_not_passed(counts):
     assert summary.skipped == {"event:no_counts": 1}
 
 
+def test_a_record_without_its_bead_emits_nothing():
+    record = gate()
+    del record["target_bead"]
+    r5_record.build(record)
+    decisions, summary = _decide(record)
+    assert decisions == [] and summary.skipped == {"record:no_bead_or_start": 1}
+
+
+def test_a_review_without_a_timestamp_is_skipped():
+    record = gate()
+    record["audit_trail"][2]["ts"] = None
+    r5_record.build(record)
+    decisions, summary = _decide(record)
+    assert ("correctness", "block") not in _pairs(decisions)
+    assert summary.skipped == {"event:no_time": 1}
+
+
+def test_a_verdict_with_a_naive_timestamp_is_skipped():
+    record = gate()
+    record["audit_trail"][-1]["ts"] = "2026-11-13T10:10:30"
+    r5_record.build(record)
+    decisions, summary = _decide(record)
+    assert "gate" not in {d.type for d in decisions}
+    assert summary.skipped == {"event:verdict_unreadable": 1}
+
+
 def test_a_naive_timestamp_is_skipped():
     record = gate()
     record["audit_trail"][2]["ts"] = "2026-11-13T10:02:40"
@@ -212,6 +254,7 @@ def test_attributes_are_a1_4_1_with_no_confidence():
                           "nthlayer.decision.value", "nthlayer.decision.autonomous",
                           "nthlayer.decision.reversible"}
     assert attrs["nthlayer.decision.autonomous"] is True
+    assert attrs["nthlayer.decision.reversible"] is True
 
 
 def test_each_decision_carries_its_events_own_time():
@@ -228,6 +271,21 @@ def test_ids_are_unique_and_the_same_on_a_second_read():
     assert len(set(first)) == len(first)
 
 
+def test_two_reviews_in_one_second_have_two_ids():
+    """Real trails hold two reviews of one lens stamped in the same second."""
+    record = gate()
+    record["audit_trail"][6]["ts"] = record["audit_trail"][2]["ts"]  # both correctness reviews
+    r5_record.build(record)
+    decisions, _ = _decide(record)
+    assert len({d.id for d in decisions}) == len(decisions) == 5
+
+
+def test_a_bead_gated_twice_has_distinct_ids():
+    again = gate()
+    again["started_at"] = "2026-11-14T10:00:00+00:00"
+    assert not {d.id for d in _decide(gate())[0]} & {d.id for d in _decide(again)[0]}
+
+
 def test_two_beads_never_share_an_id():
     other = gate()
     other["target_bead"] = "opensrm-fx.2"
@@ -241,20 +299,26 @@ def _write(directory: Path, name: str, record: object) -> None:
     (directory / f"r5-state-{name}-completed.json").write_text(json.dumps(record))
 
 
+EARLY_TIMES = ["2026-11-13T10:02:40+00:00", "2026-11-13T10:04:00+00:00",
+               "2026-11-13T10:06:05+00:00", "2026-11-13T10:08:10+00:00",
+               "2026-11-13T10:10:30+00:00"]
+
+
 def test_dry_run_prints_every_decision_oldest_first(tmp_path, capsys):
     late = gate()
     for event in late["audit_trail"]:
         event["ts"] = event["ts"].replace("2026-11-13", "2026-11-14")
     late["target_bead"] = "opensrm-fx.2"
-    _write(tmp_path, "b", late)
-    _write(tmp_path, "a", gate())
+    _write(tmp_path, "a", late)  # read first, emitted last
+    _write(tmp_path, "b", gate())
     _write(tmp_path, "c", "not a record")
 
     assert A.main(["--records", str(tmp_path), "--dry-run"]) == 0
     out, err = capsys.readouterr()
     lines = [json.loads(line) for line in out.splitlines()]
     assert [line["bead"] for line in lines] == ["opensrm-fx.1"] * 5 + ["opensrm-fx.2"] * 5
-    assert [line["timestamp"] for line in lines] == sorted(line["timestamp"] for line in lines)
+    assert [line["timestamp"] for line in lines] == (
+        EARLY_TIMES + [t.replace("2026-11-13", "2026-11-14") for t in EARLY_TIMES])
     summary = json.loads(err)
     assert summary["records"] == 3
     assert summary["records_with_decisions"] == 2
@@ -279,6 +343,51 @@ def test_an_unreadable_record_is_skipped_and_the_rest_still_read(tmp_path, capsy
     summary = json.loads(capsys.readouterr().err)
     assert summary["skipped"] == {"record:unreadable": 1, "record:not_an_object": 1}
     assert summary["records_with_decisions"] == 1
+
+
+def test_a_negative_rate_is_refused(tmp_path):
+    _write(tmp_path, "a", gate())
+    with pytest.raises(SystemExit) as exc:
+        A.main(["--records", str(tmp_path), "--rate", "-1", "--dry-run"])
+    assert exc.value.code == 2
+
+
+def _fake_telemetry(monkeypatch, exporting: bool) -> list:
+    """nthlayer_common.telemetry's emit_event / init_telemetry, recorded."""
+    calls: list = []
+    telemetry = types.ModuleType("nthlayer_common.telemetry")
+    telemetry.init_telemetry = lambda name, endpoint=None: (
+        calls.append(("init", name, endpoint))
+        or types.SimpleNamespace(exporting=exporting, value="exporting" if exporting else "disabled"))
+    telemetry.emit_event = lambda name, attrs, timestamp=None: calls.append((name, attrs, timestamp))
+    package = types.ModuleType("nthlayer_common")
+    package.telemetry = telemetry
+    monkeypatch.setitem(sys.modules, "nthlayer_common", package)
+    monkeypatch.setitem(sys.modules, "nthlayer_common.telemetry", telemetry)
+    return calls
+
+
+def test_each_event_is_emitted_at_its_own_time(tmp_path, monkeypatch):
+    """A1 T1: the record's time, not the replay's, goes to emit_event."""
+    calls = _fake_telemetry(monkeypatch, exporting=True)
+    _write(tmp_path, "a", gate())
+    assert A.main(["--records", str(tmp_path), "--rate", "0",
+                   "--otlp-endpoint", "http://collector:4317"]) == 0
+    assert calls[0] == ("init", "r5-gate", "http://collector:4317")
+    emitted = calls[1:]
+    assert [name for name, _, _ in emitted] == ["nthlayer.decision"] * 5
+    assert [ts for _, _, ts in emitted] == [_at(t) for t in EARLY_TIMES]
+    assert [a["nthlayer.decision.type"] for _, a, _ in emitted] == [
+        "correctness", "correctness", "edge_cases", "provenance", "gate"]
+
+
+def test_telemetry_that_is_not_exporting_is_an_error(tmp_path, monkeypatch):
+    calls = _fake_telemetry(monkeypatch, exporting=False)
+    _write(tmp_path, "a", gate())
+    with pytest.raises(SystemExit) as exc:
+        A.main(["--records", str(tmp_path), "--rate", "0"])
+    assert "not exporting" in str(exc.value)
+    assert [c for c in calls if c[0] != "init"] == []
 
 
 def test_an_empty_directory_is_an_error(tmp_path):

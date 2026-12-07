@@ -130,9 +130,12 @@ def _instant(ts: object) -> datetime.datetime | None:
     return when if when.tzinfo is not None else None
 
 
-def _decision_id(bead: str, started: str, kind: str, ts: str, ordinal: int) -> str:
-    """Stable across replays: the same record yields the same ids."""
-    key = json.dumps([bead, started, kind, ts, ordinal], separators=(",", ":"))
+def _decision_id(bead: str, started: str, ordinal: int) -> str:
+    """Stable across replays: the same record yields the same ids. A gate
+    run is its bead and start (a bead gated twice has two), and the event's
+    place in that run's audit trail names the decision; real trails hold
+    two reviews of one lens stamped in the same second."""
+    key = json.dumps([bead, started, ordinal], separators=(",", ":"))
     return "r5-" + hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
@@ -195,7 +198,7 @@ def decisions_from_record(record: dict, summary: Summary) -> list[Decision]:
             if when is None:
                 summary.skipped["event:no_time"] += 1
                 continue
-            out.append(Decision(_decision_id(bead, started, lens, event["ts"], ordinal),
+            out.append(Decision(_decision_id(bead, started, ordinal),
                                 lens, BLOCK if blockers else PASS, when, bead))
         elif kind == "verdict_recorded":
             state = event.get("state")
@@ -206,7 +209,7 @@ def decisions_from_record(record: dict, summary: Summary) -> list[Decision]:
             if not reviewed:
                 summary.skipped["event:verdict_without_review"] += 1
                 continue
-            out.append(Decision(_decision_id(bead, started, GATE, event["ts"], ordinal),
+            out.append(Decision(_decision_id(bead, started, ordinal),
                                 GATE, PASS if state == "CLEAN" else BLOCK, when, bead))
     if out:
         summary.emitted_from += 1

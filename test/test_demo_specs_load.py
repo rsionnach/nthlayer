@@ -120,3 +120,31 @@ def test_r5_gate_outcomes_is_a_judgment_slo():
 
     assert escapes.judgment_type == "outcomes"
     assert escapes.indicator_query == declared_query
+
+
+def test_r5_gate_query_reads_what_the_adapter_and_collector_write():
+    """The escape-rate query must select the series test/reviewer_adapter.py's
+    events become: its service and gate pass decisions, and A1 §4.3's
+    ``incorrect`` outcomes, under the metric and label names the collector
+    exports (test_otel_collector.py pins those end to end). A typo in any of
+    them reads an empty numerator, so a healthy SLO forever."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import reviewer_adapter as adapter
+    from test_otel_collector import COUNTERS, EXPECTED_AFTER_1
+
+    def labels(metric: str) -> set:
+        return {name for key in EXPECTED_AFTER_1[metric] for name, _ in key}
+
+    query = _declared_queries(DEMO_SPECS_DIR / "r5-gate.yaml")["outcomes"]
+    decisions = {"service": adapter.SERVICE_NAME, "decision_type": adapter.GATE,
+                 "decision_value": adapter.PASS}
+    outcomes = {"service": adapter.SERVICE_NAME, "outcome_value": "incorrect"}
+    for metric, selector in (("nthlayer_decisions_total", decisions),
+                             ("nthlayer_outcomes_total", outcomes)):
+        assert metric in COUNTERS
+        assert set(selector) <= labels(metric)
+        matchers = ",".join(f'{k}="{v}"' for k, v in selector.items())
+        assert f"{metric}{{{matchers}}}" in query
+
