@@ -20,7 +20,9 @@ Rob's rulings (2026-12-07, recorded on opensrm-lw3j and opensrm-e5tn):
     ``block`` when it reported a CRITICAL or IMPORTANT finding, else ``pass``.
   - ``gate``: the overall verdict on a tree, ``pass`` for CLEAN and ``block``
     for any other state, only from a record that shows how the gate ended
-    (a ``verdict_recorded`` event).
+    (a ``verdict_recorded`` event), and only when a reviewer ran in it: a
+    gate that ended in round 0 (PREFLIGHT_FAILED, the scripts' refusal before
+    any review) is no decision of the reviewer's and is counted as skipped.
 - No confidence (``nthlayer.decision.confidence`` is not set), no reversals,
   and no outcomes from this module yet: a gate's outcome comes only from an
   escape Rob has marked, and a block gets none.
@@ -172,8 +174,10 @@ def decisions_from_record(record: dict, summary: Summary) -> list[Decision]:
         summary.skipped["record:no_bead_or_start"] += 1
         return []
     blocking = _blocking_lenses(record)
+    trail = record.get("audit_trail") or []
+    reviewed = any(isinstance(e, dict) and e.get("event") == "findings_received" for e in trail)
     out: list[Decision] = []
-    for ordinal, event in enumerate(record.get("audit_trail") or []):
+    for ordinal, event in enumerate(trail):
         if not isinstance(event, dict):
             continue
         kind = event.get("event")
@@ -198,6 +202,9 @@ def decisions_from_record(record: dict, summary: Summary) -> list[Decision]:
             when = _instant(event.get("ts"))
             if not isinstance(state, str) or when is None:
                 summary.skipped["event:verdict_unreadable"] += 1
+                continue
+            if not reviewed:
+                summary.skipped["event:verdict_without_review"] += 1
                 continue
             out.append(Decision(_decision_id(bead, started, GATE, event["ts"], ordinal),
                                 GATE, PASS if state == "CLEAN" else BLOCK, when, bead))
@@ -249,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="OTLP gRPC endpoint (default http://localhost:4317)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the decisions as JSON lines; emit nothing")
+    parser.add_argument("--summary", type=Path,
+                        help="write the JSON summary to this file instead of stderr")
     args = parser.parse_args(argv)
     if args.rate < 0:
         parser.error("--rate must not be negative")
@@ -273,7 +282,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         for d in paced(decisions, args.rate):
             emit_event("nthlayer.decision", d.attributes(), timestamp=d.timestamp)
-    print(json.dumps(summary.to_dict(), indent=2), file=sys.stderr)
+    report = json.dumps(summary.to_dict(), indent=2)
+    if args.summary is not None:
+        args.summary.write_text(report + "\n")
+    else:
+        print(report, file=sys.stderr)
     return 0
 
 

@@ -137,8 +137,8 @@ examples, generator-specific scripts.
   an ai-gate. It reads the archived `r5-state-*-completed.json` records
   through `scripts/r5_record.py` (a record it refuses emits nothing) and
   emits one A1 §4.1 `nthlayer.decision` per blocking lens's review
-  (`decision_type` = the lens, `pass` | `block`) and per recorded verdict
-  (`decision_type` = `gate`), with no confidence, reversals or outcomes, at
+  (`decision_type` = the lens, `pass` | `block`) and per verdict recorded
+  after a review (`decision_type` = `gate`), with no confidence, reversals or outcomes, at
   each event's own time, paced. `demo/specs/r5-gate.yaml` measures it and
   `demo/demo.sh reviewer` replays it. Tests: `test/test_reviewer_adapter.py`,
   run by `ci.yml`.

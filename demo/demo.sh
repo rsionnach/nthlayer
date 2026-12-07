@@ -938,11 +938,12 @@ cmd_reviewer() {
     fi
     mkdir -p "$OUTPUT_DIR"
 
+    rm -f "$summary"
     info "Gate records: $records_dir"
     info "Replaying the reviewer's decisions at $rate a second ..."
     uv run --directory "$WORKSPACE_ROOT/nthlayer-common" --extra otel \
         python "$TEST_DIR/reviewer_adapter.py" \
-        --records "$records_dir" --rate "$rate" 2>"$summary"
+        --records "$records_dir" --rate "$rate" --summary "$summary"
     local want
     want=$(jq '[.decisions[]] | add // 0' "$summary")
     success "emitted $want decisions ($(jq -c .skipped "$summary") skipped)"

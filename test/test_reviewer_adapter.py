@@ -36,7 +36,7 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 
 import r5_findings  # noqa: E402
 import reviewer_adapter as A  # noqa: E402
-from test_r5_record import FIX1, ev, r5_record, state, verdict_ev  # noqa: E402
+from test_r5_record import FIX1, _stopped, ev, r5_record, round0, state, verdict_ev  # noqa: E402
 
 
 def _report(lens: str, *findings: tuple[str, str], resolves: str | None = None) -> str:
@@ -141,6 +141,16 @@ def test_no_gate_decision_without_a_recorded_verdict():
     decisions, _ = _decide(gate(verdict=None))
     assert "gate" not in {d.type for d in decisions}
     assert len(decisions) == 4
+
+
+def test_a_gate_that_ended_in_round_0_is_no_decision():
+    """PREFLIGHT_FAILED in round 0 is the scripts' refusal before any review
+    (test_r5_record.py's ``_stopped``): no reviewer decided anything."""
+    record = _stopped(round0(verdict="PREFLIGHT_FAILED", suite_exit=1))
+    r5_record.build(record)
+    decisions, summary = _decide(record)
+    assert decisions == []
+    assert summary.skipped == {"event:verdict_without_review": 1}
 
 
 def test_a_pre_parser_record_is_read_from_its_counts():
@@ -250,6 +260,15 @@ def test_dry_run_prints_every_decision_oldest_first(tmp_path, capsys):
     assert summary["records_with_decisions"] == 2
     assert summary["skipped"] == {"record:not_an_object": 1}
     assert summary["decisions"]["gate:pass"] == 2
+
+
+def test_summary_goes_to_the_named_file_and_stderr_stays_free(tmp_path, capsys):
+    """demo.sh reads the summary as JSON; uv writes its own lines to stderr."""
+    _write(tmp_path, "a", gate())
+    out_file = tmp_path / "summary.json"
+    assert A.main(["--records", str(tmp_path), "--dry-run", "--summary", str(out_file)]) == 0
+    assert capsys.readouterr().err == ""
+    assert json.loads(out_file.read_text())["decisions"]["gate:pass"] == 1
 
 
 def test_an_empty_directory_is_an_error(tmp_path):
