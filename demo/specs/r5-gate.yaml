@@ -1,0 +1,36 @@
+apiVersion: srm/v1
+kind: ServiceReliabilityManifest
+metadata:
+  name: r5-gate
+  team: nthlayer
+  tier: standard
+  description: >-
+    The R5 review gate's AI reviewer, measured as an ai-gate (opensrm-lw3j).
+    test/reviewer_adapter.py emits one nthlayer.decision per reviewer answer
+    (decision_type = the lens) and per gate verdict (decision_type = gate),
+    from the archived gate records; `demo/demo.sh reviewer` replays them.
+spec:
+  type: ai-gate
+  slos:
+    # Known escape rate of clean gates (Rob, 2026-12-07): gate decisions
+    # marked incorrect over gate pass decisions, as 1 - that ratio so the
+    # SLI reads "higher is better". Named `outcomes` because srm/v1 makes an
+    # SLO a judgment SLO, the kind measure evaluates, only when its name is
+    # a judgment type. Totals, not a rate() window: a replay is one burst,
+    # and an escape is marked long after its gate. Only gate decisions get
+    # outcomes (blocks and lens answers get none), so the service's
+    # incorrect outcomes are all gate escapes. `or vector(0)` keeps the SLI
+    # defined before the first escape is marked; with no gate decisions at
+    # all the query is empty and the SLO reads NO_DATA.
+    outcomes:
+      target: 95
+      window: 30d
+      description: >-
+        At most 5% of clean gates turn out to have let a bug through,
+        counting only the escapes Rob has marked.
+      indicator:
+        query: >-
+          1 - (
+            (sum(nthlayer_outcomes_total{service="r5-gate",outcome_value="incorrect"}) or vector(0))
+            / clamp_min(sum(nthlayer_decisions_total{service="r5-gate",decision_type="gate",decision_value="pass"}), 1)
+          )

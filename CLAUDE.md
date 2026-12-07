@@ -133,6 +133,15 @@ examples, generator-specific scripts.
   which also drives `fake-service.py`'s ai-gate events through it and
   evaluates the demo's `nthlayer_*` queries in Prometheus, the
   verdict-accuracy dashboard's reversal-rate panel included (opensrm-sz3a).
+  Also `reviewer_adapter.py` (opensrm-lw3j): the R5 gate's AI reviewer as
+  an ai-gate. It reads the archived `r5-state-*-completed.json` records
+  through `scripts/r5_record.py` (a record it refuses emits nothing) and
+  emits one A1 §4.1 `nthlayer.decision` per blocking lens's review
+  (`decision_type` = the lens, `pass` | `block`) and per verdict recorded
+  after a review (`decision_type` = `gate`), with no confidence, reversals or outcomes, at
+  each event's own time, paced. `demo/specs/r5-gate.yaml` measures it and
+  `demo/demo.sh reviewer` replays it. Tests: `test/test_reviewer_adapter.py`,
+  run by `ci.yml`.
 - `scripts/` — tooling that operates ON the workspace, the category
   hard rule 1 was amended to permit:
   - `eco_doctor.py` + `eco-doctor.sh` — the dependency-range and
@@ -285,6 +294,7 @@ examples, generator-specific scripts.
     `test/test_r5_record.py` (opensrm-6kqs.4);
     `test/test_r5_provenance_checks.py` (opensrm-6kqs.5);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
+    `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth); and
     `test/test_release_please_tags.py` (opensrm-j6ou).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on

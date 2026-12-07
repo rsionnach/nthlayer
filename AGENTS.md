@@ -59,6 +59,8 @@ find demo test scripts -maxdepth 2 -name '*.sh' -type f | xargs -n1 bash -n
 
 # Tests of the workspace tooling in scripts/ (ci.yml); no network
 uv run --no-project --with pytest --with pyyaml pytest -q test/test_r5_*.py
+# The R5 gate records as the reviewer's nthlayer.decision events (ci.yml)
+uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
 bash test/test_eco_doctor.sh
 
 # Round 0 through cúramóir's record validator (r5-record-curamoir.yml);
