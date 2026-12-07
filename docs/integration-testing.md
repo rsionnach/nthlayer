@@ -296,7 +296,14 @@ only asked whether a breach existed.
   200% to under 500% high, 500% and over critical). No one severity is expected: the
   first breach fires wherever the SLI is when it crosses the target, and a
   run on 2026-11-27 saw `low`. Both numbers must be percentages, so a
-  ratio in either field fails.
+  ratio in either field fails. The breach's values are read with
+  `--where payload.<key>`: `metadata.custom` when the verdict is in
+  `Verdict.to_dict`'s shape (opensrm-bdpr), else the legacy top-level
+  `data`, decided by the verdict's shape, never key by key (opensrm-ff9w).
+  The threshold breach of `integration-thresholds.sh` is read the same way,
+  with its summary from `subject.summary` and its assessment from its
+  `evidence` relation in the new shape. The fallback goes once workers
+  5.0.0 is the harness's floor.
 - The snapshot (2) names this run's breach in `data.parent_ids`, is
   fraud-detect's, and counts at least one event.
 - The case (4) is anchored on this run's breach (`underlying_verdict`).

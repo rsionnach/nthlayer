@@ -172,8 +172,8 @@ log "Wait for measure → quality_breach (up to 180s for Prometheus 2m window to
 # (opensrm-pa2w: every breach was once "critical" and this step passed).
 run_assertion "quality_breach" wait-verdict-type quality_breach \
     --service fraud-detect --core-url "${CORE_URL}" --timeout 180 --interval 2 \
-    --where data.slo_name=reversal_rate --where data.judgment_type=reversal_rate \
-    --where data.target=98.5 --severity-by-budget
+    --where payload.slo_name=reversal_rate --where payload.judgment_type=reversal_rate \
+    --where payload.target=98.5 --severity-by-budget
 QUALITY_BREACH_ID="${VERDICT_ID}"
 QUALITY_BREACH_AT="${VERDICT_CREATED_AT}"
 pass "quality_breach: ${QUALITY_BREACH_ID} at ${QUALITY_BREACH_AT} severity=${VERDICT_SEVERITY}"

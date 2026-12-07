@@ -22,9 +22,10 @@
 # Asserts, from core's HTTP API only:
 #   1. a judgment_threshold_evaluation for calibration-breach-gate whose
 #      maximum_expected_calibration_error row is breach, measured 0.12;
-#   2. a quality_breach for it with data.threshold_type calibration,
+#   2. a quality_breach for it with payload.threshold_type calibration,
 #      severity high, breaching_bounds naming exactly that bound (Brier is
-#      within), a summary naming it, and parent_ids naming a breaching
+#      within), a summary naming it, and evidence (the to_dict shape's
+#      evidence relation, or legacy parent_ids) naming a breaching
 #      evaluation of the same threshold_key;
 #   3. a within evaluation for calibration-within-gate (ECE 0.01), and no
 #      quality_breach for that service.

@@ -234,8 +234,8 @@ step4() {
     output=$(${RUN_BENCH} python "${ASSERTIONS}" wait-verdict-type quality_breach \
         --service fraud-detect --core-url "${CORE_URL}" \
         --timeout 180 --interval 2 \
-        --where data.slo_name=reversal_rate --where data.judgment_type=reversal_rate \
-        --where data.target=98.5 --severity-by-budget) \
+        --where payload.slo_name=reversal_rate --where payload.judgment_type=reversal_rate \
+        --where payload.target=98.5 --severity-by-budget) \
         || { fail "no quality_breach in 180s"; return; }
     eval "${output}"
     QUALITY_BREACH_ID="${VERDICT_ID}"
