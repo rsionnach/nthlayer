@@ -18,6 +18,8 @@
 # Needs uv. Resolves against PyPI, so a PyPI outage also fails it; read the
 # output before treating a red run as a regression.
 #
+# It also fails when a range spans more than one major (RANGE).
+#
 # Exit codes: 0 every tier at its newest in-range release; non-zero otherwise
 # (a tier held back or unresolvable, no requirements read, or uv itself
 # failing, e.g. the four ranges do not co-resolve or PyPI is unreachable).
@@ -40,9 +42,38 @@ if [ -z "$reqs" ]; then
     exit 1
 fi
 
+fail=0
+
+# Each range spans one major (z1kq: floor the release current when it was
+# set, ceiling the next major). The resolve checks below cannot see a floor
+# left in the previous major: `>=4.0.2,<6` still installs 5.x where nothing
+# is installed, but lets an environment holding 4.x satisfy the meta release
+# that says it installs 5.x [opensrm-jz03].
+spans=$(printf '%s\n' "$reqs" | uv run --quiet --isolated --no-project --python "$PY" python -c '
+import sys
+for req in filter(None, map(str.strip, sys.stdin)):
+    bounds = {}
+    for part in req.split(","):
+        for op in (">=", "<"):
+            if op in part:
+                bounds[op] = part.split(op, 1)[1].strip()
+                if op == ">=":
+                    bounds["name"] = part.split(op, 1)[0].strip()
+    name = bounds.get("name", req)
+    if ">=" not in bounds or "<" not in bounds:
+        print(f"RANGE      {name}: not a >=floor,<ceiling range ({req})")
+        continue
+    floor, ceiling = bounds[">="], bounds["<"]
+    if not ceiling.isdigit() or int(floor.split(".")[0]) != int(ceiling) - 1:
+        print(f"RANGE      {name}: floor {floor} is not in the major below the ceiling {ceiling}")
+')
+if [ -n "$spans" ]; then
+    printf '%s\n' "$spans"
+    fail=1
+fi
+
 together=$("${COMPILE[@]}" meta-package/pyproject.toml)
 
-fail=0
 while IFS= read -r req; do
     [ -n "$req" ] || continue
     name=${req%%[<>=!~ ]*}
