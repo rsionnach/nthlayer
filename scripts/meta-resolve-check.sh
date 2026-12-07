@@ -14,14 +14,15 @@
 # major, say): the ranges then need raising and a meta release cut. Exact pins went
 # stale that way for majors at a time (opensrm-z1kq), and nothing noticed.
 #
+# And it fails when a range spans more than one major (RANGE), such as a
+# floor left behind when the ceiling was raised [opensrm-jz03].
+#
 # Usage, from the front-door repo root: scripts/meta-resolve-check.sh
 # Needs uv. Resolves against PyPI, so a PyPI outage also fails it; read the
 # output before treating a red run as a regression.
 #
-# It also fails when a range spans more than one major (RANGE).
-#
 # Exit codes: 0 every tier at its newest in-range release; non-zero otherwise
-# (a tier held back or unresolvable, no requirements read, or uv itself
+# (a tier held back or unresolvable, a range over two majors, no requirements read, or uv itself
 # failing, e.g. the four ranges do not co-resolve or PyPI is unreachable).
 
 set -euo pipefail
