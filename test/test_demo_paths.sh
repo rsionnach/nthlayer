@@ -171,7 +171,7 @@ if ! command -v uv >/dev/null 2>&1; then
 else
     # (a) Every import outside the standard library is declared. A new import
     # missing from MODULE_TO_DIST fails rather than passing unchecked.
-    undeclared="$(uv run --quiet --no-project --python 3.12 python - "$RUNNER" <<'PY' 2>&1 || echo "could not check the declared dependencies"
+    undeclared="$(uv run --quiet --no-project --python ">=3.11" python - "$RUNNER" <<'PY' 2>&1 || echo "could not check the declared dependencies"
 import ast, re, sys, tomllib
 MODULE_TO_DIST = {"yaml": "pyyaml"}
 src = open(sys.argv[1]).read()
