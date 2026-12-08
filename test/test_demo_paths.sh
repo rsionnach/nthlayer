@@ -24,8 +24,15 @@
 #      stubs the sibling as an empty dir, where the names pinned by the
 #      dww5 decision (`nthlayer-core serve`) are used instead, announced.
 #
-# Runs in ~1s. No Docker. Test 4 needs a Python with tomllib (3.11+) only
-# when ../nthlayer-core is checked out.
+#   5. scenario-runner.py declares every non-stdlib import in its PEP 723
+#      block, and demo.sh starts it through uv, which provides them
+#      [opensrm-6qcb].
+#   6. demo.sh notices a runner that exited before step 3 (demo/_scenario.sh)
+#      instead of waiting out the breach timeout [opensrm-6qcb].
+#
+# No Docker. Test 4 needs a Python with tomllib (3.11+) only when
+# ../nthlayer-core is checked out; Test 5 needs uv (the first run fetches
+# pyyaml into uv's cache).
 
 set -euo pipefail
 
@@ -151,6 +158,133 @@ for f in demo/demo.sh test/_three_tier_lib.sh; do
         fi
     done <<<"$invocations"
 done
+
+echo
+echo "=== Test 5: scenario-runner runs with the dependencies it declares [opensrm-6qcb] ==="
+# demo.sh used to start it with the system python3, which need not have pyyaml:
+# the runner then exited at import, the incident never fired, and step 3 timed
+# out. It declares its dependencies in a PEP 723 block, and demo.sh must start
+# it through uv, which reads that block.
+RUNNER="$FRONTDOOR/demo/scenario-runner.py"
+if ! command -v uv >/dev/null 2>&1; then
+    fail "uv not on PATH: Test 5 needs it (demo-paths.yml installs it)"
+else
+    # (a) Every import outside the standard library is declared. A new import
+    # missing from MODULE_TO_DIST fails rather than passing unchecked.
+    undeclared="$(uv run --quiet --no-project --python ">=3.11" python - "$RUNNER" <<'PY' 2>&1 || echo "could not check the declared dependencies"
+import ast, re, sys, tomllib
+MODULE_TO_DIST = {"yaml": "pyyaml"}
+src = open(sys.argv[1]).read()
+block = re.search(r"(?m)^# /// script\n((?:#.*\n)*?)# ///$", src)
+if not block:
+    sys.exit("no PEP 723 '# /// script' block")
+# PEP 723: each content line is "# " plus TOML, or a bare "#" for a blank line.
+body = "".join(l[2:] if l.startswith("# ") else l[1:] for l in block.group(1).splitlines(True))
+meta = tomllib.loads(body)
+declared = {re.split(r"[<>=!~ \[;]", d, maxsplit=1)[0].lower() for d in meta.get("dependencies", [])}
+imported = set()
+for node in ast.walk(ast.parse(src)):
+    if isinstance(node, ast.Import):
+        imported |= {a.name.split(".")[0] for a in node.names}
+    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        imported.add(node.module.split(".")[0])
+for mod in sorted(imported - set(sys.stdlib_module_names)):
+    dist = MODULE_TO_DIST.get(mod)
+    if dist is None:
+        print(f"import {mod}: not in MODULE_TO_DIST, add its distribution name")
+    elif dist not in declared:
+        print(f"import {mod}: {dist} is not in the script's dependencies")
+PY
+)"
+    if [[ -z "$undeclared" ]]; then
+        pass "every non-stdlib import of scenario-runner.py is declared in its script block"
+    else
+        fail "scenario-runner.py: $undeclared"
+    fi
+
+    # (b) demo.sh starts it through $RUN_SCENARIO, and that is uv run --script.
+    launch="$(grep -E '"\$SCENARIO_RUNNER"' "$FRONTDOOR/demo/demo.sh" | grep -vE '^[[:space:]]*#' || true)"
+    run_scenario="$(sed -nE 's/^RUN_SCENARIO="(.*)"$/\1/p' "$FRONTDOOR/demo/demo.sh")"
+    if [[ -z "$launch" ]]; then
+        fail "demo.sh: no line starts \"\$SCENARIO_RUNNER\"; the extraction no longer matches"
+    elif grep -qvE '^[[:space:]]*\$RUN_SCENARIO[[:space:]]+"\$SCENARIO_RUNNER"' <<<"$launch"; then
+        fail "demo.sh starts scenario-runner without \$RUN_SCENARIO: $(head -1 <<<"$launch")"
+    elif [[ "$run_scenario" != "uv run "*"--script"* ]]; then
+        fail "RUN_SCENARIO is '$run_scenario', not a uv run --script command"
+    else
+        pass "demo.sh starts scenario-runner with RUN_SCENARIO='$run_scenario'"
+    fi
+
+    # (c) That command gets the script past its imports. --help exits 0 only
+    # after `import yaml` has succeeded.
+    if [[ -n "$run_scenario" ]] && (cd "$FRONTDOOR" && $run_scenario "$RUNNER" --help >/dev/null 2>&1); then
+        pass "\$RUN_SCENARIO scenario-runner.py --help exits 0"
+    else
+        fail "'$run_scenario $RUNNER --help' did not exit 0"
+    fi
+fi
+
+echo
+echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6qcb] ==="
+# Step 3 used to wait 180s for a breach a dead runner could never cause.
+# The real child processes below stand in for the runner.
+t6_out="${TMPDIR:-/tmp}/t6.$$"
+(
+    source "$FRONTDOOR/demo/_scenario.sh"
+    t6_log="$(mktemp)"
+    trap 'rm -f "$t6_log"' EXIT
+    bash -c 'exit 3' >>"$t6_log" 2>&1 &
+    dead=$!
+    while kill -0 "$dead" 2>/dev/null; do sleep 0.05; done
+    rc=0; _scenario_runner_exited_early "$dead" "$t6_log" 2>/dev/null || rc=$?
+    [[ $rc -eq 0 ]] || { echo "dead runner: returned $rc, want 0"; exit 1; }
+    [[ "$SCENARIO_RUNNER_RC" == 3 ]] || { echo "dead runner: reaped status '$SCENARIO_RUNNER_RC', want 3"; exit 1; }
+    sleep 30 &
+    alive=$!
+    rc=0; _scenario_runner_exited_early "$alive" "$t6_log" 2>/dev/null || rc=$?
+    kill "$alive" 2>/dev/null; wait "$alive" 2>/dev/null || true
+    [[ $rc -eq 1 ]] || { echo "live runner: returned $rc, want 1"; exit 1; }
+) >"$t6_out" 2>&1 && t6_rc=0 || t6_rc=$?
+if [[ $t6_rc -eq 0 ]]; then
+    pass "_scenario_runner_exited_early: 0 and its status for an exited runner, 1 for a running one"
+else
+    fail "_scenario_runner_exited_early: $(cat "$t6_out")"
+fi
+rm -f "$t6_out"
+# demo.sh must define the function: called undefined it returns 127 on the
+# left of &&, which set -e ignores, so the check would silently do nothing.
+# Run demo.sh's own top-level `source "$DEMO_DIR/_*.sh"` lines.
+demo_sources="$(grep -E '^source "\$DEMO_DIR/_[a-z_]+\.sh"$' "$FRONTDOOR/demo/demo.sh" || true)"
+if (DEMO_DIR="$FRONTDOOR/demo"; eval "$demo_sources"; declare -F _scenario_runner_exited_early) >/dev/null 2>&1; then
+    pass "demo.sh's source lines define _scenario_runner_exited_early"
+else
+    fail "demo.sh's source lines do not define _scenario_runner_exited_early"
+fi
+# And it must stop step 2 when the runner has gone, not carry on to the wait.
+if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"[[:space:]]+"[^"]+"[[:space:]]+&&[[:space:]]+return[[:space:]]*$' "$FRONTDOOR/demo/demo.sh"; then
+    pass "demo.sh returns when _scenario_runner_exited_early \"\$SCENARIO_PID\" finds the runner gone"
+else
+    fail "demo.sh no longer returns on _scenario_runner_exited_early \"\$SCENARIO_PID\""
+fi
+# Where it runs matters: after the launch and its ramp wait (a runner checked
+# at once is still starting), and before step 3's 180s breach wait, which is
+# what it exists to cut short. Each must occur exactly once.
+order="$(awk '
+    /^[[:space:]]*\$RUN_SCENARIO[[:space:]]+"\$SCENARIO_RUNNER"/ { n["launch"]++; l["launch"]=NR }
+    /^[[:space:]]*sleep 35[[:space:]]*$/                           { n["ramp"]++;   l["ramp"]=NR }
+    /^[[:space:]]*_scenario_runner_exited_early[[:space:]]/        { n["check"]++;  l["check"]=NR }
+    /^[[:space:]]*header "Step 3:/                                 { n["step3"]++;  l["step3"]=NR }
+    END {
+        for (k in n) if (n[k] != 1) { print k " occurs " n[k] " times"; exit }
+        if (length(n) != 4) { print "launch, ramp, check or step 3 not found"; exit }
+        if (!(l["launch"] < l["ramp"] && l["ramp"] < l["check"] && l["check"] < l["step3"]))
+            print "order is launch " l["launch"] ", ramp " l["ramp"] ", check " l["check"] ", step 3 " l["step3"]
+    }' "$FRONTDOOR/demo/demo.sh")"
+if [[ -z "$order" ]]; then
+    pass "demo.sh checks the runner after the launch and ramp, before step 3"
+else
+    fail "demo.sh runner check out of place: $order"
+fi
 
 echo
 echo "==============================================="

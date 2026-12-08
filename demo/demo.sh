@@ -46,6 +46,9 @@ RUN_BENCH="uv run --directory $WORKSPACE_ROOT/nthlayer-bench"
 # fake-service.py emits ai-gate events through nthlayer_common.telemetry,
 # which needs the otel extra; prometheus-client is its own exporter.
 RUN_FAKE="uv run --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
+# scenario-runner.py declares its own dependencies (pyyaml) in a PEP 723 block;
+# the system python3 may not have them [opensrm-6qcb].
+RUN_SCENARIO="uv run --quiet --script"
 
 # Persistent state file paths under OUTPUT_DIR
 STATE_DB="$OUTPUT_DIR/three-tier.db"
@@ -65,6 +68,7 @@ error()   { echo "  ✗ $*" >&2; }
 # Factored into _start_lock.sh so test/test_demo_start_lock.sh
 # (opensrm-36es) can source them in isolation.
 source "$DEMO_DIR/_start_lock.sh"
+source "$DEMO_DIR/_scenario.sh"
 
 detect_llm_model() {
     # Set NTHLAYER_MODEL from env vars if not already set
@@ -618,13 +622,16 @@ cmd_scenario() {
     # ── Step 2: Trigger Incident ───────────────────────────
     header "Step 2: Triggering Incident"
     clog "$C_GENERATE" "generate" "scenario-runner driving fake-services through cascading-failure scenario"
-    python3 "$SCENARIO_RUNNER" \
+    $RUN_SCENARIO "$SCENARIO_RUNNER" \
         --scenario "$SCENARIO_FILE" \
         --base-url "http://localhost" >> "$OUTPUT_DIR/scenario-runner.log" 2>&1 &
     local SCENARIO_PID=$!
 
     info "Waiting for degradation to ramp..."
     sleep 35
+    # A runner already gone here failed to start: say so now, not as a 180s
+    # breach timeout in step 3 [opensrm-6qcb].
+    _scenario_runner_exited_early "$SCENARIO_PID" "$OUTPUT_DIR/scenario-runner.log" && return
 
     # ── Step 3: Detect Breach ──────────────────────────────
     header "Step 3: Detect Breach"
