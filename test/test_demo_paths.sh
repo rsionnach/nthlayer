@@ -229,6 +229,7 @@ echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6
 # Step 3 used to wait 180s for a breach a dead runner could never cause.
 # The real child processes below stand in for the runner.
 t6_out="${TMPDIR:-/tmp}/t6.$$"
+t6_start=$SECONDS
 (
     source "$FRONTDOOR/demo/_scenario.sh"
     t6_log="$(mktemp)"
@@ -242,7 +243,9 @@ t6_out="${TMPDIR:-/tmp}/t6.$$"
     sleep 30 &
     alive=$!
     rc=0; _scenario_runner_exited_early "$alive" "$t6_log" 2>/dev/null || rc=$?
-    kill "$alive" 2>/dev/null; wait "$alive" 2>/dev/null || true
+    # KILL, not TERM: a TERM sent this soon after the fork was lost in most
+    # runs, and the wait below then sat out the whole sleep 30 [opensrm-8kou].
+    kill -KILL "$alive" 2>/dev/null; wait "$alive" 2>/dev/null || true
     [[ $rc -eq 1 ]] || { echo "live runner: returned $rc, want 1"; exit 1; }
 ) >"$t6_out" 2>&1 && t6_rc=0 || t6_rc=$?
 if [[ $t6_rc -eq 0 ]]; then
@@ -251,6 +254,13 @@ else
     fail "_scenario_runner_exited_early: $(cat "$t6_out")"
 fi
 rm -f "$t6_out"
+# A lost signal shows only as time: the check above still passes.
+t6_secs=$((SECONDS - t6_start))
+if (( t6_secs < 10 )); then
+    pass "the live-runner check finished in ${t6_secs}s (under 10s)"
+else
+    fail "the live-runner check took ${t6_secs}s: the kill of its sleep 30 child was lost"
+fi
 # demo.sh must define the function: called undefined it returns 127 on the
 # left of &&, which set -e ignores, so the check would silently do nothing.
 # Run demo.sh's own top-level `source "$DEMO_DIR/_*.sh"` lines.
