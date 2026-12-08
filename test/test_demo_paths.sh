@@ -24,8 +24,13 @@
 #      stubs the sibling as an empty dir, where the names pinned by the
 #      dww5 decision (`nthlayer-core serve`) are used instead, announced.
 #
-# Runs in ~1s. No Docker. Test 4 needs a Python with tomllib (3.11+) only
-# when ../nthlayer-core is checked out.
+#   5. scenario-runner.py declares every non-stdlib import in its PEP 723
+#      block, and demo.sh starts it through uv, which provides them
+#      [opensrm-6qcb].
+#
+# No Docker. Test 4 needs a Python with tomllib (3.11+) only when
+# ../nthlayer-core is checked out; Test 5 needs uv (the first run fetches
+# pyyaml into uv's cache).
 
 set -euo pipefail
 
@@ -151,6 +156,69 @@ for f in demo/demo.sh test/_three_tier_lib.sh; do
         fi
     done <<<"$invocations"
 done
+
+echo
+echo "=== Test 5: scenario-runner runs with the dependencies it declares [opensrm-6qcb] ==="
+# demo.sh used to start it with the system python3, which need not have pyyaml:
+# the runner then exited at import, the incident never fired, and step 3 timed
+# out. It declares its dependencies in a PEP 723 block, and demo.sh must start
+# it through uv, which reads that block.
+RUNNER="$FRONTDOOR/demo/scenario-runner.py"
+if ! command -v uv >/dev/null 2>&1; then
+    fail "uv not on PATH: Test 5 needs it (demo-paths.yml installs it)"
+else
+    # (a) Every import outside the standard library is declared. A new import
+    # missing from MODULE_TO_DIST fails rather than passing unchecked.
+    undeclared="$(uv run --quiet --no-project --python 3.12 python - "$RUNNER" <<'PY' 2>&1 || echo "could not check the declared dependencies"
+import ast, re, sys, tomllib
+MODULE_TO_DIST = {"yaml": "pyyaml"}
+src = open(sys.argv[1]).read()
+block = re.search(r"(?m)^# /// script\n((?:#.*\n)*?)# ///$", src)
+if not block:
+    sys.exit("no PEP 723 '# /// script' block")
+meta = tomllib.loads("".join(l[2:] if l.startswith("# ") else l[1:] for l in block.group(1).splitlines(True)))
+declared = {re.split(r"[<>=!~ \[;]", d, maxsplit=1)[0].lower() for d in meta.get("dependencies", [])}
+imported = set()
+for node in ast.walk(ast.parse(src)):
+    if isinstance(node, ast.Import):
+        imported |= {a.name.split(".")[0] for a in node.names}
+    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        imported.add(node.module.split(".")[0])
+for mod in sorted(imported - set(sys.stdlib_module_names)):
+    dist = MODULE_TO_DIST.get(mod)
+    if dist is None:
+        print(f"import {mod}: not in MODULE_TO_DIST, add its distribution name")
+    elif dist not in declared:
+        print(f"import {mod}: {dist} is not in the script's dependencies")
+PY
+)"
+    if [[ -z "$undeclared" ]]; then
+        pass "every non-stdlib import of scenario-runner.py is declared in its script block"
+    else
+        fail "scenario-runner.py: $undeclared"
+    fi
+
+    # (b) demo.sh starts it through $RUN_SCENARIO, and that is uv run --script.
+    launch="$(grep -E '"\$SCENARIO_RUNNER"' "$FRONTDOOR/demo/demo.sh" | grep -vE '^[[:space:]]*#' || true)"
+    run_scenario="$(sed -nE 's/^RUN_SCENARIO="(.*)"$/\1/p' "$FRONTDOOR/demo/demo.sh")"
+    if [[ -z "$launch" ]]; then
+        fail "demo.sh: no line starts \"\$SCENARIO_RUNNER\"; the extraction no longer matches"
+    elif grep -qvE '^[[:space:]]*\$RUN_SCENARIO[[:space:]]+"\$SCENARIO_RUNNER"' <<<"$launch"; then
+        fail "demo.sh starts scenario-runner without \$RUN_SCENARIO: $(head -1 <<<"$launch")"
+    elif [[ "$run_scenario" != "uv run "*"--script"* ]]; then
+        fail "RUN_SCENARIO is '$run_scenario', not a uv run --script command"
+    else
+        pass "demo.sh starts scenario-runner with RUN_SCENARIO='$run_scenario'"
+    fi
+
+    # (c) That command gets the script past its imports. --help exits 0 only
+    # after `import yaml` has succeeded.
+    if [[ -n "$run_scenario" ]] && (cd "$FRONTDOOR" && $run_scenario "$RUNNER" --help >/dev/null 2>&1); then
+        pass "\$RUN_SCENARIO scenario-runner.py --help exits 0"
+    else
+        fail "'$run_scenario $RUNNER --help' did not exit 0"
+    fi
+fi
 
 echo
 echo "==============================================="

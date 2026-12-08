@@ -1,7 +1,7 @@
 name: Demo paths
 
 # Regression guard for demo/demo.sh path resolution (opensrm-oey5).
-# Runs in <5s. No Docker, no Python deps. Distinct from the
+# No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb). Distinct from the
 # (currently broken) ci.yml — tracked separately for overhaul.
 
 on:
@@ -25,6 +25,9 @@ jobs:
         # job).
         run: |
           mkdir -p ../nthlayer-core ../nthlayer-workers ../nthlayer-bench ../nthlayer-common
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Run demo-paths regression test
         run: bash test/test_demo_paths.sh
