@@ -555,8 +555,9 @@ cmd_scenario() {
     local C_OBSERVE=$'\033[94m'   # bright blue
     local C_RESET=$'\033[0m'
 
-    # A step whose output later steps need (the breach, the correlation, the
-    # triage) fails the run at once: there is nothing left to narrate. Any
+    # A step whose output later steps need (a scenario-runner that never got
+    # going, the breach, the correlation, the triage) fails the run at once:
+    # there is nothing left to narrate. Any
     # other step that fails is recorded here and fails the run at the end, so
     # the narrative still completes but no caller reads it as a success
     # [opensrm-8lnu].
@@ -732,7 +733,7 @@ cmd_scenario() {
     local runner_rc=0
     wait $SCENARIO_PID 2>/dev/null || runner_rc=$?
     [[ $runner_rc -eq 0 ]] \
-        || step_failed "scenario-runner exited $runner_rc; see $OUTPUT_DIR/scenario-runner.log"
+        || step_failed "step 6: scenario-runner exited $runner_rc; see $OUTPUT_DIR/scenario-runner.log"
 
     clog "$C_LEARN" "learn" "waiting for retrospective from learn worker..."
     local retro_out
