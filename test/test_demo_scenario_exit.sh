@@ -10,8 +10,10 @@
 # The stubs keep the contracts of what they replace:
 #   - bench: test/three_tier_assertions.py. A wait-* command prints KEY=value
 #     lines and exits 0, or times out with exit 1 (_print_kv / _fail).
-#   - workers: `nthlayer-workers gate` exits 0 approved, 1 warning, 2 blocked;
-#     render_explanation.py exits 0.
+#   - workers: `nthlayer-workers gate` prints JSON with "decision" (APPROVED,
+#     WARNING, BLOCKED) and exits 0 approved or warning, 1 evaluation error,
+#     2 blocked (nthlayer-workers cli.py _run_gate); render_explanation.py
+#     exits 0.
 #   - runner: scenario-runner.py, which runs for the scenario's length.
 #
 # No Docker, no network. Runs in about 35s (each case waits for its stub
@@ -69,7 +71,7 @@ cat > "$STUBS/workers" <<'SH'
 # argv: nthlayer-workers gate ...   or   python <render_explanation.py> ...
 if [[ "$1" == "nthlayer-workers" && "$2" == "gate" ]]; then
     echo "gate" >> "$STUB_LOG"
-    echo '{}'
+    echo "{\"decision\": \"${STUB_GATE_DECISION:-BLOCKED}\"}"
     exit "${STUB_GATE_EXIT:-2}"
 fi
 echo "explanation" >> "$STUB_LOG"
@@ -174,14 +176,15 @@ run_case no-gate-anchor 1 STUB_FAIL=deploy_gate
 assert_calls no-gate-anchor portfolio_status 2   # step 8 still ran
 run_case runner-failed 1 STUB_RUNNER_RC=4
 assert_ran runner-failed gate yes
+run_case gate-eval-error 1 STUB_GATE_EXIT=1
 run_case gate-inconclusive 1 STUB_GATE_EXIT=3
 
 echo
 echo "=== Designed fallbacks and gate verdicts are not failures: exit 0 ==="
 run_case learn-fallback 0 STUB_FAIL=retrospective
 assert_ran learn-fallback calibration_signal yes
-run_case gate-approved 0 STUB_GATE_EXIT=0
-run_case gate-warning 0 STUB_GATE_EXIT=1
+run_case gate-approved 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=APPROVED
+run_case gate-warning 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=WARNING
 
 echo
 echo "=== demo-output/ (logs, pids, three-tier.db) is not committed ==="

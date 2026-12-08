@@ -774,12 +774,20 @@ cmd_scenario() {
         while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done < "$gate_out"
     fi
 
+    # The gate CLI's contract (nthlayer-workers cli.py _run_gate): exit 0 is
+    # APPROVED or WARNING, told apart by the JSON's "decision"; 1 is an
+    # evaluation error (it could not judge); 2 is BLOCKED [opensrm-8lnu].
+    local GATE_DECISION=""
+    GATE_DECISION="$(jq -r '.decision // empty' "$gate_out" 2>/dev/null)" || true
     if [[ $GATE_EXIT -eq 2 ]]; then
         clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget"
-    elif [[ $GATE_EXIT -eq 1 ]]; then
+    elif [[ $GATE_EXIT -eq 0 && "$GATE_DECISION" == "WARNING" ]]; then
         clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low"
     elif [[ $GATE_EXIT -eq 0 ]]; then
         clog "$C_OBSERVE" "observe" "deploy APPROVED"
+    elif [[ $GATE_EXIT -eq 1 ]]; then
+        clog "$C_OBSERVE" "observe" "deploy gate could not evaluate (exit 1)"
+        step_failed "step 7: deploy gate evaluation error (exit 1)"
     else
         clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT)"
         step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT)"
