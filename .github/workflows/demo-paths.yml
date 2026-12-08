@@ -14,25 +14,42 @@ jobs:
   demo-paths:
     runs-on: ubuntu-latest
     steps:
+      # The front door and core side by side, as on a dev machine:
+      # WORKSPACE_ROOT is the parent of the front door's checkout.
       - uses: actions/checkout@v6
+        with:
+          path: nthlayer
 
-      - name: Stub sibling component dirs at WORKSPACE_ROOT
-        # The test asserts WORKSPACE_ROOT contains nthlayer-{core,workers,
-        # bench,common}. In CI we only check out nthlayer/ itself; create
-        # empty placeholders at the workspace root so the existence
-        # contract is verified (we're catching path-resolution regressions,
-        # not runtime sibling-repo health — that's integration-three-tier's
-        # job).
-        run: |
-          mkdir -p ../nthlayer-core ../nthlayer-workers ../nthlayer-bench ../nthlayer-common
+      # Test 4 checks demo.sh's core start commands against the console
+      # scripts and subcommands core really declares, so it needs these two
+      # files from core's main; nothing else [opensrm-92z3.1].
+      - name: Checkout nthlayer-core's pyproject and CLI
+        uses: actions/checkout@v6
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+          sparse-checkout: |
+            pyproject.toml
+            src/nthlayer_core/cli.py
+          sparse-checkout-cone-mode: false
+
+      - name: Stub the other sibling component dirs at WORKSPACE_ROOT
+        # Test 3 asserts WORKSPACE_ROOT contains nthlayer-{core,workers,
+        # bench,common}; for these three only the directory matters
+        # (path resolution, not sibling health: that is
+        # integration-three-tier's job).
+        run: mkdir -p nthlayer-workers nthlayer-bench nthlayer-common
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
 
       - name: Run demo-paths regression test
+        working-directory: nthlayer
         run: bash test/test_demo_paths.sh
 
       # cmd_scenario against stubbed tools: a failed step fails the run
       # (opensrm-8lnu). No Docker, no network.
       - name: Run demo scenario exit-status test
+        working-directory: nthlayer
         run: bash test/test_demo_scenario_exit.sh
