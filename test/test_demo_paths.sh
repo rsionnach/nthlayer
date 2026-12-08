@@ -254,12 +254,13 @@ else
     fail "_scenario_runner_exited_early: $(cat "$t6_out")"
 fi
 rm -f "$t6_out"
-# A lost signal shows only as time: the check above still passes.
+# A lost signal shows only as time: the check above still passes. The timer
+# spans the whole subshell, but only a lost kill can take tens of seconds.
 t6_secs=$((SECONDS - t6_start))
 if (( t6_secs < 10 )); then
-    pass "the live-runner check finished in ${t6_secs}s (under 10s)"
+    pass "Test 6's runner checks finished in ${t6_secs}s (under 10s)"
 else
-    fail "the live-runner check took ${t6_secs}s: the kill of its sleep 30 child was lost"
+    fail "Test 6's runner checks took ${t6_secs}s: most likely the kill of the live runner's sleep 30 was lost"
 fi
 # demo.sh must define the function: called undefined it returns 127 on the
 # left of &&, which set -e ignores, so the check would silently do nothing.
