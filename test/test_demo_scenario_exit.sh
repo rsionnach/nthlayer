@@ -43,8 +43,10 @@ case "$sub" in
     *) key="$sub" ;;
 esac
 echo "$key" >> "$STUB_LOG"
+# STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
+n="$(grep -cxF -- "$key" "$STUB_LOG")"
 for f in ${STUB_FAIL:-}; do
-    if [[ "$f" == "$key" ]]; then
+    if [[ "$f" == "$key" || "$f" == "$key#$n" ]]; then
         echo "$key: timed out after 1s" >&2
         exit 1
     fi
@@ -139,8 +141,9 @@ assert_ran no-triage gate no
 
 echo
 echo "=== Any other step fails: the narrative finishes, then exit 1 ==="
-run_case no-portfolio 1 STUB_FAIL=portfolio_status
-assert_ran no-portfolio gate yes
+run_case no-portfolio-baseline 1 "STUB_FAIL=portfolio_status#1"
+assert_ran no-portfolio-baseline gate yes
+run_case no-portfolio-post 1 "STUB_FAIL=portfolio_status#2"
 run_case no-case 1 STUB_FAIL=case
 assert_ran no-case gate yes
 run_case no-learn 1 "STUB_FAIL=retrospective calibration_signal"
@@ -160,7 +163,9 @@ echo
 echo "=== demo-output/ (logs, pids, three-tier.db) is not committed ==="
 # OUTPUT_DIR as demo.sh resolves it, so a rename of either side shows here.
 out_dir="$(bash -c 'source "$1"; echo "$OUTPUT_DIR"' _ "$FRONTDOOR/demo/demo.sh" 2>/dev/null)"
-if [[ -n "$out_dir" ]] && git -C "$FRONTDOOR" check-ignore -q "$out_dir/three-tier.db"; then
+# A pid file: *.db and *.log are ignored repo-wide, so only the directory
+# rule covers everything demo.sh writes there.
+if [[ -n "$out_dir" ]] && git -C "$FRONTDOOR" check-ignore -q "$out_dir/core.pid"; then
     pass "git ignores ${out_dir#"$FRONTDOOR"/}/"
 else
     fail "git does not ignore demo.sh's OUTPUT_DIR '${out_dir:-<unresolved>}'"
