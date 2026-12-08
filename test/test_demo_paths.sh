@@ -260,11 +260,12 @@ if (DEMO_DIR="$FRONTDOOR/demo"; eval "$demo_sources"; declare -F _scenario_runne
 else
     fail "demo.sh's source lines do not define _scenario_runner_exited_early"
 fi
-# And it must stop step 2 when the runner has gone, not carry on to the wait.
-if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"[[:space:]]+"[^"]+"[[:space:]]+&&[[:space:]]+return[[:space:]]*$' "$FRONTDOOR/demo/demo.sh"; then
-    pass "demo.sh returns when _scenario_runner_exited_early \"\$SCENARIO_PID\" finds the runner gone"
+# And it must stop step 2, failing the run, when the runner has gone, not
+# carry on to the wait [opensrm-8lnu].
+if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"[[:space:]]+"[^"]+"[[:space:]]+&&[[:space:]]+return[[:space:]]+1[[:space:]]*$' "$FRONTDOOR/demo/demo.sh"; then
+    pass "demo.sh returns 1 when _scenario_runner_exited_early \"\$SCENARIO_PID\" finds the runner gone"
 else
-    fail "demo.sh no longer returns on _scenario_runner_exited_early \"\$SCENARIO_PID\""
+    fail "demo.sh no longer returns 1 on _scenario_runner_exited_early \"\$SCENARIO_PID\""
 fi
 # Where it runs matters: after the launch and its ramp wait (a runner checked
 # at once is still starting), and before step 3's 180s breach wait, which is

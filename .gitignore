@@ -1,6 +1,9 @@
 # Worktrees
 .worktrees/
 
+# demo/demo.sh run output: logs, pids, three-tier.db [opensrm-8lnu]
+demo-output/
+
 # Archive (internal development notes and one-off scripts)
 archive/
 

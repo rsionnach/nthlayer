@@ -31,3 +31,8 @@ jobs:
 
       - name: Run demo-paths regression test
         run: bash test/test_demo_paths.sh
+
+      # cmd_scenario against stubbed tools: a failed step fails the run
+      # (opensrm-8lnu). No Docker, no network.
+      - name: Run demo scenario exit-status test
+        run: bash test/test_demo_scenario_exit.sh

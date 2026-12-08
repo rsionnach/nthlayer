@@ -18,10 +18,11 @@ set -euo pipefail
 # Paths
 # ---------------------------------------------------------------------------
 
-# Foundational paths factored into _paths.sh so the test rig at
+# BASH_SOURCE, not $0, so test/test_demo_scenario_exit.sh can source this file
+# [opensrm-8lnu]. Foundational paths factored into _paths.sh so the test rig at
 # test/test_demo_paths.sh (opensrm-oey5) can source them in isolation.
 # Defines: DEMO_DIR, FRONTDOOR_ROOT, WORKSPACE_ROOT.
-source "$(cd "$(dirname "$0")" && pwd)/_paths.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_paths.sh"
 SITE_DIR="${SITE_DIR:-/Users/robfox/Documents/GitHub/nthlayer-site}"
 TEST_DIR="$FRONTDOOR_ROOT/test"
 OUTPUT_DIR="$FRONTDOOR_ROOT/demo-output"
@@ -554,6 +555,15 @@ cmd_scenario() {
     local C_OBSERVE=$'\033[94m'   # bright blue
     local C_RESET=$'\033[0m'
 
+    # A step whose output later steps need (a scenario-runner that never got
+    # going, the breach, the correlation, the triage) fails the run at once:
+    # there is nothing left to narrate. Any
+    # other step that fails is recorded here and fails the run at the end, so
+    # the narrative still completes but no caller reads it as a success
+    # [opensrm-8lnu].
+    local -a failed_steps=()
+    step_failed() { warn "$1"; failed_steps+=("$1"); }
+
     clog() {
         local color="$1" tag="$2"; shift 2
         local padded
@@ -598,7 +608,7 @@ cmd_scenario() {
     local portfolio
     portfolio=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind portfolio_status \
         --core-url "$CORE_URL" --timeout 30 --interval 2 2>/dev/null) \
-        || warn "no portfolio_status assessment in 30s — continuing"
+        || step_failed "step 1: no portfolio_status assessment in 30s"
     if [[ -n "$portfolio" ]]; then
         eval "$portfolio"
         clog "$C_OBSERVE" "observe" "portfolio assessment: $ASSESSMENT_ID"
@@ -631,7 +641,7 @@ cmd_scenario() {
     sleep 35
     # A runner already gone here failed to start: say so now, not as a 180s
     # breach timeout in step 3 [opensrm-6qcb].
-    _scenario_runner_exited_early "$SCENARIO_PID" "$OUTPUT_DIR/scenario-runner.log" && return
+    _scenario_runner_exited_early "$SCENARIO_PID" "$OUTPUT_DIR/scenario-runner.log" && return 1
 
     # ── Step 3: Detect Breach ──────────────────────────────
     header "Step 3: Detect Breach"
@@ -641,7 +651,7 @@ cmd_scenario() {
         --service fraud-detect --core-url "$CORE_URL" \
         --timeout 180 --interval 2) \
         || { clog "$C_MEASURE" "measure" "no quality_breach after 180s — services may have recovered"; \
-             wait $SCENARIO_PID 2>/dev/null || true; return; }
+             wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$breach_out"
     local QUALITY_BREACH_ID="$VERDICT_ID"
     clog "$C_MEASURE" "measure" "BREACH detected — verdict $QUALITY_BREACH_ID at $VERDICT_CREATED_AT"
@@ -658,7 +668,8 @@ cmd_scenario() {
     local slo_anchor
     slo_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind slo_status \
         --service fraud-detect --core-url "$CORE_URL" \
-        --timeout 30 --interval 2 2>/dev/null) || true
+        --timeout 30 --interval 2 2>/dev/null) \
+        || step_failed "step 4: no fraud-detect slo_status in 30s"
     if [[ -n "$slo_anchor" ]]; then
         eval "$slo_anchor"
         clog "$C_OBSERVE" "observe" "latest slo_status in chain: $ASSESSMENT_ID"
@@ -686,7 +697,7 @@ cmd_scenario() {
     snap_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind correlation_snapshot \
         --core-url "$CORE_URL" --timeout 60 --interval 2) \
         || { clog "$C_CORRELATE" "correlate" "no correlation_snapshot in 60s"; \
-             wait $SCENARIO_PID 2>/dev/null || true; return; }
+             wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$snap_out"
     local CORR_SNAPSHOT_ID="$ASSESSMENT_ID"
     clog "$C_CORRELATE" "correlate" "snapshot: $CORR_SNAPSHOT_ID"
@@ -698,7 +709,7 @@ cmd_scenario() {
     triage_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type triage \
         --core-url "$CORE_URL" --timeout 60 --interval 1) \
         || { clog "$C_RESPOND" "respond" "no triage verdict in 60s"; \
-             wait $SCENARIO_PID 2>/dev/null || true; return; }
+             wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$triage_out"
     local TRIAGE_ID="$VERDICT_ID"
     clog "$C_RESPOND" "respond" "triage: $TRIAGE_ID"
@@ -708,7 +719,7 @@ cmd_scenario() {
     case_out=$($RUN_BENCH python "$ASSERTIONS" wait-case \
         --service fraud-detect --core-url "$CORE_URL" \
         --timeout 30 --interval 1) \
-        || warn "no case visible in 30s"
+        || step_failed "step 6: no case visible in 30s"
     if [[ -n "$case_out" ]]; then
         eval "$case_out"
         clog "$C_RESPOND" "respond" "case (bench queue): $CASE_ID  priority=$CASE_PRIORITY"
@@ -716,10 +727,13 @@ cmd_scenario() {
 
     # Wait for scenario-runner to finish — its Recovery phase resets the
     # fake-services so learn's retrospective lands while the breach has
-    # closed (matches the legacy demo's narrative). scenario-runner's
-    # non-zero exit is acceptable here; the demo continues regardless.
+    # closed (matches the legacy demo's narrative). A non-zero exit means a
+    # phase did not run as scripted: the demo continues, but fails at the end.
     clog "$C_LEARN" "learn" "waiting for scenario recovery phase..."
-    wait $SCENARIO_PID 2>/dev/null || true
+    local runner_rc=0
+    wait $SCENARIO_PID 2>/dev/null || runner_rc=$?
+    [[ $runner_rc -eq 0 ]] \
+        || step_failed "step 6: scenario-runner exited $runner_rc; see $OUTPUT_DIR/scenario-runner.log"
 
     clog "$C_LEARN" "learn" "waiting for retrospective from learn worker..."
     local retro_out
@@ -731,7 +745,7 @@ cmd_scenario() {
         clog "$C_LEARN" "learn" "no retrospective in 60s — falling back to calibration_signal"
         retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind calibration_signal \
             --core-url "$CORE_URL" --timeout 30 --interval 2 2>/dev/null) \
-            || warn "no learn assessment in fallback window"
+            || step_failed "step 6: no retrospective in 60s nor calibration_signal in 30s"
         if [[ -n "$retro_out" ]]; then
             eval "$retro_out"
             clog "$C_LEARN" "learn" "calibration_signal: $ASSESSMENT_ID"
@@ -761,15 +775,27 @@ cmd_scenario() {
         while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done < "$gate_out"
     fi
 
-    if [[ $GATE_EXIT -eq 2 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget"
-    elif [[ $GATE_EXIT -eq 1 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low"
-    elif [[ $GATE_EXIT -eq 0 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy APPROVED"
-    else
-        clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT)"
-    fi
+    # The gate CLI's contract (nthlayer-workers cli.py _run_gate): it prints
+    # JSON whose "decision" is APPROVED, WARNING or BLOCKED, and exits 0 for
+    # the first two, 2 for BLOCKED, 1 when it could not evaluate. A verdict
+    # needs both to agree: uv itself exits 2 when it cannot launch the gate,
+    # with no JSON, which must not read as BLOCKED [opensrm-8lnu].
+    local GATE_DECISION=""
+    GATE_DECISION="$(jq -r '.decision // empty' "$gate_out" 2>/dev/null)" || true
+    case "$GATE_EXIT:$GATE_DECISION" in
+        2:BLOCKED)
+            clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget" ;;
+        0:WARNING)
+            clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low" ;;
+        0:APPROVED)
+            clog "$C_OBSERVE" "observe" "deploy APPROVED" ;;
+        1:*)
+            clog "$C_OBSERVE" "observe" "deploy gate could not evaluate (exit 1)"
+            step_failed "step 7: deploy gate evaluation error (exit 1)" ;;
+        *)
+            clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT, decision='$GATE_DECISION')"
+            step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT, decision '$GATE_DECISION')" ;;
+    esac
 
     # Surface the deploy_gate assessment id the gate just emitted into
     # core (opensrm-42y.7). The gate CLI's stdout JSON omits the id
@@ -778,7 +804,8 @@ cmd_scenario() {
     local gate_anchor
     gate_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind deploy_gate \
         --service payment-api --core-url "$CORE_URL" \
-        --timeout 15 --interval 1 2>/dev/null) || true
+        --timeout 15 --interval 1 2>/dev/null) \
+        || step_failed "step 7: the gate's deploy_gate assessment not in core after 15s"
     if [[ -n "$gate_anchor" ]]; then
         eval "$gate_anchor"
         clog "$C_OBSERVE" "observe" "deploy_gate assessment: $ASSESSMENT_ID"
@@ -797,7 +824,7 @@ cmd_scenario() {
     local post_portfolio
     post_portfolio=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind portfolio_status \
         --core-url "$CORE_URL" --timeout 30 --interval 2 2>/dev/null) \
-        || warn "no portfolio_status assessment in 30s — continuing"
+        || step_failed "step 8: no portfolio_status assessment in 30s"
     if [[ -n "$post_portfolio" ]]; then
         eval "$post_portfolio"
         clog "$C_OBSERVE" "observe" "post-incident portfolio assessment: $ASSESSMENT_ID"
@@ -814,6 +841,11 @@ cmd_scenario() {
     show_lineage_tail "$TRIAGE_ID"
 
     clog "$C_GENERATE" "generate" "all verdicts produced by real NthLayer workers via core HTTP API"
+    if (( ${#failed_steps[@]} > 0 )); then
+        error "Scenario finished with ${#failed_steps[@]} failed step(s):"
+        printf '  - %s\n' "${failed_steps[@]}" >&2
+        return 1
+    fi
     success "Scenario and 8-step trigger chain complete"
 }
 
@@ -1030,6 +1062,10 @@ usage() {
 # ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
+
+# Only when run, not when sourced: test/test_demo_scenario_exit.sh sources this
+# file to drive cmd_scenario against stubs [opensrm-8lnu].
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 COMMAND="${1:-}"
 
