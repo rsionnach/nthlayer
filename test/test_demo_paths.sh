@@ -27,6 +27,8 @@
 #   5. scenario-runner.py declares every non-stdlib import in its PEP 723
 #      block, and demo.sh starts it through uv, which provides them
 #      [opensrm-6qcb].
+#   6. demo.sh notices a runner that exited before step 3 (demo/_scenario.sh)
+#      instead of waiting out the breach timeout [opensrm-6qcb].
 #
 # No Docker. Test 4 needs a Python with tomllib (3.11+) only when
 # ../nthlayer-core is checked out; Test 5 needs uv (the first run fetches
@@ -218,6 +220,37 @@ PY
     else
         fail "'$run_scenario $RUNNER --help' did not exit 0"
     fi
+fi
+
+echo
+echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6qcb] ==="
+# Step 3 used to wait 180s for a breach a dead runner could never cause.
+# The real child processes below stand in for the runner.
+(
+    source "$FRONTDOOR/demo/_scenario.sh"
+    t6_log="$(mktemp)"
+    trap 'rm -f "$t6_log"' EXIT
+    bash -c 'exit 3' >>"$t6_log" 2>&1 &
+    dead=$!
+    while kill -0 "$dead" 2>/dev/null; do sleep 0.05; done
+    rc=0; _scenario_runner_exited_early "$dead" "$t6_log" 2>/dev/null || rc=$?
+    [[ $rc -eq 0 ]] || { echo "dead runner: returned $rc, want 0"; exit 1; }
+    sleep 30 &
+    alive=$!
+    rc=0; _scenario_runner_exited_early "$alive" "$t6_log" 2>/dev/null || rc=$?
+    kill "$alive" 2>/dev/null; wait "$alive" 2>/dev/null || true
+    [[ $rc -eq 1 ]] || { echo "live runner: returned $rc, want 1"; exit 1; }
+) >"${TMPDIR:-/tmp}/t6.$$" 2>&1 && t6_rc=0 || t6_rc=$?
+if [[ $t6_rc -eq 0 ]]; then
+    pass "_scenario_runner_exited_early: 0 for an exited runner, 1 for a running one"
+else
+    fail "_scenario_runner_exited_early: $(cat "${TMPDIR:-/tmp}/t6.$$")"
+fi
+rm -f "${TMPDIR:-/tmp}/t6.$$"
+if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"' "$FRONTDOOR/demo/demo.sh"; then
+    pass "demo.sh checks the runner with _scenario_runner_exited_early \"\$SCENARIO_PID\""
+else
+    fail "demo.sh no longer calls _scenario_runner_exited_early on \$SCENARIO_PID"
 fi
 
 echo

@@ -68,6 +68,7 @@ error()   { echo "  ✗ $*" >&2; }
 # Factored into _start_lock.sh so test/test_demo_start_lock.sh
 # (opensrm-36es) can source them in isolation.
 source "$DEMO_DIR/_start_lock.sh"
+source "$DEMO_DIR/_scenario.sh"
 
 detect_llm_model() {
     # Set NTHLAYER_MODEL from env vars if not already set
@@ -628,6 +629,9 @@ cmd_scenario() {
 
     info "Waiting for degradation to ramp..."
     sleep 35
+    # A runner already gone here failed to start: say so now, not as a 180s
+    # breach timeout in step 3 [opensrm-6qcb].
+    _scenario_runner_exited_early "$SCENARIO_PID" "$OUTPUT_DIR/scenario-runner.log" && return
 
     # ── Step 3: Detect Breach ──────────────────────────────
     header "Step 3: Detect Breach"
