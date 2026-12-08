@@ -146,8 +146,13 @@ Judgment thresholds (OPENSRM-CORE-v2 §5.5) are bounds on error magnitudes,
 evaluated by nthlayer-workers per §5.5.6. The bound → series table below is
 defined in code as `nthlayer_common.manifest.THRESHOLD_SERIES`; that table is
 the source of truth and this section documents it. The names are §4.5's from
-nthlayer-common 5.15.0 (they were `gen_ai_*` before); workers' sampler reads
-them once its floor reaches 5.15.0 (opensrm-7pv8). Each threshold is
+nthlayer-common 5.15.0 (they were `gen_ai_*` before). Workers' sampler reads
+whichever names the common it resolved defines, so any workers install that
+resolves common 5.15 or later reads the `nthlayer_*` names, released workers
+4.4.0 (`>=5.12.2,<6.0.0`) included; raising workers' floor to 5.15.0
+(opensrm-7pv8) only stops an older common from resolving. An environment
+locked to an older common reads `gen_ai_*` until its lock moves, with no
+fallback (nthlayer-common's docs/upgrading-5.15.md). Each threshold is
 evaluated every `MEASURE_THRESHOLD_INTERVAL` seconds (default 900, so the
 series are queried at most that often) and the result is emitted as a
 `judgment_threshold_evaluation` assessment — including when it is not
