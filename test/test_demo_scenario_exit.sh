@@ -71,7 +71,9 @@ cat > "$STUBS/workers" <<'SH'
 # argv: nthlayer-workers gate ...   or   python <render_explanation.py> ...
 if [[ "$1" == "nthlayer-workers" && "$2" == "gate" ]]; then
     echo "gate" >> "$STUB_LOG"
-    echo "{\"decision\": \"${STUB_GATE_DECISION:-BLOCKED}\"}"
+    # STUB_GATE_DECISION=none prints nothing, as when uv cannot launch it.
+    [[ "${STUB_GATE_DECISION:-BLOCKED}" == none ]] \
+        || echo "{\"decision\": \"${STUB_GATE_DECISION:-BLOCKED}\"}"
     exit "${STUB_GATE_EXIT:-2}"
 fi
 echo "explanation" >> "$STUB_LOG"
@@ -178,6 +180,9 @@ run_case runner-failed 1 STUB_RUNNER_RC=4
 assert_ran runner-failed gate yes
 run_case gate-eval-error 1 STUB_GATE_EXIT=1
 run_case gate-inconclusive 1 STUB_GATE_EXIT=3
+run_case gate-exit2-no-json 1 STUB_GATE_EXIT=2 STUB_GATE_DECISION=none
+run_case gate-exit0-no-json 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=none
+run_case gate-exit-decision-disagree 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=BLOCKED
 
 echo
 echo "=== Designed fallbacks and gate verdicts are not failures: exit 0 ==="

@@ -774,24 +774,27 @@ cmd_scenario() {
         while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done < "$gate_out"
     fi
 
-    # The gate CLI's contract (nthlayer-workers cli.py _run_gate): exit 0 is
-    # APPROVED or WARNING, told apart by the JSON's "decision"; 1 is an
-    # evaluation error (it could not judge); 2 is BLOCKED [opensrm-8lnu].
+    # The gate CLI's contract (nthlayer-workers cli.py _run_gate): it prints
+    # JSON whose "decision" is APPROVED, WARNING or BLOCKED, and exits 0 for
+    # the first two, 2 for BLOCKED, 1 when it could not evaluate. A verdict
+    # needs both to agree: uv itself exits 2 when it cannot launch the gate,
+    # with no JSON, which must not read as BLOCKED [opensrm-8lnu].
     local GATE_DECISION=""
     GATE_DECISION="$(jq -r '.decision // empty' "$gate_out" 2>/dev/null)" || true
-    if [[ $GATE_EXIT -eq 2 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget"
-    elif [[ $GATE_EXIT -eq 0 && "$GATE_DECISION" == "WARNING" ]]; then
-        clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low"
-    elif [[ $GATE_EXIT -eq 0 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy APPROVED"
-    elif [[ $GATE_EXIT -eq 1 ]]; then
-        clog "$C_OBSERVE" "observe" "deploy gate could not evaluate (exit 1)"
-        step_failed "step 7: deploy gate evaluation error (exit 1)"
-    else
-        clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT)"
-        step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT)"
-    fi
+    case "$GATE_EXIT:$GATE_DECISION" in
+        2:BLOCKED)
+            clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget" ;;
+        0:WARNING)
+            clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low" ;;
+        0:APPROVED)
+            clog "$C_OBSERVE" "observe" "deploy APPROVED" ;;
+        1:*)
+            clog "$C_OBSERVE" "observe" "deploy gate could not evaluate (exit 1)"
+            step_failed "step 7: deploy gate evaluation error (exit 1)" ;;
+        *)
+            clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT, decision='$GATE_DECISION')"
+            step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT, decision '$GATE_DECISION')" ;;
+    esac
 
     # Surface the deploy_gate assessment id the gate just emitted into
     # core (opensrm-42y.7). The gate CLI's stdout JSON omits the id
