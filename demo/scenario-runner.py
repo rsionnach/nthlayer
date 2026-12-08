@@ -9,8 +9,8 @@ scenario-runner.py — Drives fake services through scripted incident phases.
 Reads a scenario YAML and POSTs to fake service /control and /reset endpoints.
 NthLayer detects and responds on its own — this script does NOT invoke NthLayer.
 
-Its dependencies are declared in the script block above, so uv provides them
-(demo.sh launches it this way, opensrm-6qcb):
+Its dependencies are declared in the script block above, so run it with uv,
+which provides them; demo.sh does (opensrm-6qcb).
 
 Usage:
     uv run --script demo/scenario-runner.py --scenario demo/scenario-cascading-failure.yaml [--base-url http://localhost]

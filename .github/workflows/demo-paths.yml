@@ -1,8 +1,8 @@
 name: Demo paths
 
 # Regression guard for demo/demo.sh path resolution (opensrm-oey5).
-# No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb). Distinct from the
-# (currently broken) ci.yml — tracked separately for overhaul.
+# No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb).
+# Distinct from the (currently broken) ci.yml — tracked separately for overhaul.
 
 on:
   push:

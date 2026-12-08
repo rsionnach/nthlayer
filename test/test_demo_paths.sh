@@ -178,7 +178,9 @@ src = open(sys.argv[1]).read()
 block = re.search(r"(?m)^# /// script\n((?:#.*\n)*?)# ///$", src)
 if not block:
     sys.exit("no PEP 723 '# /// script' block")
-meta = tomllib.loads("".join(l[2:] if l.startswith("# ") else l[1:] for l in block.group(1).splitlines(True)))
+# PEP 723: each content line is "# " plus TOML, or a bare "#" for a blank line.
+body = "".join(l[2:] if l.startswith("# ") else l[1:] for l in block.group(1).splitlines(True))
+meta = tomllib.loads(body)
 declared = {re.split(r"[<>=!~ \[;]", d, maxsplit=1)[0].lower() for d in meta.get("dependencies", [])}
 imported = set()
 for node in ast.walk(ast.parse(src)):
@@ -226,6 +228,7 @@ echo
 echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6qcb] ==="
 # Step 3 used to wait 180s for a breach a dead runner could never cause.
 # The real child processes below stand in for the runner.
+t6_out="${TMPDIR:-/tmp}/t6.$$"
 (
     source "$FRONTDOOR/demo/_scenario.sh"
     t6_log="$(mktemp)"
@@ -241,13 +244,13 @@ echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6
     rc=0; _scenario_runner_exited_early "$alive" "$t6_log" 2>/dev/null || rc=$?
     kill "$alive" 2>/dev/null; wait "$alive" 2>/dev/null || true
     [[ $rc -eq 1 ]] || { echo "live runner: returned $rc, want 1"; exit 1; }
-) >"${TMPDIR:-/tmp}/t6.$$" 2>&1 && t6_rc=0 || t6_rc=$?
+) >"$t6_out" 2>&1 && t6_rc=0 || t6_rc=$?
 if [[ $t6_rc -eq 0 ]]; then
     pass "_scenario_runner_exited_early: 0 and its status for an exited runner, 1 for a running one"
 else
-    fail "_scenario_runner_exited_early: $(cat "${TMPDIR:-/tmp}/t6.$$")"
+    fail "_scenario_runner_exited_early: $(cat "$t6_out")"
 fi
-rm -f "${TMPDIR:-/tmp}/t6.$$"
+rm -f "$t6_out"
 # demo.sh must define the function: called undefined it returns 127 on the
 # left of &&, which set -e ignores, so the check would silently do nothing.
 # Run demo.sh's own top-level `source "$DEMO_DIR/_*.sh"` lines.
