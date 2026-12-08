@@ -1,7 +1,8 @@
 # Decision: the canonical verdict wire shape, its relations, and the legacy stores
 
 **Status:** DECIDED 2026-11-23 (Rob), under opensrm-7t3q. The follow-up beads
-listed below carry the implementation.
+listed below carry the implementation. Decision 3's retention rule AMENDED
+2026-12-08 (Rob, opensrm-ck42): see "Amendment" at the end.
 
 **Context:** opensrm-7t3q, raised by the 2026-11-01 shape review (S1/S3) and
 re-verified against `main` on 2026-11-23 (common adaa35b, core 485e83e,
@@ -107,10 +108,13 @@ No normative verdict schema exists in OpenSRM. A1 §4.1 defines the
    | `evidence` | verdict → the assessment or verdict it was judged on | no |
    | `trigger` | verdict → the assessment or verdict that started its run | no |
 
-   Retention keeps a verdict alive while it has a younger chain descendant,
-   a younger child naming it by a kind marked yes, or a case that references
-   it. `evidence` and `trigger` targets are mostly assessments, which follow
-   their own retention.
+   Retention keeps a verdict alive while a kept verdict reaches it: a verdict
+   is kept while it is inside the retention window or a case references it,
+   and then every chain ancestor of a kept verdict, and every verdict a kept
+   verdict names by a kind marked yes, is kept too, to a fixpoint (amended
+   2026-12-08, opensrm-ck42; the rule as first decided follows in the
+   Amendment section). `evidence` and `trigger` targets are mostly
+   assessments, which follow their own retention.
 
 4. **The legacy stores retire with the legacy CLIs; the hashing does not.**
    `SQLiteVerdictStore` and the records store stay in maintenance mode for
@@ -183,3 +187,31 @@ reversal of this one.
 - Closed as superseded: opensrm-jmy.20.
 - Not decided here: OpenSRM RBAC §9's example verdict shape
   (`opensrm/OPENSRM-RBAC-EXTENSION.md:532-560`) matches neither dataclass.
+
+## Amendment (2026-12-08, opensrm-ck42)
+
+As first decided, decision 3 read: "Retention keeps a verdict alive while it
+has a younger chain descendant, a younger child naming it by a kind marked
+yes, or a case that references it." Core implemented that literally
+(opensrm-gz58), so a relation kept its target for one hop, and only while
+the verdict naming it was itself inside the window.
+
+That let a kept verdict name a pruned one. Two gates measured it: an old
+outcome child kept alive by a case or by a younger reversal of it lost the
+decision it resolved (gz58, edge-cases pass), and an `autonomy_change` kept
+by its own resolution record lost the breach that caused it once workers
+stopped copying the breach into `parent_ids` (opensrm-hq2z, edge-cases
+pass). A reversal or an outcome without its decision is an audit record of
+nothing, and the derived reversed and outcome-in-effect state (opensrm-5lo1,
+opensrm-9pz6) is read from exactly those children. The same gap held for
+the chain: a case-held old verdict kept itself but not its old parent.
+
+**Amended rule:** "marked yes" means the target outlives the verdict naming
+it, whatever keeps that verdict, which is what common's
+`RELATION_KINDS_RETAINING_TARGET` already says ("kinds whose target must
+outlive the verdict naming it"). Retention computes the kept set as a
+fixpoint: seeded with the verdicts inside the window and those a case
+references, closed under chain ancestry and under relations of a kind marked
+yes. Everything outside it and past the window is pruned. For a verdict with
+a younger descendant this is the rule as first decided; it differs only
+where the holder is itself kept by something other than its age.
