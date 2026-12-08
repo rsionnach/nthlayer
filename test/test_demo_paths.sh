@@ -95,6 +95,7 @@ echo
 echo "=== Test 4: core start commands name a script and subcommand core declares ==="
 CORE_DIR="$WORKSPACE_ROOT/nthlayer-core"
 if [[ -f "$CORE_DIR/pyproject.toml" ]]; then
+    core_read_hint="core's pyproject.toml or src/nthlayer_core/cli.py could not be read or parsed"
     py=""
     for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
         command -v "$candidate" >/dev/null 2>&1 || continue
@@ -106,6 +107,7 @@ if [[ -f "$CORE_DIR/pyproject.toml" ]]; then
         run_py() { uv run --quiet --no-project --python 3.12 python - "$@"; }
     else
         run_py() { return 1; }
+        core_read_hint="no Python with tomllib (3.11+) and no uv to fetch one"
     fi
     # One name per line. A failure here is a FAIL, not a skip: an unreadable
     # core is the case this check exists to surface.
@@ -131,12 +133,13 @@ else
     core_scripts=""
     core_subcommands=""
     source_desc="(core not checked out)"
+    core_read_hint="needs pyproject.toml and src/nthlayer_core/cli.py"
 fi
 
 if [[ -n "$core_scripts" && -n "$core_subcommands" ]]; then
     pass "core scripts [$(tr '\n' ' ' <<<"$core_scripts" | sed 's/ $//')] and subcommands [$(tr '\n' ' ' <<<"$core_subcommands" | sed 's/ $//')] read ($source_desc)"
 else
-    fail "could not read core's scripts/subcommands from $CORE_DIR (needs pyproject.toml and src/nthlayer_core/cli.py)"
+    fail "could not read core's scripts/subcommands from $CORE_DIR ($core_read_hint)"
 fi
 
 for f in demo/demo.sh test/_three_tier_lib.sh; do
