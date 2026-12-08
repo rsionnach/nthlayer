@@ -235,6 +235,7 @@ echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6
     while kill -0 "$dead" 2>/dev/null; do sleep 0.05; done
     rc=0; _scenario_runner_exited_early "$dead" "$t6_log" 2>/dev/null || rc=$?
     [[ $rc -eq 0 ]] || { echo "dead runner: returned $rc, want 0"; exit 1; }
+    [[ "$SCENARIO_RUNNER_RC" == 3 ]] || { echo "dead runner: reaped status '$SCENARIO_RUNNER_RC', want 3"; exit 1; }
     sleep 30 &
     alive=$!
     rc=0; _scenario_runner_exited_early "$alive" "$t6_log" 2>/dev/null || rc=$?
@@ -242,15 +243,25 @@ echo "=== Test 6: demo.sh notices a scenario-runner that exited early [opensrm-6
     [[ $rc -eq 1 ]] || { echo "live runner: returned $rc, want 1"; exit 1; }
 ) >"${TMPDIR:-/tmp}/t6.$$" 2>&1 && t6_rc=0 || t6_rc=$?
 if [[ $t6_rc -eq 0 ]]; then
-    pass "_scenario_runner_exited_early: 0 for an exited runner, 1 for a running one"
+    pass "_scenario_runner_exited_early: 0 and its status for an exited runner, 1 for a running one"
 else
     fail "_scenario_runner_exited_early: $(cat "${TMPDIR:-/tmp}/t6.$$")"
 fi
 rm -f "${TMPDIR:-/tmp}/t6.$$"
-if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"' "$FRONTDOOR/demo/demo.sh"; then
-    pass "demo.sh checks the runner with _scenario_runner_exited_early \"\$SCENARIO_PID\""
+# demo.sh must define the function: called undefined it returns 127 on the
+# left of &&, which set -e ignores, so the check would silently do nothing.
+# Run demo.sh's own top-level `source "$DEMO_DIR/_*.sh"` lines.
+demo_sources="$(grep -E '^source "\$DEMO_DIR/_[a-z_]+\.sh"$' "$FRONTDOOR/demo/demo.sh" || true)"
+if (DEMO_DIR="$FRONTDOOR/demo"; eval "$demo_sources"; declare -F _scenario_runner_exited_early) >/dev/null 2>&1; then
+    pass "demo.sh's source lines define _scenario_runner_exited_early"
 else
-    fail "demo.sh no longer calls _scenario_runner_exited_early on \$SCENARIO_PID"
+    fail "demo.sh's source lines do not define _scenario_runner_exited_early"
+fi
+# And it must stop step 2 when the runner has gone, not carry on to the wait.
+if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_PID"[[:space:]]+"[^"]+"[[:space:]]+&&[[:space:]]+return[[:space:]]*$' "$FRONTDOOR/demo/demo.sh"; then
+    pass "demo.sh returns when _scenario_runner_exited_early \"\$SCENARIO_PID\" finds the runner gone"
+else
+    fail "demo.sh no longer returns on _scenario_runner_exited_early \"\$SCENARIO_PID\""
 fi
 
 echo
