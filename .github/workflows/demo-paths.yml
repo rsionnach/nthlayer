@@ -1,6 +1,10 @@
 name: Demo paths
 
-# Regression guard for demo/demo.sh path resolution (opensrm-oey5).
+# Guards two things: demo/demo.sh path resolution (opensrm-oey5), and that
+# demo.sh starts core with a console script and subcommand that core's main
+# declares, read from a sparse checkout of core (opensrm-92z3.1).
+# Nightly as well as on push/PR, so a rename on core's main shows here within
+# a day rather than on the next, unrelated front-door PR (opensrm-7bmn).
 # No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb).
 # Distinct from the (currently broken) ci.yml — tracked separately for overhaul.
 
@@ -9,6 +13,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "15 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   demo-paths:

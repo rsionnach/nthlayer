@@ -20,7 +20,9 @@ name: CI
 #   - .github/workflows/meta-resolve.yml: every meta-package tier at its newest
 #     release, and that release in range (opensrm-z1kq); nightly + PR.
 #   - .github/workflows/docs.yml: mkdocs build --strict on docs-site/.
-#   - .github/workflows/demo-paths.yml: cmd_start path-resolution test (opensrm-oey5).
+#   - .github/workflows/demo-paths.yml: cmd_start path-resolution test (opensrm-oey5)
+#     and demo.sh's core start commands against core main (opensrm-92z3.1);
+#     nightly + PR.
 #   - .github/workflows/integration-three-tier.yml: nightly cross-repo smoke.
 #   - .github/workflows/override-binding-smoke.yml: core + override-adapter
 #     binding seam (test/test_jmy18_smoke.py, opensrm-qgmy); nightly + PR.

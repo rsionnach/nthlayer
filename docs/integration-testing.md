@@ -11,7 +11,10 @@ cross-reference.
   `demo/_paths.sh` resolves `FRONTDOOR_ROOT` to this repo and
   `WORKSPACE_ROOT` to the parent dir containing
   `nthlayer-{core,workers,bench,common}`. Runs in <1s, no Docker.
-  CI: `.github/workflows/demo-paths.yml` (push/PR to main).
+  Test 4 checks demo.sh's core start commands against the scripts and
+  subcommands core declares, read from `../nthlayer-core`
+  (opensrm-92z3.1). CI: `.github/workflows/demo-paths.yml` (push/PR to
+  main and nightly, with a sparse checkout of core's main).
 - `test/test_demo_specs_load.py` — every manifest in `demo/specs` loads
   through the published nthlayer-common. Every demo SLO must declare
   `indicator.query`, and the loaded SLOs must be exactly the file's,
