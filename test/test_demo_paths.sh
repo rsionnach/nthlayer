@@ -263,6 +263,25 @@ if grep -qE '^[[:space:]]*_scenario_runner_exited_early[[:space:]]+"\$SCENARIO_P
 else
     fail "demo.sh no longer returns on _scenario_runner_exited_early \"\$SCENARIO_PID\""
 fi
+# Where it runs matters: after the launch and its ramp wait (a runner checked
+# at once is still starting), and before step 3's 180s breach wait, which is
+# what it exists to cut short. Each must occur exactly once.
+order="$(awk '
+    /^[[:space:]]*\$RUN_SCENARIO[[:space:]]+"\$SCENARIO_RUNNER"/ { n["launch"]++; l["launch"]=NR }
+    /^[[:space:]]*sleep 35[[:space:]]*$/                           { n["ramp"]++;   l["ramp"]=NR }
+    /^[[:space:]]*_scenario_runner_exited_early[[:space:]]/        { n["check"]++;  l["check"]=NR }
+    /^[[:space:]]*header "Step 3:/                                 { n["step3"]++;  l["step3"]=NR }
+    END {
+        for (k in n) if (n[k] != 1) { print k " occurs " n[k] " times"; exit }
+        if (length(n) != 4) { print "launch, ramp, check or step 3 not found"; exit }
+        if (!(l["launch"] < l["ramp"] && l["ramp"] < l["check"] && l["check"] < l["step3"]))
+            print "order is launch " l["launch"] ", ramp " l["ramp"] ", check " l["check"] ", step 3 " l["step3"]
+    }' "$FRONTDOOR/demo/demo.sh")"
+if [[ -z "$order" ]]; then
+    pass "demo.sh checks the runner after the launch and ramp, before step 3"
+else
+    fail "demo.sh runner check out of place: $order"
+fi
 
 echo
 echo "==============================================="
