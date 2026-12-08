@@ -14,7 +14,7 @@
 #     render_explanation.py exits 0.
 #   - runner: scenario-runner.py, which runs for the scenario's length.
 #
-# No Docker, no network. Runs in about 30s (each case waits for its stub
+# No Docker, no network. Runs in about 35s (each case waits for its stub
 # runner, ~2s).
 
 set -uo pipefail
@@ -93,7 +93,16 @@ RUN_SCENARIO="$STUBS/runner"
 OUTPUT_DIR="$WORK/out"
 DEMO_PAUSE=0
 curl() { return 0; }             # core's /health and ancestry lookups
-sleep() { command sleep 0.2; }   # the 35s ramp, the pauses; the runner outlives it
+# The 35s ramp and the pauses. With STUB_RUNNER_SECS=0 the ramp waits for the
+# runner to be gone, so the early-exit check never races it; otherwise the
+# stub runner (2s) outlives the 0.2s ramp.
+sleep() {
+    if [[ "\$1" == 35 && "\${STUB_RUNNER_SECS:-2}" == 0 ]]; then
+        while kill -0 "\$SCENARIO_PID" 2>/dev/null; do command sleep 0.05; done
+    else
+        command sleep 0.2
+    fi
+}
 cmd_scenario
 SH
 
@@ -123,6 +132,17 @@ assert_ran() {
     fi
 }
 
+# assert_calls <name> <step> <n>: the step was called exactly n times.
+assert_calls() {
+    local name="$1" step="$2" want="$3" got=0 w
+    for w in $ran; do [[ "$w" == "$step" ]] && got=$((got + 1)); done
+    if [[ $got -eq $want ]]; then
+        pass "$name: $step called $got times"
+    else
+        fail "$name: $step called $got times, want $want (steps: $ran)"
+    fi
+}
+
 echo "=== Every step succeeds: exit 0 ==="
 run_case all-ok 0
 assert_ran all-ok gate yes
@@ -148,6 +168,10 @@ run_case no-case 1 STUB_FAIL=case
 assert_ran no-case gate yes
 run_case no-learn 1 "STUB_FAIL=retrospective calibration_signal"
 assert_ran no-learn gate yes
+run_case no-slo-anchor 1 STUB_FAIL=slo_status
+assert_ran no-slo-anchor gate yes
+run_case no-gate-anchor 1 STUB_FAIL=deploy_gate
+assert_calls no-gate-anchor portfolio_status 2   # step 8 still ran
 run_case runner-failed 1 STUB_RUNNER_RC=4
 assert_ran runner-failed gate yes
 run_case gate-inconclusive 1 STUB_GATE_EXIT=3

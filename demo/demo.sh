@@ -667,7 +667,8 @@ cmd_scenario() {
     local slo_anchor
     slo_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind slo_status \
         --service fraud-detect --core-url "$CORE_URL" \
-        --timeout 30 --interval 2 2>/dev/null) || true
+        --timeout 30 --interval 2 2>/dev/null) \
+        || step_failed "step 4: no fraud-detect slo_status in 30s"
     if [[ -n "$slo_anchor" ]]; then
         eval "$slo_anchor"
         clog "$C_OBSERVE" "observe" "latest slo_status in chain: $ASSESSMENT_ID"
@@ -791,7 +792,8 @@ cmd_scenario() {
     local gate_anchor
     gate_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind deploy_gate \
         --service payment-api --core-url "$CORE_URL" \
-        --timeout 15 --interval 1 2>/dev/null) || true
+        --timeout 15 --interval 1 2>/dev/null) \
+        || step_failed "step 7: the gate's deploy_gate assessment not in core after 15s"
     if [[ -n "$gate_anchor" ]]; then
         eval "$gate_anchor"
         clog "$C_OBSERVE" "observe" "deploy_gate assessment: $ASSESSMENT_ID"
