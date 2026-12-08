@@ -13,8 +13,8 @@
 #      WORKSPACE_ROOT to the parent dir.
 #   3. WORKSPACE_ROOT contains the four sibling component dirs that
 #      cmd_start_preflight requires (nthlayer-core/-workers/-bench/-common).
-#      In CI these can be empty placeholders — the test asserts shape,
-#      not contents.
+#      In CI workers, bench and common are empty placeholders (the test
+#      asserts shape, not contents); core is a sparse checkout Test 4 reads.
 #   4. Every core start command (demo/demo.sh, test/_three_tier_lib.sh)
 #      invokes a console script nthlayer-core DECLARES and a subcommand its
 #      CLI defines [opensrm-dww5]. Both run uv against core's own project,
@@ -132,8 +132,8 @@ PY
 else
     core_scripts=""
     core_subcommands=""
-    source_desc="(core not checked out)"
-    core_read_hint="needs pyproject.toml and src/nthlayer_core/cli.py"
+    source_desc="declared by core (not checked out)"
+    core_read_hint="$CORE_DIR/pyproject.toml is missing; CI sparse-checks-out it and src/nthlayer_core/cli.py"
 fi
 
 if [[ -n "$core_scripts" && -n "$core_subcommands" ]]; then
