@@ -23,7 +23,9 @@ set -euo pipefail
 # test/test_demo_paths.sh (opensrm-oey5) can source them in isolation.
 # Defines: DEMO_DIR, FRONTDOOR_ROOT, WORKSPACE_ROOT.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_paths.sh"
-SITE_DIR="${SITE_DIR:-/Users/robfox/Documents/GitHub/nthlayer-site}"
+# The browser demo's site checkout, a sibling like the component repos;
+# SITE_DIR overrides it [opensrm-ya7a].
+SITE_DIR="${SITE_DIR:-$WORKSPACE_ROOT/nthlayer-site}"
 TEST_DIR="$FRONTDOOR_ROOT/test"
 OUTPUT_DIR="$FRONTDOOR_ROOT/demo-output"
 

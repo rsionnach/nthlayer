@@ -299,6 +299,15 @@ else
 fi
 
 echo
+echo "=== Test 7: SITE_DIR defaults to the workspace sibling, overridable [opensrm-ya7a] ==="
+# It used to default to one machine's absolute path, so everywhere else the
+# browser demo skipped with only a warning. demo.sh is sourceable [opensrm-8lnu].
+t7_default="$(unset SITE_DIR; source "$FRONTDOOR/demo/demo.sh" && printf '%s' "$SITE_DIR")" || t7_default="<sourcing demo.sh failed>"
+assert_eq "$t7_default" "$(cd "$FRONTDOOR/.." && pwd)/nthlayer-site" "SITE_DIR defaults to nthlayer-site beside the front door"
+t7_override="$(SITE_DIR=/srv/elsewhere/site; export SITE_DIR; source "$FRONTDOOR/demo/demo.sh" && printf '%s' "$SITE_DIR")" || t7_override="<sourcing demo.sh failed>"
+assert_eq "$t7_override" "/srv/elsewhere/site" "an exported SITE_DIR overrides the default"
+echo ""
+
 echo "==============================================="
 echo "  Passed: $pass_count"
 echo "  Failed: $fail_count"
