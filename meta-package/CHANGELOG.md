@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v1.0.3...meta-v2.0.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer now installs nthlayer-workers 5, whose measure module sends quality_breach and autonomy_change verdicts in the canonical Verdict.to_dict shape: values move from data.<key> to metadata.custom.<key>, the summary to subject.summary. Anyone reading these verdicts from core by data.<key> must read the new places; see meta-package/README.md and nthlayer-workers' docs/upgrading-5.0.md.
+* pip install nthlayer now installs nthlayer-generate 5, whose AI-gate recording rules read the A1 section 4.5 nthlayer_* series with no fallback to ai_gate_*. Operators must export the new names; see meta-package/README.md and nthlayer-generate's "Upgrading to 5.0.0".
+
+### Features
+
+* meta-package installs nthlayer-generate 5.x (opensrm-omij) ([fc43b3a](https://github.com/rsionnach/nthlayer/commit/fc43b3ab50b926b34fd7608d44cd80853a0bc259))
+* meta-package installs nthlayer-workers 5.x (opensrm-jz03) ([59786fe](https://github.com/rsionnach/nthlayer/commit/59786fe00f5243927f4fb321e096baa69a822a21))
+
+
+### Documentation
+
+* align CLAUDE.md and meta-package README with the new pitch ([bcf3dcf](https://github.com/rsionnach/nthlayer/commit/bcf3dcfd8a9500bd365a372b9870436278520b67))
+* align CLAUDE.md and meta-package README with the new pitch ([28c916c](https://github.com/rsionnach/nthlayer/commit/28c916c343e844a0583a231ca5b47c20f1abe78c))
+* name the RANGE check beside the other failures · opensrm-jz03 ([b104574](https://github.com/rsionnach/nthlayer/commit/b1045744f0836ce879a170ec037873cfca835d17))
+
 ## [1.0.3](https://github.com/rsionnach/nthlayer/compare/meta-vv1.0.2...meta-vv1.0.3) (2026-11-02)
 
 
