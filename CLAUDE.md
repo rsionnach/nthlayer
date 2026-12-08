@@ -318,7 +318,9 @@ examples, generator-specific scripts.
     nthlayer-common[otel]) and the pinned Prometheus evaluating the demo's
     `nthlayer_*` SLI query and alert rules, on PRs (opensrm-s4ui).
   - `demo-paths.yml` — `cmd_start` path-resolution regression test
-    (opensrm-oey5).
+    (opensrm-oey5), plus demo.sh's core start commands checked against
+    core main's declared scripts and subcommands via a sparse checkout
+    (opensrm-92z3.1); push/PR and nightly (opensrm-7bmn).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
   - `release.yml` — meta-package release to PyPI (triggered on
