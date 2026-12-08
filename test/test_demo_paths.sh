@@ -19,10 +19,10 @@
 #      invokes a console script nthlayer-core DECLARES and a subcommand its
 #      CLI defines [opensrm-dww5]. Both run uv against core's own project,
 #      so a script name core does not declare fails only at boot, behind
-#      docker. Read from ../nthlayer-core when it is checked out, so the
-#      expectation traces to core rather than to the scripts under test; CI
-#      stubs the sibling as an empty dir, where the names pinned by the
-#      dww5 decision (`nthlayer-core serve`) are used instead, announced.
+#      docker. Read from ../nthlayer-core, so the expectation traces to
+#      core rather than to the scripts under test; CI sparse-checks-out
+#      core's pyproject.toml and cli.py for it [opensrm-92z3.1]. Core
+#      missing is a FAIL: there is no pinned fallback.
 #
 #   5. scenario-runner.py declares every non-stdlib import in its PEP 723
 #      block, and demo.sh starts it through uv, which provides them
@@ -30,8 +30,8 @@
 #   6. demo.sh notices a runner that exited before step 3 (demo/_scenario.sh)
 #      instead of waiting out the breach timeout [opensrm-6qcb].
 #
-# No Docker. Test 4 needs a Python with tomllib (3.11+) only when
-# ../nthlayer-core is checked out; Test 5 needs uv (the first run fetches
+# No Docker. Test 4 needs ../nthlayer-core and a Python with tomllib (3.11+,
+# or uv to fetch one); Test 5 needs uv (the first run fetches
 # pyyaml into uv's cache).
 
 set -euo pipefail
@@ -128,17 +128,15 @@ PY
 )"
     source_desc="declared by $CORE_DIR"
 else
-    echo "  NOTE: $CORE_DIR/pyproject.toml absent (CI placeholder) — checking"
-    echo "        against the dww5-pinned names 'nthlayer-core' / 'serve'"
-    core_scripts="nthlayer-core"
-    core_subcommands="serve"
-    source_desc="pinned by opensrm-dww5"
+    core_scripts=""
+    core_subcommands=""
+    source_desc="(core not checked out)"
 fi
 
 if [[ -n "$core_scripts" && -n "$core_subcommands" ]]; then
     pass "core scripts [$(tr '\n' ' ' <<<"$core_scripts" | sed 's/ $//')] and subcommands [$(tr '\n' ' ' <<<"$core_subcommands" | sed 's/ $//')] read ($source_desc)"
 else
-    fail "could not read core's scripts/subcommands from $CORE_DIR"
+    fail "could not read core's scripts/subcommands from $CORE_DIR (needs pyproject.toml and src/nthlayer_core/cli.py)"
 fi
 
 for f in demo/demo.sh test/_three_tier_lib.sh; do
