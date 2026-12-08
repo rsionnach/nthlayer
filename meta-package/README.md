@@ -18,7 +18,7 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 4.x, bench 1.x, generate 5.x). A new
+current major version (core 4.x, workers 5.x, bench 1.x, generate 5.x). A new
 major of any tier needs a new meta-package release.
 
 ## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
@@ -41,6 +41,24 @@ rules read no data.
 The old-to-new table is in the
 [nthlayer-generate README](https://github.com/rsionnach/nthlayer-generate#readme),
 section "Upgrading to 5.0.0: judgment rules read the `nthlayer_*` series".
+
+## ⚠️ Upgrading to 2.0.0: workers 5 sends measure's verdicts in the canonical shape
+
+`pip install nthlayer` also installs nthlayer-workers 5.x. Measure's
+`quality_breach` and `autonomy_change` verdicts are now the one verdict shape
+every producer sends (`nthlayer_common.verdicts.Verdict.to_dict`): the values
+that sat under a top-level `data` key move to `metadata.custom.<key>`, and the
+human summary to `subject.summary`.
+
+- Core, bench and the workers' own respond and learn read the new shape;
+  nothing to change if you only run the tiers.
+- **If you read these verdicts from core yourself by `data.<key>`, read
+  `metadata.custom.<key>` and `subject.summary`**, falling back to `data` for
+  verdicts written before the upgrade.
+- Not ready? Pin `nthlayer<2`, which keeps workers 4.x (and generate 4.x).
+
+The full table is nthlayer-workers'
+[Upgrading to nthlayer-workers 5.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-5.0.md).
 
 ## When to install the meta-package vs. individual components
 

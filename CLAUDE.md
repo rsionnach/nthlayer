@@ -280,7 +280,8 @@ examples, generator-specific scripts.
     `test/test_three_tier_refs.py`, on the runner's Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
-    release is outside its range [opensrm-z1kq].
+    release is outside its range [opensrm-z1kq], or a range spans more
+    than one major [opensrm-jz03].
 - `demo/` — runnable cascading-failure scenario, `demo.sh`
   orchestrator, example OpenSRM specifications.
 - `.github/workflows/`:
