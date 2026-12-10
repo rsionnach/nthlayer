@@ -145,9 +145,15 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
         "chg-db-staging", "db", breach_at - timedelta(minutes=3),
         environment="staging")))
 
+    # The breach's SLO fields sit in metadata.custom, where measure writes
+    # them (nthlayer-workers measure/verdict_shape.py, slo_breach_verdict).
     await _ok(core.submit_verdict({
         "id": "vrd-checkout-breach", "type": "quality_breach", "service": "checkout",
         "created_at": breach_at.isoformat(), "parent_ids": [],
+        "metadata": {"custom": {
+            "slo_name": "checkout-decision-accuracy", "severity": "high",
+            "target": 95.0, "current_value": 88.5,
+        }},
     }))
 
     # The breach is a trigger, so its window closes in this one cycle; the
@@ -188,3 +194,7 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     assert "db v9.1 schema migration" in lines[0]
     for absent in ("chg-search-7", "chg-db-old", "chg-db-after", "chg-db-staging"):
         assert absent not in user
+    # The breached SLO reaches the prompt through the snapshot's breaches
+    # (opensrm-pf17.1).
+    assert "- Breached SLO: checkout-decision-accuracy" in user, user
+    assert "- Current value: 88.5 (target: 95.0)" in user, user

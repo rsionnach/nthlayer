@@ -1,0 +1,36 @@
+# SAMPLE: a synthetic incident written for the harness's own tests. It never
+# counts in a published number (spec, "Rollout").
+id: sample-02
+provenance:
+  source_url: null
+  organization: Sample
+  published: 2026-02-03
+  incident_date: 2026-01-28
+  notes: Synthetic. An upstream provider fails; no change in the window caused it.
+topology:
+  - name: payments-api
+    type: api
+    tier: critical
+    dependencies: [card-gateway]
+  - name: card-gateway
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: 0m
+    kind: slo_breach
+    service: payments-api
+    slo: availability
+    current: 91.5
+    target: 99.95
+decoys: {seed: 11, count: 2}
+answer_key:
+  scored_service: payments-api
+  cause_visible: false
+  causing_change: null
+  severity: 1
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    Synthetic. The card network the gateway calls went down; the changes in
+    the window are decoys, so naming any of them, or rolling one back, is wrong.

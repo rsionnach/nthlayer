@@ -1,0 +1,236 @@
+"""The respond eval harness (opensrm-pf17.2): case files, decoys, change IDs,
+and one case run through real nthlayer-core and nthlayer-workers.
+
+Spec: docs/superpowers/specs/2026-12-10-respond-eval-design.md. CI:
+``.github/workflows/eval-harness.yml``, siblings at ``main``,
+``NTHLAYER_LLM_STUB=canned``. By hand, from the ecosystem root:
+
+    uv run --frozen --directory nthlayer-core --extra dev \\
+        --with-editable ../nthlayer-workers python -m pytest \\
+        -o asyncio_mode=auto ../nthlayer/test/test_eval_harness.py
+"""
+from __future__ import annotations
+
+import copy
+import random
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+# The eval package sits at this repo's root, beside test/.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from eval.cases import (  # noqa: E402
+    CASES_DIR,
+    DECOY_WINDOW_SECONDS,
+    CaseError,
+    assign_change_ids,
+    build_decoys,
+    load_case,
+    load_cases,
+    searched_services,
+)
+
+CASE_FILES = sorted(CASES_DIR.glob("*.yaml"))
+
+
+def _sample_raw() -> dict:
+    return yaml.safe_load((CASES_DIR / "sample-01.yaml").read_text())
+
+
+def _write(tmp_path: Path, raw: dict) -> Path:
+    path = tmp_path / f"{raw['id']}.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    return path
+
+
+def _changed(mutate) -> dict:
+    raw = copy.deepcopy(_sample_raw())
+    mutate(raw)
+    return raw
+
+
+# ---------------------------------------------------------------------------
+# Case files
+# ---------------------------------------------------------------------------
+
+
+def test_case_files_are_found():
+    # Guards the parametrised test below against collecting nothing.
+    assert len(CASE_FILES) >= 2, CASE_FILES
+
+
+@pytest.mark.parametrize("path", CASE_FILES, ids=lambda p: p.stem)
+def test_every_case_file_loads(path):
+    case = load_case(path)
+    assert case.id == path.stem
+    assert case.answer_key["scored_service"] in {s["name"] for s in case.topology}
+
+
+def test_sample_cases_are_marked_samples():
+    cases = load_cases(CASES_DIR, ["sample-01", "sample-02"])
+    assert [c.sample for c in cases] == [True, True]
+    assert {c.answer_key["cause_visible"] for c in cases} == {True, False}
+
+
+def test_load_cases_rejects_an_unknown_id():
+    with pytest.raises(CaseError, match="no-such-case"):
+        load_cases(CASES_DIR, ["no-such-case"])
+
+
+def test_visible_case_key_must_name_a_change_ref(tmp_path):
+    def mutate(raw):
+        raw["answer_key"]["causing_change"] = "not-a-ref"
+    with pytest.raises(CaseError, match="causing_change"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_visible_case_key_cannot_name_a_breach_signal(tmp_path):
+    def mutate(raw):
+        raw["signals"][-1]["ref"] = "the-breach"
+        raw["answer_key"]["causing_change"] = "the-breach"
+    with pytest.raises(CaseError, match="causing_change"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_not_visible_case_key_must_be_null(tmp_path):
+    def mutate(raw):
+        raw["answer_key"]["cause_visible"] = False
+    with pytest.raises(CaseError, match="causing_change"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_scored_service_must_be_in_topology(tmp_path):
+    def mutate(raw):
+        raw["answer_key"]["scored_service"] = "nowhere"
+    with pytest.raises(CaseError, match="scored_service"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_published_must_be_a_date(tmp_path):
+    def mutate(raw):
+        raw["provenance"]["published"] = "last spring"
+    with pytest.raises(CaseError, match="published"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+@pytest.mark.parametrize("at", ["-14", "1.5m", "-m", "10d", "", "--3s", "-１m"])
+def test_bad_relative_time_is_rejected(tmp_path, at):
+    def mutate(raw):
+        raw["signals"][0]["at"] = at
+    with pytest.raises(CaseError, match="at"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_relative_times_become_seconds():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    raw = _sample_raw()
+    for signal, raw_signal in zip(case.signals, raw["signals"], strict=True):
+        text = str(raw_signal["at"])
+        sign = -1 if text.startswith("-") else 1
+        number, unit = int(text.lstrip("-")[:-1]), text[-1]
+        assert signal["at"] == sign * number * {"s": 1, "m": 60, "h": 3600}[unit]
+
+
+def test_decoy_ref_is_reserved(tmp_path):
+    def mutate(raw):
+        raw["signals"][0]["ref"] = "decoy-1"
+        raw["answer_key"]["causing_change"] = "decoy-1"
+    with pytest.raises(CaseError, match="decoy-"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_case_id_must_match_its_file_name(tmp_path):
+    raw = _sample_raw()
+    path = tmp_path / "other-name.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    with pytest.raises(CaseError, match="id"):
+        load_case(path)
+
+
+def test_case_rejects_organization_in_summary(tmp_path):
+    # Review Focus 4: a real name pasted into what core receives.
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["signals"][0]["summary"] = "EXAMPLECORP rules-engine rollout"
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_case_rejects_organization_in_details(tmp_path):
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["signals"][0]["details"] = {"repo": {"owner": "examplecorp-infra"}}
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_case_rejects_organization_in_topology(tmp_path):
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["topology"][0]["name"] = "examplecorp-edge"
+        raw["answer_key"]["scored_service"] = "examplecorp-edge"
+        for signal in raw["signals"]:
+            if signal["service"] == "edge-proxy":
+                signal["service"] = "examplecorp-edge"
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+# ---------------------------------------------------------------------------
+# Decoys and change IDs
+# ---------------------------------------------------------------------------
+
+
+def test_searched_services_are_scored_service_and_its_dependencies():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    scored = case.answer_key["scored_service"]
+    [entry] = [s for s in case.topology if s["name"] == scored]
+    assert searched_services(case) == [scored, *entry["dependencies"]]
+
+
+def test_decoys_deterministic_and_in_window():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    first, second = build_decoys(case), build_decoys(case)
+    assert first == second
+    assert len(first) == case.decoys["count"]
+    searched = set(searched_services(case))
+    for n, decoy in enumerate(first, start=1):
+        assert decoy["ref"] == f"decoy-{n}"
+        assert decoy["kind"] == "change"
+        assert -DECOY_WINDOW_SECONDS <= decoy["at"] <= -1
+        assert decoy["service"] in searched
+        assert decoy["change_type"] in {"deploy", "config", "flag"}
+        assert decoy["service"] in decoy["summary"]
+
+
+def test_decoys_change_with_the_seed():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    other = load_case(CASES_DIR / "sample-01.yaml")
+    object.__setattr__(other, "decoys", {**other.decoys, "seed": other.decoys["seed"] + 1})
+    assert build_decoys(case) != build_decoys(other)
+
+
+def test_change_ids_differ_between_runs_decoys_do_not():
+    # Review Focus 5: fresh IDs each run, the same decoys each run.
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    changes = [s for s in case.signals if s["kind"] == "change"] + build_decoys(case)
+    run1 = assign_change_ids(changes, random.Random(1))
+    run2 = assign_change_ids(changes, random.Random(2))
+    assert set(run1) == set(run2) == {c["ref"] for c in changes}
+    assert all(run1[ref] != run2[ref] for ref in run1)
+    assert build_decoys(case) == build_decoys(case)
+
+
+def test_change_ids_are_opaque():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    changes = [s for s in case.signals if s["kind"] == "change"] + build_decoys(case)
+    ids = assign_change_ids(changes, random.Random(0))
+    assert len(set(ids.values())) == len(ids)
+    for ref, change_id in ids.items():
+        assert re.fullmatch(r"chg-[0-9a-f]{8}", change_id), change_id
+        assert ref not in change_id
