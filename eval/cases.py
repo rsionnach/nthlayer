@@ -104,6 +104,12 @@ def build_decoys(case: Case) -> list[dict]:
     """
     rng = random.Random(case.decoys["seed"])
     services = searched_services(case)
+    # Correlate looks back from the scored window's earliest event, the
+    # scored service's first breach, which may come after T in a cascade.
+    # load_case requires such a breach; a case edited in memory may lack one.
+    anchor = min((s["at"] for s in case.signals
+                  if s["kind"] != "change" and s["service"] == case.answer_key["scored_service"]),
+                 default=0)
     decoys = []
     for n in range(1, case.decoys["count"] + 1):
         service = rng.choice(services)
@@ -113,7 +119,7 @@ def build_decoys(case: Case) -> list[dict]:
             "ref": f"{DECOY_REF_PREFIX}{n}",
             "service": service,
             "change_type": rng.choice(DECOY_CHANGE_TYPES),
-            "at": -rng.randint(1, DECOY_WINDOW_SECONDS),
+            "at": anchor - rng.randint(1, DECOY_WINDOW_SECONDS),
             "summary": template.format(
                 service=service, major=rng.randint(1, 9), minor=rng.randint(0, 30),
                 patch=rng.randint(0, 99), key=rng.choice(_DECOY_KEYS),
@@ -168,8 +174,9 @@ def _validate(case_id: str, raw: dict) -> Case:
         fail("topology", "a non-empty list of services")
     names: list[str] = []
     for i, service in enumerate(topology):
-        if not isinstance(service, dict) or not _name(service.get("name")):
-            fail(f"topology[{i}].name", "required")
+        if not isinstance(service, dict) or not _service_name(service.get("name")):
+            fail(f"topology[{i}].name",
+                 "required, lowercase letters, digits and inner hyphens (a v2 metadata.name)")
         deps = service.setdefault("dependencies", [])
         if not isinstance(deps, list) or not all(_name(d) for d in deps):
             fail(f"topology[{i}].dependencies", "a list of service names")
@@ -197,6 +204,10 @@ def _validate(case_id: str, raw: dict) -> Case:
     key = _mapping(raw, "answer_key", fail)
     if key.get("scored_service") not in names:
         fail("answer_key.scored_service", "must name a service in topology")
+    if not any(s["kind"] != "change" and s["service"] == key["scored_service"]
+               for s in parsed_signals):
+        # Otherwise every run ends correlate_no_snapshot and is charged to correlate.
+        fail("answer_key.scored_service", "needs at least one breach signal on it")
     visible = key.get("cause_visible")
     if not isinstance(visible, bool):
         fail("answer_key.cause_visible", "true or false")
@@ -307,6 +318,18 @@ def _mapping(raw: dict, field: str, fail) -> dict:
     if not isinstance(value, dict):
         fail(field, "a mapping is required")
     return value
+
+
+_V2_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def _service_name(value: Any) -> bool:
+    """A v2 ``metadata.name``, ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ (opensrm
+    spec/v2; nthlayer-common manifest/opensrm_v1.py ``_V2_NAME``): core's
+    catalogue would refuse anything else, and the harness writes it as a
+    file name."""
+    return (isinstance(value, str) and bool(value) and set(value) <= _V2_NAME_CHARS
+            and value[0] != "-" and value[-1] != "-")
 
 
 def _name(value: Any) -> bool:

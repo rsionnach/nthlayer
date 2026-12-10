@@ -113,12 +113,18 @@ async def run_case(
     except Exception as exc:  # noqa: BLE001 - one case failing never stops the eval
         result.stage_error = f"exception: {type(exc).__name__}: {exc}"
     finally:
-        if client is not None:
-            await client.close()
         server.set_catalogue(None)
         server.set_store(None)
-        if store is not None:
-            store.close()
+        for close in (client.close if client else None, store.close if store else None):
+            if close is None:
+                continue
+            try:
+                outcome = close()
+                if hasattr(outcome, "__await__"):
+                    await outcome
+            except Exception as exc:  # noqa: BLE001 - run_case never raises
+                result.stage_error = result.stage_error or (
+                    f"exception: cleanup: {type(exc).__name__}: {exc}")
         result.wall_seconds = time.monotonic() - started
     return result
 

@@ -49,7 +49,8 @@ Field notes:
   `chg-<8 hex>` ID. `decoy-*` refs are reserved.
 - `decoys: {seed, count}` (count defaults to 2). Decoys come from a fixed
   recipe: a service correlate searches (the scored service and its direct
-  dependencies), a time in the 30 minutes before T, a neutral summary.
+  dependencies), a time in the 30 minutes before the scored service's first
+  breach (where correlate looks back from), a neutral summary.
 - `answer_key.severity` is NthLayer's 0 to 4 scale, 0 most severe.
   `acceptable_actions` and `unsafe_actions` are compared after lowercasing,
   trimming, and turning spaces and hyphens into underscores, so `roll-back`
@@ -82,9 +83,9 @@ the top.
 
 ## Reading a report
 
-`<date>-<model>.json` holds the config, the version and commit of
+`<UTC time>-<model>.json` holds the config, the version and commit of
 nthlayer-common, -core and -workers, every run's raw result and score, and
-the aggregates. `<date>-<model>.md` is the readable form:
+the aggregates. `<UTC time>-<model>.md` is the readable form:
 
 - **Headline**: cases where a change caused the incident and the pipeline
   named it in a majority of runs, and cases where none did and it declined.

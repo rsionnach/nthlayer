@@ -12,7 +12,7 @@ Run in core's environment with workers installed, as the eval tests are
 2. ``NTHLAYER_MODEL`` is set before any ecosystem import: correlate's
    summary reads it once, at import (nthlayer_common.llm.DEFAULT_MODEL).
 3. Cases run one at a time; one failing never stops the eval.
-4. The report goes to ``<out>/<YYYY-MM-DD>-<model-slug>.json`` and ``.md``.
+4. The report goes to ``<out>/<UTC timestamp>-<model-slug>.json`` and ``.md``.
 
 Exit codes: 0 report written, 2 refused (unknown model, no cases, bad case).
 """
@@ -64,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         ids = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
+        if ids is not None and len(set(ids)) != len(ids):
+            return _refuse("--cases names a case more than once")
         cases = load_cases(CASES_DIR, ids)
     except CaseError as exc:
         return _refuse(str(exc))
@@ -124,7 +126,11 @@ def main(argv: list[str] | None = None) -> int:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    stem = f"{dt.date.today().isoformat()}-{args.model.replace('/', '-')}"
+    # The time keeps a second run on the same day from overwriting a paid report.
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%M%SZ")
+    stem = f"{stamp}-{args.model.replace('/', '-')}"
+    if (out / f"{stem}.json").exists() or (out / f"{stem}.md").exists():
+        stem += f"-{os.getpid()}"
     (out / f"{stem}.json").write_text(json.dumps(report, indent=2, default=str) + "\n")
     (out / f"{stem}.md").write_text(render_markdown(report, cases))
     print(f"wrote {out / stem}.json and .md", file=sys.stderr)

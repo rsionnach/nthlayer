@@ -202,6 +202,44 @@ def test_searched_services_are_scored_service_and_its_dependencies():
     assert searched_services(case) == [scored, *entry["dependencies"]]
 
 
+def test_scored_service_needs_a_breach(tmp_path):
+    # Every breach on another service: no window would ever open for the
+    # scored one, and each run would be charged to correlate.
+    def mutate(raw):
+        for s in raw["signals"]:
+            if s["kind"] != "change":
+                s["service"] = "rules-engine"
+    with pytest.raises(CaseError, match="needs at least one breach"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+# v2 metadata.name: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ (opensrm spec/v2).
+@pytest.mark.parametrize("name", ["rules/engine", "Rules-engine", "-rules", "rules-", "rules_engine",
+                                  "rules.engine", ""])
+def test_topology_name_must_be_a_v2_name(tmp_path, name):
+    def mutate(raw):
+        raw["topology"][1]["name"] = name
+        for s in raw["signals"]:
+            if s["service"] == "rules-engine":
+                s["service"] = name
+    with pytest.raises(CaseError, match=r"topology\[1\]\.name"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_decoys_precede_the_scored_service_first_breach():
+    # A cascade: the dependency breaches at T, the scored service 20 min later.
+    # Correlate looks back 30 min from the scored service's own first breach.
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    signals = [
+        {**s, "at": 1200} if s["kind"] == "slo_breach" else s for s in case.signals
+    ] + [{"kind": "slo_breach", "service": "rules-engine", "slo": "availability",
+          "at": 0, "current": 90.0, "target": 99.9}]
+    case = dataclasses.replace(case, signals=signals,
+                               decoys={**case.decoys, "count": 20})
+    for decoy in build_decoys(case):
+        assert 1200 - DECOY_WINDOW_SECONDS <= decoy["at"] <= 1199, decoy
+
+
 def test_decoys_deterministic_and_in_window():
     case = load_case(CASES_DIR / "sample-01.yaml")
     first, second = build_decoys(case), build_decoys(case)
@@ -320,6 +358,30 @@ async def test_signals_after_t_still_produce_a_snapshot(stub, tmp_path):
     }
 
 
+async def test_every_decoy_reaches_the_snapshot_in_a_cascade(stub, tmp_path):
+    case = _case("sample-01")
+    signals = [
+        {**s, "at": 1200} if s["kind"] == "slo_breach" else {**s, "at": s["at"] + 1200}
+        for s in case.signals
+    ] + [{"kind": "slo_breach", "service": "rules-engine", "slo": "availability",
+          "at": 0, "current": 90.0, "target": 99.9}]
+    case = dataclasses.replace(case, signals=signals, decoys={**case.decoys, "count": 6})
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error is None, result.stage_error
+    candidates = {c["id"] for c in result.snapshot["data"]["change_candidates"]}
+    assert set(result.change_ids.values()) <= candidates
+
+
+async def test_cleanup_failure_is_captured_not_raised(stub, tmp_path, monkeypatch):
+    from nthlayer_core.store import Store
+
+    def broken_close(self):
+        raise OSError("disk gone")
+    monkeypatch.setattr(Store, "close", broken_close)
+    result = await run_case(_case("sample-01"), 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error == "exception: cleanup: OSError: disk gone"
+
+
 async def test_change_ids_are_fresh_each_run(stub, tmp_path):
     case = _case("sample-01")
     first = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path / "a")
@@ -430,6 +492,15 @@ def test_end_to_end_on_stub_writes_full_report(tmp_path):
     markdown = md_path.read_text()
     assert "**Headline:**" in markdown
     assert "sample-01" in markdown
+
+
+def test_repeated_case_id_is_refused(tmp_path):
+    out = tmp_path / "reports"
+    proc = _run_eval(["--runs", "1", "--include-samples", "--cases", "sample-01,sample-01"], out,
+                     {"NTHLAYER_LLM_STUB": "canned"})
+    assert proc.returncode == 2, proc.stderr
+    assert "more than once" in proc.stderr
+    assert not out.exists() or not any(out.iterdir())
 
 
 def test_samples_are_skipped_without_the_flag(tmp_path):
