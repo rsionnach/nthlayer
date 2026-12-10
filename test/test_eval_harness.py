@@ -14,9 +14,12 @@ from __future__ import annotations
 import copy
 import dataclasses
 import datetime as dt
+import json
+import os
 import random
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -360,3 +363,62 @@ async def test_exception_is_captured_not_raised(stub, tmp_path):
     result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
     assert result.stage_error.startswith("exception: "), result.stage_error
     assert result.incident is None
+
+
+# ---------------------------------------------------------------------------
+# run_eval.py: the CLI and its report
+# ---------------------------------------------------------------------------
+
+RUN_EVAL = REPO_ROOT / "eval" / "run_eval.py"
+REPORT_KEYS = {"config", "versions", "cases", "aggregate", "tokens"}
+
+
+def _run_eval(args, out, env_extra=None):
+    env = {k: v for k, v in os.environ.items() if k != "NTHLAYER_LLM_STUB"}
+    env.update(env_extra or {})
+    return subprocess.run(
+        [sys.executable, str(RUN_EVAL), "--out", str(out), *args],
+        capture_output=True, text=True, env=env, timeout=600,
+    )
+
+
+def test_unknown_model_exits_before_any_run(tmp_path):
+    out = tmp_path / "reports"
+    proc = _run_eval(["--model", "no-such-model", "--runs", "1"], out)
+    assert proc.returncode == 2, proc.stderr
+    assert "no-such-model" in proc.stderr
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_end_to_end_on_stub_writes_full_report(tmp_path):
+    out = tmp_path / "reports"
+    proc = _run_eval(["--runs", "1", "--include-samples"], out,
+                     {"NTHLAYER_LLM_STUB": "canned"})
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    [json_path] = list(out.glob("*.json"))
+    [md_path] = list(out.glob("*.md"))
+    assert json_path.stem == md_path.stem
+    report = json.loads(json_path.read_text())
+    assert set(report) == REPORT_KEYS
+    assert report["config"]["llm_stub"] is True
+    assert report["config"]["runs"] == 1
+    assert {c["case_id"] for c in report["cases"]} == {"sample-01", "sample-02"}
+    for case in report["cases"]:
+        [run] = case["runs"]
+        assert run["result"]["stage_error"] is None, run["result"]["stage_error"]
+        assert set(run["score"]) >= {"cause", "severity", "action", "unsafe", "incomplete"}
+    for package in ("nthlayer-common", "nthlayer-core", "nthlayer-workers"):
+        assert report["versions"][package]["version"], package
+    assert report["aggregate"]["excluded_samples"] == ["sample-01", "sample-02"]
+    markdown = md_path.read_text()
+    assert "**Headline:**" in markdown
+    assert "sample-01" in markdown
+
+
+def test_samples_are_skipped_without_the_flag(tmp_path):
+    out = tmp_path / "reports"
+    proc = _run_eval(["--runs", "1", "--cases", "sample-01"], out,
+                     {"NTHLAYER_LLM_STUB": "canned"})
+    assert proc.returncode == 2, proc.stderr
+    assert "sample" in proc.stderr
+    assert not out.exists() or not any(out.iterdir())

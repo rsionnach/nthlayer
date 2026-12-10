@@ -282,13 +282,23 @@ examples, generator-specific scripts.
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
     than one major [opensrm-jz03].
+- `eval/` — the respond eval (opensrm-pf17): incident cases from public
+  postmortems (`cases/`, two synthetic `sample-*` cases that never count),
+  `harness.py` (one case once through real core and workers in one
+  process), `grade.py` (scores from the pipeline's structured results),
+  `run_eval.py` (all cases N times to a JSON and Markdown report in
+  `reports/`), and `models.yaml` (model to training cutoff; a model missing
+  there stops a run before any paid call). An operator tool, never imported
+  by a component. Spec:
+  `docs/superpowers/specs/2026-12-10-respond-eval-design.md`; how to run:
+  `eval/README.md`.
 - `demo/` — runnable cascading-failure scenario, `demo.sh`
   orchestrator, example OpenSRM specifications.
 - `.github/workflows/`:
   - `docs.yml` — docs site build + GitHub Pages deploy.
   - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
-    (opensrm-u5dw.1); the `test_eco_doctor.sh` regression suite
+    (opensrm-u5dw.1) and `eval/` (opensrm-pf17.2); the `test_eco_doctor.sh` regression suite
     (opensrm-8hn3); `test/test_r5_baseline.py` (opensrm-6kqs.1);
     `test/test_r5_corpus.py` (opensrm-6kqs.2);
     `test/test_r5_findings.py` (opensrm-6kqs.3);
@@ -361,6 +371,11 @@ examples, generator-specific scripts.
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
     test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
+  - `eval-harness.yml` — `test/test_eval_harness.py` and
+    `test/test_eval_grade.py`: the respond eval's case files, harness,
+    grader and `run_eval.py`, on the canned LLM stub, core and workers in
+    one process, siblings at `main`; nightly, and on PRs/pushes touching
+    `eval/`, the tests or the workflow (opensrm-pf17.2).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.

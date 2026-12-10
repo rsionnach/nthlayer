@@ -73,6 +73,17 @@ cross-reference.
   skew allowance and one in another environment are not. No Docker. CI:
   `.github/workflows/change-ingestion-seam.yml`, siblings at `main`
   (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
+  It also asserts the breach's SLO, value and target reach the prompt
+  (opensrm-pf17.1).
+- `test/test_eval_harness.py` and `test/test_eval_grade.py` — the respond
+  eval (opensrm-pf17.2, `eval/README.md`): case-file validation, decoys and
+  change IDs; the sample cases run through the real core app and workers'
+  real correlate and respond modules, every agent included, in one process;
+  no provenance value in any core table afterwards; `eval/run_eval.py` end
+  to end; and one grader test per scoring rule. On the canned LLM stub, so
+  no model is called. No Docker. CI: `.github/workflows/eval-harness.yml`,
+  siblings at `main` (nightly, and PRs touching `eval/`, the tests or the
+  workflow).
 - `test/test_three_tier_content.py` — the content options of
   `three_tier_assertions.py`'s `wait-*` commands, heartbeat health and the
   bench case check, against the real core app in one process
@@ -161,13 +172,13 @@ cross-reference.
 
 ## Lint
 
-Every Python file under `test/`, `demo/` and `scripts/` is linted by
+Every Python file under `test/`, `demo/`, `scripts/` and `eval/` is linted by
 the `python-lint` job in `.github/workflows/ci.yml` using the ecosystem
 ruff floor (`py311`, `line-length=100`, the same `select` set as
 `nthlayer-common`). Local invocation:
 
 ```bash
-uvx ruff@0.15.15 check test/ demo/ scripts/
+uvx ruff@0.15.15 check test/ demo/ scripts/ eval/
 ```
 
 ## `demo/demo.sh` — `cmd_start` guard sequence

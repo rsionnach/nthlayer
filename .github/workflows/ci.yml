@@ -11,7 +11,7 @@ name: CI
 #
 # What CI does for the front-door now:
 #   - shell-syntax (this workflow): bash -n on every demo/ and test/ shell script.
-#   - python-lint  (this workflow): ruff check on test/, demo/ and scripts/ (opensrm-u5dw.1).
+#   - python-lint  (this workflow): ruff check on test/, demo/, scripts/ (opensrm-u5dw.1) and eval/ (opensrm-pf17.2).
 #   - .github/workflows/error-budget-seam.yml: generate's error-budget rules vs
 #     measure's queries over real manifests (opensrm-h0at); nightly + PR.
 #   - .github/workflows/demo-specs.yml: demo/specs load through the published
@@ -68,8 +68,8 @@ jobs:
       - name: install uv
         uses: astral-sh/setup-uv@v6
 
-      - name: ruff check on test/, demo/ and scripts/ helpers
-        run: uvx ruff@0.15.15 check test/ demo/ scripts/
+      - name: ruff check on test/, demo/, scripts/ and eval/
+        run: uvx ruff@0.15.15 check test/ demo/ scripts/ eval/
 
       # eco-doctor's own regression test (opensrm-8hn3). Builds synthetic git
       # fixtures in a temp dir — no network, no Docker, a few seconds. Runs here
