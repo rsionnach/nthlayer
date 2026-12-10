@@ -1,0 +1,176 @@
+"""Change ingestion through real nthlayer-core and real nthlayer-workers, in one
+process (opensrm-l6qh.4).
+
+A deploy is posted to core's ``POST /changes``, a quality breach to
+``POST /verdicts``. Workers' correlate module, polling that same core over its
+real ``CoreAPIClient``, closes the breach's window and attaches the deploy to
+the correlation snapshot it writes back. Respond opens an incident from that
+snapshot as core returns it, and the investigation agent's prompt names the
+deploy. Each repo's own suite mocks the other side of this seam (workers mocks
+``CoreAPIClient``); this is the one place the two meet.
+
+The breached service's manifest is a v2 ``ServiceManifest`` naming its
+dependency the way the spec does, ``service: "component:default/db"``
+(opensrm/spec/v2/examples/services/worker.yaml). Core serves that as a bare
+``name`` and correlate reads the name, so a change on ``db`` is found as a
+dependency of ``checkout``.
+
+Three things are checked as well as the found change, so the test cannot pass
+by attaching everything: an unrelated service's deploy in the window is left
+out, a ``db`` deploy older than the lookback is left out, and a ``db`` deploy
+in another environment is left out.
+
+CI: ``.github/workflows/change-ingestion-seam.yml``, siblings at ``main``. By
+hand, from the ecosystem root (``--frozen`` keeps core's uv.lock as it is):
+
+    uv run --frozen --directory nthlayer-core --extra dev \\
+        --with-editable ../nthlayer-workers python -m pytest \\
+        -o asyncio_mode=auto ../nthlayer/test/test_change_ingestion_seam.py
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from httpx import ASGITransport
+from nthlayer_common.api_client import CoreAPIClient
+from nthlayer_common.changes import ChangeEvent, change_to_dict
+from nthlayer_common.cloudevents import wrap_change
+from nthlayer_common.verdicts import MemoryStore
+from nthlayer_core import server
+from nthlayer_core.catalogue import ManifestCatalogue
+from nthlayer_core.store import Store
+from nthlayer_workers.correlate.worker import CorrelateSessionModule
+from nthlayer_workers.respond.agents.investigation import InvestigationAgent
+from nthlayer_workers.respond.config import RespondConfig
+from nthlayer_workers.respond.worker_helpers import open_from_snapshot
+
+CORE_URL = "http://core-in-process"
+LOOKBACK_SECONDS = 1800.0
+
+# The breached service, and its dependency as a v2 manifest names it.
+CHECKOUT_MANIFEST = """\
+apiVersion: opensrm.nthlayer.io/v2
+kind: ServiceManifest
+metadata:
+  name: checkout
+  namespace: default
+  labels:
+    tier: critical
+spec:
+  owner:
+    group: "group:default/orders"
+  service:
+    name: checkout
+    type: api
+  dependencies:
+    - service: "component:default/db"
+      expected_availability: 0.999
+"""
+
+
+class _InProcessClient(CoreAPIClient):
+    """CoreAPIClient, with its HTTP client pointed at core's ASGI app."""
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                transport=ASGITransport(app=server.app), base_url=self.base_url,
+            )
+        return self._client
+
+
+@pytest.fixture
+def core(tmp_path: Path, monkeypatch):
+    """A real core Store and manifest catalogue behind the real app."""
+    # The snapshot's NL summary goes through structured_call; the canned
+    # stub answers it without any HTTP request.
+    monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "checkout.yaml").write_text(CHECKOUT_MANIFEST)
+    catalogue = ManifestCatalogue(specs)
+    catalogue.load()
+    store = Store(str(tmp_path / "core.db"))
+    server.set_store(store)
+    server.set_catalogue(catalogue)
+    yield _InProcessClient(base_url=CORE_URL)
+    server.set_catalogue(None)
+    server.set_store(None)
+    store.close()
+
+
+async def _ok(result_coro):
+    result = await result_coro
+    assert result.ok, (result.status_code, result.error, result.detail)
+    return result
+
+
+def _change(change_id: str, service: str, occurred_at: datetime, **kw) -> dict:
+    return change_to_dict(ChangeEvent(
+        id=change_id, service=service, change_type="deploy",
+        occurred_at=occurred_at, **kw,
+    ))
+
+
+async def test_breach_after_deploy_reaches_investigation_prompt(core):
+    breach_at = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=5)
+
+    # The cause: a db deploy four minutes before the breach, sent as a
+    # CloudEvent, as an ingester would.
+    await _ok(core.submit_change(wrap_change(
+        _change("chg-db-42", "db", breach_at - timedelta(minutes=4),
+                summary="db v9.1 schema migration"),
+        component="deploy-hook",
+    )))
+    # In the window, but on a service checkout does not depend on.
+    await _ok(core.submit_change(
+        _change("chg-search-7", "search", breach_at - timedelta(minutes=2))))
+    # On the dependency, but older than the lookback.
+    await _ok(core.submit_change(_change(
+        "chg-db-old", "db", breach_at - timedelta(seconds=LOOKBACK_SECONDS + 60))))
+    # On the dependency and in the window, but in another environment.
+    await _ok(core.submit_change(_change(
+        "chg-db-staging", "db", breach_at - timedelta(minutes=3),
+        environment="staging")))
+
+    await _ok(core.submit_verdict({
+        "id": "vrd-checkout-breach", "type": "quality_breach", "service": "checkout",
+        "created_at": breach_at.isoformat(), "parent_ids": [],
+    }))
+
+    correlate = CorrelateSessionModule(
+        client=core, gap_seconds=0.0, change_lookback_seconds=LOOKBACK_SECONDS,
+    )
+    await correlate.process_cycle()
+
+    snapshots = (await _ok(core.get_assessments(kind="correlation_snapshot"))).data
+    assert len(snapshots) == 1, snapshots
+    snapshot = snapshots[0]
+    data = snapshot["data"]
+    assert data["parent_ids"] == ["vrd-checkout-breach"]
+    assert data["change_lookup"]["status"] == "ok", data["change_lookup"]
+    candidates = data["change_candidates"]
+    assert [c["id"] for c in candidates] == ["chg-db-42"], candidates
+    found = candidates[0]
+    assert found["service"] == "db"
+    assert found["dependency_of"] == "checkout"
+    assert found["same_service"] is False
+    assert found["seconds_before_anchor"] == 240.0
+
+    context = open_from_snapshot(snapshot, RespondConfig())
+    agent = InvestigationAgent(
+        model="test-model", max_tokens=200, verdict_store=MemoryStore(),
+        config={"root_cause_threshold": 0.7},
+    )
+    _system, user = agent.build_prompt(context)
+    lines = [line for line in user.splitlines() if "id=chg-db-42" in line]
+    assert len(lines) == 1, user
+    assert "service=db" in lines[0]
+    assert "4m before breach" in lines[0]
+    assert "dependency of checkout" in lines[0]
+    assert "db v9.1 schema migration" in lines[0]
+    for absent in ("chg-search-7", "chg-db-old", "chg-db-staging"):
+        assert absent not in user
