@@ -43,8 +43,9 @@ from nthlayer_workers.respond.worker import RespondModule
 from eval.cases import Case, assign_change_ids, build_decoys
 
 CORE_URL = "http://core-in-process"
-# T is this far in the past, as in the seam test, so correlate's wall-clock
-# window logic sees a breach that has already happened.
+# The case's LATEST signal is this far in the past, as the seam test's breach
+# is: correlate closes a window on a gap measured from its last event, so a
+# signal in the future would hold the window open and no snapshot would come.
 T_OFFSET_SECONDS = 5
 MAX_CORRELATE_CYCLES = 5
 MAX_RESPOND_CYCLES = 10
@@ -125,7 +126,9 @@ async def run_case(
 async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
                  rng: random.Random, result: RunResult) -> None:
     scored = case.answer_key["scored_service"]
-    t = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=T_OFFSET_SECONDS)
+    # T is the first breach; a case may place signals after it (positive ``at``).
+    latest = max([0, *(s["at"] for s in case.signals)])
+    t = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=latest + T_OFFSET_SECONDS)
 
     changes = [s for s in case.signals if s["kind"] == "change"] + build_decoys(case)
     result.change_ids = assign_change_ids(changes, rng)

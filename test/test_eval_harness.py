@@ -305,6 +305,21 @@ async def test_quality_breach_signal_opens_an_ai_gate_incident(stub, tmp_path):
     assert context["evaluation"]["slo_name"] == "availability"
 
 
+async def test_signals_after_t_still_produce_a_snapshot(stub, tmp_path):
+    # T is the first breach, so a real case has later signals: a second
+    # breach and a change after T. All must land in the past for correlate.
+    case = _case("sample-01")
+    [breach] = [s for s in case.signals if s["kind"] == "slo_breach"]
+    signals = [*case.signals, {**breach, "at": 120, "slo": "latency"},
+               {**case.signals[0], "ref": "late", "at": 60}]
+    case = dataclasses.replace(case, signals=signals)
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error is None, result.stage_error
+    assert result.change_ids["cause"] in {
+        c["id"] for c in result.snapshot["data"]["change_candidates"]
+    }
+
+
 async def test_change_ids_are_fresh_each_run(stub, tmp_path):
     case = _case("sample-01")
     first = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path / "a")
