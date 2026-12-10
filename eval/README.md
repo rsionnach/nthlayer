@@ -19,7 +19,7 @@ Spec (the contract for everything here):
 | `grade.py` | scores a run (`grade_run`) and a set of runs (`aggregate`) |
 | `run_eval.py` | the CLI: every case N times, one JSON and one Markdown report |
 | `models.yaml` | model id to training cutoff, with its source |
-| `reports/` | reports Rob publishes are committed here |
+| `reports/` | the default output; gitignored, so a published report is added with `git add -f` |
 
 ## Writing a case
 
@@ -61,7 +61,7 @@ Field notes:
 ## Running
 
 From the ecosystem root, in core's environment with workers installed (the
-same environment CI uses):
+environment CI uses; `--frozen` here keeps a local run on core's lockfile):
 
 ```bash
 # The tests, on the canned stub (no model is called):
@@ -97,5 +97,6 @@ the aggregates. `<UTC time>-<model>.md` is the readable form:
   model cannot have seen; under 5 cases it is marked too small to compare.
 - **Where visible causes were missed**: correlate (the cause never reached
   the agents) or the agent (it was in front of them).
-- **Incomplete runs**: an agent did not return; such a run fails every score
+- **Incomplete runs**: the pipeline did not finish (a stage error such as
+  `correlate_no_snapshot`, or an agent did not return); such a run fails every score
   that needs the missing result instead of passing as a decline.

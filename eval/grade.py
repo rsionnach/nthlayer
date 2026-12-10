@@ -95,7 +95,7 @@ def grade_run(case: Case, result) -> RunScore:
     return RunScore(
         cause=cause, severity=severity, action=action, unsafe=unsafe,
         incomplete=incomplete, in_hypotheses=in_hypotheses,
-        stage=_stage(visible, cause, cause_id, result) if visible and not cause else None,
+        stage=_stage(cause_id, result) if visible and not cause else None,
         unmatched_action=unmatched,
     )
 
@@ -138,7 +138,7 @@ def score_dict(score: RunScore) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _stage(visible: bool, cause: bool, cause_id: str | None, result) -> str | None:
+def _stage(cause_id: str | None, result) -> str | None:
     """Which stage missed a visible cause: correlate when the cause never
     reached the snapshot's candidates (or no snapshot was made), else the
     agent. A run that failed before deciding, with the cause in front of it,

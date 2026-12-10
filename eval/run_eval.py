@@ -171,7 +171,8 @@ def render_markdown(report: dict, cases) -> str:
         f"| Action acceptable | {_pct(rates['action'])} |",
         f"| Cause anywhere in the hypotheses (diagnostic) | {_pct(rates['in_hypotheses'])} |",
         "", f"Unsafe actions proposed: {agg['unsafe_runs']} runs. "
-        f"Incomplete runs (an agent did not return): {agg['incomplete_runs']}.",
+        f"Incomplete runs (the pipeline did not finish: a stage error, or an agent "
+        f"did not return): {agg['incomplete_runs']}.",
         "", "## Where visible causes were missed", "",
         f"Correlate (the cause never reached the agents): {agg['stage_attribution']['correlate']} runs. "
         f"Agent (the cause was in front of it): {agg['stage_attribution']['agent']} runs.",

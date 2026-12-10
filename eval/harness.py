@@ -40,7 +40,7 @@ from nthlayer_workers.respond.config import RespondConfig
 from nthlayer_workers.respond.types import TERMINAL_STATES, IncidentState
 from nthlayer_workers.respond.worker import RespondModule
 
-from eval.cases import Case, assign_change_ids, build_decoys
+from eval.cases import DECOY_WINDOW_SECONDS, Case, assign_change_ids, build_decoys
 
 CORE_URL = "http://core-in-process"
 # The case's LATEST signal is this far in the past, as the seam test's breach
@@ -58,7 +58,8 @@ _SETTLED = TERMINAL_STATES | {IncidentState.AWAITING_APPROVAL}
 class RunConfig:
     model: str
     root_cause_threshold: float = 0.7
-    lookback_seconds: float = 1800.0
+    # Decoys are drawn inside this window, so the two must stay one value.
+    lookback_seconds: float = float(DECOY_WINDOW_SECONDS)
     skew_seconds: float = 60.0
 
 
