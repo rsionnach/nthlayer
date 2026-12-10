@@ -50,8 +50,9 @@ from nthlayer_workers.respond.config import RespondConfig
 from nthlayer_workers.respond.worker_helpers import open_from_snapshot
 
 CORE_URL = "http://core-in-process"
+# Correlate's change window, [breach - lookback, breach + skew]; the decoys
+# sit just outside it.
 LOOKBACK_SECONDS = 1800.0
-
 SKEW_SECONDS = 60.0
 
 # The breached service, and its dependency as a v2 manifest names it.
@@ -138,7 +139,8 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     # On the dependency, but later than the breach plus the skew allowance.
     await _ok(core.submit_change(_change(
         "chg-db-after", "db", breach_at + timedelta(seconds=SKEW_SECONDS + 60))))
-    # On the dependency and in the window, but in another environment.
+    # On the dependency and in the window, but in staging: the breach and the
+    # other changes are in the default environment, production.
     await _ok(core.submit_change(_change(
         "chg-db-staging", "db", breach_at - timedelta(minutes=3),
         environment="staging")))
@@ -148,6 +150,8 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
         "created_at": breach_at.isoformat(), "parent_ids": [],
     }))
 
+    # The breach is a trigger, so its window closes in this one cycle; the
+    # zero gap means nothing else holds it open either.
     correlate = CorrelateSessionModule(
         client=core, gap_seconds=0.0, change_lookback_seconds=LOOKBACK_SECONDS,
         change_skew_seconds=SKEW_SECONDS,
