@@ -62,6 +62,17 @@ cross-reference.
   the core binding `ok`. No Docker. CI:
   `.github/workflows/override-binding-smoke.yml`, siblings at `main`
   (nightly, and PRs touching it; opensrm-qgmy).
+- `test/test_change_ingestion_seam.py` — the change-ingestion seam
+  (opensrm-l6qh.4): a deploy and a quality breach posted to the real core
+  app, workers' real correlate module run against it, and respond's
+  investigation prompt built from the snapshot core returns, in one
+  process over an ASGI transport. Asserts the deploy on the breached
+  service's dependency is attached (`change_lookup.status` `ok`,
+  `dependency_of` the breached service) and named in the prompt, and that
+  an unrelated service's deploy, one older than the lookback, one after the
+  skew allowance and one in another environment are not. No Docker. CI:
+  `.github/workflows/change-ingestion-seam.yml`, siblings at `main`
+  (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_three_tier_content.py` — the content options of
   `three_tier_assertions.py`'s `wait-*` commands, heartbeat health and the
   bench case check, against the real core app in one process

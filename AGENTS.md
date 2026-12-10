@@ -100,6 +100,8 @@ commands are in the workflow that runs each and in
 - `test/test_otel_collector.py` (`otel-collector.yml`): needs Docker.
 - `test/test_jmy18_smoke.py` (`override-binding-smoke.yml`): needs the
   `nthlayer-core` and `nthlayer-override-adapter` checkouts.
+- `test/test_change_ingestion_seam.py` (`change-ingestion-seam.yml`): needs
+  the `nthlayer-core` and `nthlayer-workers` checkouts.
 - `test/integration-three-tier.sh`, `test/integration-thresholds.sh`,
   `test/e2e-test.sh` (`integration-three-tier.yml`): boot the three tiers
   from sibling checkouts.

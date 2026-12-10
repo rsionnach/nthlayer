@@ -1,0 +1,87 @@
+# Change-ingestion seam (opensrm-l6qh.4).
+#
+# test/test_change_ingestion_seam.py posts a deploy and a quality breach to
+# the real nthlayer-core app, runs nthlayer-workers' correlate module against
+# it, and checks that the deploy reaches the correlation snapshot and, through
+# respond, the investigation agent's prompt. Core and workers run in one
+# process (ASGI transport, no network, no Docker). Each repo's own suite
+# mocks the other side of this seam; this is where the two meet.
+#
+# Workspace layout (the local sibling layout, as in override-binding-smoke.yml):
+#   <workspace>/nthlayer/          — this repo (the test)
+#   <workspace>/nthlayer-common/   — core's and workers' path source
+#   <workspace>/nthlayer-core/     — the environment the test runs in
+#   <workspace>/nthlayer-workers/  — installed editable into it
+#
+# Siblings are checked out at `main`: an early warning on the seam as it
+# stands, not a published combination. Nightly as well as on PRs, because
+# what breaks it lands in core, workers or common, not here.
+#
+# Security note: no untrusted event input reaches a shell command.
+
+name: change-ingestion-seam
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "50 4 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - test/test_change_ingestion_seam.py
+      - pyproject.toml
+      - .github/workflows/change-ingestion-seam.yml
+  push:
+    branches: [main]
+    paths:
+      - test/test_change_ingestion_seam.py
+      - pyproject.toml
+      - .github/workflows/change-ingestion-seam.yml
+
+permissions:
+  contents: read
+
+jobs:
+  change-ingestion-seam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout front-door (the test lives here)
+        uses: actions/checkout@v4
+        with:
+          path: nthlayer
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+
+      - name: Checkout nthlayer-workers
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # Core's own environment (its uv.lock, common from ../nthlayer-common),
+      # with its dev extra for the locked pytest and pytest-asyncio, and
+      # workers from its sibling checkout. -rs and --strict-markers keep a
+      # skip or a stray marker visible.
+      - name: Run the change-ingestion seam test
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          --with-editable ../nthlayer-workers
+          python -m pytest -rs --strict-markers -o asyncio_mode=auto
+          ../nthlayer/test/test_change_ingestion_seam.py

@@ -356,6 +356,11 @@ examples, generator-specific scripts.
   - `override-binding-smoke.yml` — `test/test_jmy18_smoke.py`, the real
     override-adapter against the real core app in one process, siblings at
     `main`; nightly, and on PRs/pushes touching the test (opensrm-qgmy).
+  - `change-ingestion-seam.yml` — `test/test_change_ingestion_seam.py`: a
+    deploy posted to the real core app reaches workers' correlation
+    snapshot and respond's investigation prompt, core and workers in one
+    process, siblings at `main`; nightly, and on PRs/pushes touching the
+    test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.
