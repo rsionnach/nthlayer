@@ -43,6 +43,8 @@ from eval.cases import (  # noqa: E402
 from eval.harness import RunConfig, run_case  # noqa: E402
 
 CASE_FILES = sorted(CASES_DIR.glob("*.yaml"))
+# A glob that finds nothing would collect zero parametrised tests, silently.
+assert len(CASE_FILES) >= 2, f"expected the two sample cases in {CASES_DIR}"
 
 
 def _sample_raw() -> dict:
