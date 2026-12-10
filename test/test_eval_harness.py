@@ -261,6 +261,16 @@ def test_case_rejects_organization_in_topology(tmp_path):
         load_case(_write(tmp_path, _changed(mutate)))
 
 
+def test_case_rejects_organization_only_in_topology(tmp_path):
+    # The topology alone reaches core as manifests (spec "Case file": tier is
+    # a topology field); no signal carries the name here.
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["topology"][1]["tier"] = "examplecorp-critical"
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
 # ---------------------------------------------------------------------------
 # Decoys and change IDs
 # ---------------------------------------------------------------------------
