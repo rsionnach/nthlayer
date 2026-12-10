@@ -12,8 +12,11 @@ Spec: docs/superpowers/specs/2026-12-10-respond-eval-design.md. CI:
 from __future__ import annotations
 
 import copy
+import dataclasses
+import datetime as dt
 import random
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -34,6 +37,7 @@ from eval.cases import (  # noqa: E402
     load_cases,
     searched_services,
 )
+from eval.harness import RunConfig, run_case  # noqa: E402
 
 CASE_FILES = sorted(CASES_DIR.glob("*.yaml"))
 
@@ -234,3 +238,125 @@ def test_change_ids_are_opaque():
     for ref, change_id in ids.items():
         assert re.fullmatch(r"chg-[0-9a-f]{8}", change_id), change_id
         assert ref not in change_id
+
+
+# ---------------------------------------------------------------------------
+# One run through real core and workers (canned LLM stub)
+# ---------------------------------------------------------------------------
+
+
+
+@pytest.fixture
+def stub(monkeypatch):
+    # Every agent call and correlate's summary answer from the canned stub,
+    # with no HTTP request (nthlayer_common.llm_stub).
+    monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+
+
+def _case(case_id: str):
+    return load_case(CASES_DIR / f"{case_id}.yaml")
+
+
+async def test_run_sample_case_produces_snapshot_and_incident(stub, tmp_path):
+    case = _case("sample-01")
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+
+    assert result.stage_error is None, result.stage_error
+    assert result.case_id == "sample-01"
+    assert result.run_index == 0
+    assert set(result.change_ids) == {"cause", "decoy-1", "decoy-2"}
+    candidates = result.snapshot["data"]["change_candidates"]
+    assert candidates, result.snapshot["data"]
+    assert {c["id"] for c in candidates} <= set(result.change_ids.values())
+    assert result.change_ids["cause"] in {c["id"] for c in candidates}
+    incident = result.incident
+    assert incident["service"] == case.answer_key["scored_service"]
+    for step in ("triage", "investigation", "remediation"):
+        assert incident[step], step
+    assert result.wall_seconds > 0
+
+
+async def test_breach_details_reach_triage_prompt(stub, tmp_path):
+    case = _case("sample-01")
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    [breach] = [s for s in case.signals if s["kind"] == "slo_breach"]
+    evaluation = result.incident["metadata"]["service_context"]["evaluation"]
+    assert evaluation["slo_name"] == breach["slo"]
+    assert evaluation["current_value"] == breach["current"]
+    assert evaluation["target"] == breach["target"]
+
+
+async def test_quality_breach_signal_opens_an_ai_gate_incident(stub, tmp_path):
+    case = _case("sample-01")
+    signals = [
+        s if s["kind"] != "slo_breach" else {**s, "kind": "quality_breach"}
+        for s in case.signals
+    ]
+    case = dataclasses.replace(case, signals=signals)
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error is None, result.stage_error
+    context = result.incident["metadata"]["service_context"]
+    assert context["is_ai_gate"] is True
+    assert context["evaluation"]["slo_name"] == "availability"
+
+
+async def test_change_ids_are_fresh_each_run(stub, tmp_path):
+    case = _case("sample-01")
+    first = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path / "a")
+    second = await run_case(case, 1, RunConfig(model="stub-model"), tmp_path / "b")
+    assert all(first.change_ids[r] != second.change_ids[r] for r in first.change_ids)
+
+
+async def test_provenance_never_reaches_core(stub, tmp_path):
+    case = _case("sample-01")
+    provenance = {
+        **case.provenance,
+        "organization": "Leakcheck Org",
+        "source_url": "https://example.invalid/postmortem/leak-7731",
+        "notes": "leak-marker-notes-5520",
+        # Dates no run timestamp can share.
+        "published": dt.date(1999, 3, 7),
+        "incident_date": dt.date(1999, 3, 1),
+    }
+    case = dataclasses.replace(case, provenance=provenance)
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error is None, result.stage_error
+
+    needles = [str(v) for v in provenance.values() if v is not None]
+    assert len(needles) == 5, needles  # organization, url, notes, two dates
+    rows = 0
+    with sqlite3.connect(tmp_path / "core.db") as db:
+        tables = [r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")]
+        assert "changes" in tables and "verdicts" in tables, tables
+        for table in tables:
+            for row in db.execute(f'SELECT * FROM "{table}"'):
+                rows += 1
+                text = " ".join(str(col) for col in row)
+                for needle in needles:
+                    assert needle not in text, (table, needle)
+    assert rows > 0
+
+
+async def test_no_snapshot_for_the_scored_service_is_a_stage_error(stub, tmp_path):
+    case = _case("sample-01")
+    # The only breach is on the dependency, so no window opens for the
+    # scored service.
+    signals = [
+        {**s, "service": "rules-engine"} if s["kind"] == "slo_breach" else s
+        for s in case.signals
+    ]
+    case = dataclasses.replace(case, signals=signals)
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error == "correlate_no_snapshot"
+    assert result.incident is None
+
+
+async def test_exception_is_captured_not_raised(stub, tmp_path):
+    case = _case("sample-01")
+    # Core's catalogue refuses a service type OpenSRM v2 does not define.
+    topology = [{**s, "type": "mainframe"} for s in case.topology]
+    case = dataclasses.replace(case, topology=topology)
+    result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error.startswith("exception: "), result.stage_error
+    assert result.incident is None

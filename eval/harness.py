@@ -1,0 +1,264 @@
+"""Run one eval case once through the real NthLayer pipeline (opensrm-pf17.2).
+
+Real nthlayer-core (its Starlette app over ``ASGITransport``, a fresh
+``Store`` and ``ManifestCatalogue``) and real nthlayer-workers modules
+(``CorrelateSessionModule``, ``RespondModule``) in one process, as
+``test/test_change_ingestion_seam.py`` sets them up, then on through respond's
+whole agent pipeline. Spec: "One run".
+
+The harness sends core only what the pipeline would see in production:
+topology as manifests, changes, and breaches. A case's ``provenance`` and its
+signals' ``ref`` handles never leave this process.
+
+The model is the caller's choice: ``RunConfig.model`` goes to respond, and
+correlate's summary reads ``NTHLAYER_MODEL`` at import, so ``run_eval.py``
+sets that before importing this module.
+"""
+from __future__ import annotations
+
+import json
+import random
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+from httpx import ASGITransport
+from nthlayer_common.api_client import CoreAPIClient
+from nthlayer_common.changes import ChangeEvent, change_to_dict
+from nthlayer_common.cloudevents import wrap_assessment, wrap_change
+from nthlayer_core import server
+from nthlayer_core.catalogue import ManifestCatalogue
+from nthlayer_core.store import Store
+from nthlayer_workers.correlate.worker import CorrelateSessionModule
+from nthlayer_workers.measure.verdict_shape import slo_breach_verdict
+from nthlayer_workers.respond.config import RespondConfig
+from nthlayer_workers.respond.types import TERMINAL_STATES, IncidentState
+from nthlayer_workers.respond.worker import RespondModule
+
+from eval.cases import Case, assign_change_ids, build_decoys
+
+CORE_URL = "http://core-in-process"
+# T is this far in the past, as in the seam test, so correlate's wall-clock
+# window logic sees a breach that has already happened.
+T_OFFSET_SECONDS = 5
+MAX_CORRELATE_CYCLES = 5
+MAX_RESPOND_CYCLES = 10
+# Respond stops driving an incident here; worker mode forces approval on
+# every proposed action, so this is where a finished pipeline rests.
+_SETTLED = TERMINAL_STATES | {IncidentState.AWAITING_APPROVAL}
+
+
+@dataclass
+class RunConfig:
+    model: str
+    root_cause_threshold: float = 0.7
+    lookback_seconds: float = 1800.0
+    skew_seconds: float = 60.0
+
+
+@dataclass
+class RunResult:
+    case_id: str
+    run_index: int
+    change_ids: dict[str, str] = field(default_factory=dict)  # ref -> change id
+    snapshot: dict | None = None
+    incident: dict | None = None  # scored_service's incident, as get_state() holds it
+    other_incidents: list[dict] = field(default_factory=list)
+    stage_error: str | None = None
+    wall_seconds: float = 0.0
+
+
+class _InProcessClient(CoreAPIClient):
+    """CoreAPIClient, with its HTTP client pointed at core's ASGI app."""
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                transport=ASGITransport(app=server.app), base_url=self.base_url,
+            )
+        return self._client
+
+
+async def run_case(
+    case: Case,
+    run_index: int,
+    config: RunConfig,
+    workdir: Path,
+    *,
+    rng: random.Random | None = None,
+) -> RunResult:
+    """Run ``case`` once. Never raises: a failure is ``stage_error``.
+
+    ``rng`` draws the change IDs; omitted, they are fresh from the OS.
+    """
+    started = time.monotonic()
+    result = RunResult(case_id=case.id, run_index=run_index)
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    store: Store | None = None
+    client: _InProcessClient | None = None
+    try:
+        catalogue = _catalogue(case, workdir / "specs")
+        store = Store(str(workdir / "core.db"))
+        server.set_store(store)
+        server.set_catalogue(catalogue)
+        client = _InProcessClient(base_url=CORE_URL)
+        await _drive(case, config, client, rng or random.Random(uuid.uuid4().int), result)
+    except Exception as exc:  # noqa: BLE001 - one case failing never stops the eval
+        result.stage_error = f"exception: {type(exc).__name__}: {exc}"
+    finally:
+        if client is not None:
+            await client.close()
+        server.set_catalogue(None)
+        server.set_store(None)
+        if store is not None:
+            store.close()
+        result.wall_seconds = time.monotonic() - started
+    return result
+
+
+async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
+                 rng: random.Random, result: RunResult) -> None:
+    scored = case.answer_key["scored_service"]
+    t = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=T_OFFSET_SECONDS)
+
+    changes = [s for s in case.signals if s["kind"] == "change"] + build_decoys(case)
+    result.change_ids = assign_change_ids(changes, rng)
+    for change in changes:
+        await _post_change(client, change, result.change_ids[change["ref"]], t)
+    for signal in case.signals:
+        if signal["kind"] == "slo_breach":
+            await _post_slo_breach(client, signal, t)
+        elif signal["kind"] == "quality_breach":
+            await _post_quality_breach(client, signal, t)
+
+    correlate = CorrelateSessionModule(
+        client=client, gap_seconds=0.0,
+        change_lookback_seconds=config.lookback_seconds,
+        change_skew_seconds=config.skew_seconds,
+    )
+    seen = 0
+    for _ in range(MAX_CORRELATE_CYCLES):
+        await correlate.process_cycle()
+        count = len(await _snapshots(client))
+        if count == seen:
+            break
+        seen = count
+    snapshots = [s for s in await _snapshots(client)
+                 if (s.get("data") or {}).get("domain", {}).get("service") == scored]
+    if not snapshots:
+        result.stage_error = "correlate_no_snapshot"
+        return
+    result.snapshot = snapshots[0]
+
+    respond = RespondModule(client=client, config=RespondConfig(
+        model=config.model, root_cause_threshold=config.root_cause_threshold,
+    ))
+    incidents: dict[str, Any] = {}
+    for _ in range(MAX_RESPOND_CYCLES):
+        await respond.process_cycle()
+        incidents = (await respond.get_state())["incidents"]
+        if incidents and all(i["state"] in _SETTLED for i in incidents.values()):
+            break
+    plain = [_plain(i) for i in incidents.values()]
+    snapshot_id = result.snapshot["id"]
+    scored_incidents = [i for i in plain if snapshot_id in (i.get("trigger_verdict_ids") or [])]
+    if not scored_incidents:
+        result.other_incidents = plain
+        result.stage_error = "respond_no_incident"
+        return
+    result.incident = scored_incidents[0]
+    result.other_incidents = [i for i in plain if i is not result.incident]
+
+
+def _catalogue(case: Case, specs: Path) -> ManifestCatalogue:
+    """Core's catalogue, one v2 ServiceManifest per topology service.
+
+    The catalogue skips a manifest it cannot load with only a warning, so a
+    missing service is raised here: a run on a partial topology would score
+    correlate for a fault in the case file.
+    """
+    specs.mkdir(parents=True, exist_ok=True)
+    for service in case.topology:
+        (specs / f"{service['name']}.yaml").write_text(yaml.safe_dump(_manifest(service), sort_keys=False))
+    catalogue = ManifestCatalogue(specs)
+    loaded = set(catalogue.load())
+    missing = sorted({s["name"] for s in case.topology} - loaded)
+    if missing:
+        raise RuntimeError(f"core did not load the manifests for {', '.join(missing)}")
+    return catalogue
+
+
+def _manifest(service: dict) -> dict:
+    """A v2 ServiceManifest, dependencies named as the spec does
+    (``component:default/<name>``; opensrm/spec/v2/examples/services/worker.yaml)."""
+    spec: dict[str, Any] = {
+        "owner": {"group": "group:default/eval"},
+        "service": {"name": service["name"], "type": service.get("type", "api")},
+    }
+    if service["dependencies"]:
+        spec["dependencies"] = [{"service": f"component:default/{d}"} for d in service["dependencies"]]
+    metadata: dict[str, Any] = {"name": service["name"], "namespace": "default"}
+    if service.get("tier"):
+        metadata["labels"] = {"tier": service["tier"]}
+    return {"apiVersion": "opensrm.nthlayer.io/v2", "kind": "ServiceManifest",
+            "metadata": metadata, "spec": spec}
+
+
+async def _post_change(client: CoreAPIClient, change: dict, change_id: str, t: datetime) -> None:
+    record = change_to_dict(ChangeEvent(
+        id=change_id, service=change["service"], change_type=change["change_type"],
+        occurred_at=t + timedelta(seconds=change["at"]),
+        summary=change.get("summary"), details=change.get("details") or None,
+    ))
+    _require(await client.submit_change(wrap_change(record, component="eval")), "change")
+
+
+async def _post_slo_breach(client: CoreAPIClient, signal: dict, t: datetime) -> None:
+    """A breached ``slo_status`` assessment, in observe's shape
+    (nthlayer-workers observe/slo/collector.py, results_to_assessments)."""
+    data: dict[str, Any] = {"slo_name": signal["slo"], "objective": signal.get("target"),
+                            "status": "EXHAUSTED"}
+    if signal.get("current") is not None:
+        data["current_sli"] = signal["current"]
+    assessment = {
+        "id": f"asm-{uuid.uuid4().hex[:12]}",
+        "created_at": (t + timedelta(seconds=signal["at"])).isoformat(),
+        "kind": "slo_status", "service": signal["service"],
+        "producer": "nthlayer-observe", "data": data,
+    }
+    _require(await client.submit_assessment(wrap_assessment(assessment, component="observe")),
+             "slo_breach")
+
+
+async def _post_quality_breach(client: CoreAPIClient, signal: dict, t: datetime) -> None:
+    """A ``quality_breach`` verdict from measure's own builder."""
+    verdict = slo_breach_verdict(
+        verdict_id=f"vrd-{uuid.uuid4().hex[:12]}", service=signal["service"],
+        slo_name=signal["slo"], slo_key=signal["slo"], severity="high",
+        judgment_type=None, target=signal.get("target"),
+        current_value=signal.get("current"), evaluation_id=None,
+    )
+    verdict["created_at"] = (t + timedelta(seconds=signal["at"])).isoformat()
+    _require(await client.submit_verdict(verdict), "quality_breach")
+
+
+async def _snapshots(client: CoreAPIClient) -> list[dict]:
+    result = await client.get_assessments(kind="correlation_snapshot", limit=1000)
+    _require(result, "snapshot read")
+    return list(result.data or [])
+
+
+def _require(result, what: str) -> None:
+    if not result.ok:
+        raise RuntimeError(f"core refused the {what}: {result.status_code} {result.error}")
+
+
+def _plain(incident: dict) -> dict:
+    """Enums and datetimes as plain JSON values, so results serialise."""
+    return json.loads(json.dumps(incident, default=str))
