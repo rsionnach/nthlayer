@@ -167,3 +167,7 @@ UAT.md
 
 # Local backups created by the auto-memory retirement plan (2026-06-04)
 *.bak
+
+# eval/run_eval.py output: only published reports are committed, with git add -f [opensrm-pf17.2]
+eval/reports/*
+!eval/reports/.gitkeep

@@ -1,0 +1,88 @@
+# Respond eval harness (opensrm-pf17.2).
+#
+# test/test_eval_harness.py checks the case files, decoys and change IDs,
+# runs the sample cases through the real nthlayer-core app and the real
+# nthlayer-workers correlate and respond modules in one process, and runs
+# eval/run_eval.py end to end; test/test_eval_grade.py checks every scoring
+# rule. All on the canned LLM stub: no model is called and nothing is paid
+# for. Paid runs are manual (eval/README.md).
+#
+# Workspace layout (as change-ingestion-seam.yml):
+#   <workspace>/nthlayer/          — this repo (the eval and its tests)
+#   <workspace>/nthlayer-common/   — core's and workers' path source
+#   <workspace>/nthlayer-core/     — the environment the tests run in
+#   <workspace>/nthlayer-workers/  — installed editable into it
+#
+# Siblings at `main`, nightly as well as on PRs, because what breaks the
+# harness lands in core, workers or common, not here.
+#
+# Security note: no untrusted event input reaches a shell command.
+
+name: eval-harness
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "10 5 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - eval/**
+      - test/test_eval_*.py
+      - .github/workflows/eval-harness.yml
+  push:
+    branches: [main]
+    paths:
+      - eval/**
+      - test/test_eval_*.py
+      - .github/workflows/eval-harness.yml
+
+permissions:
+  contents: read
+
+jobs:
+  eval-harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NTHLAYER_LLM_STUB: canned
+    steps:
+      - name: Checkout front-door (the eval lives here)
+        uses: actions/checkout@v4
+        with:
+          path: nthlayer
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+
+      - name: Checkout nthlayer-workers
+        uses: actions/checkout@v4
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # Core's own environment (its uv.lock, common from ../nthlayer-common),
+      # with its dev extra for pytest and pytest-asyncio, and workers from its
+      # sibling checkout. -rs and --strict-markers keep a skip visible.
+      - name: Run the eval harness and grader tests
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          --with-editable ../nthlayer-workers
+          python -m pytest -rs --strict-markers -o asyncio_mode=auto
+          ../nthlayer/test/test_eval_harness.py
+          ../nthlayer/test/test_eval_grade.py

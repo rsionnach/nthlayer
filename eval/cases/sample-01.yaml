@@ -1,0 +1,44 @@
+# SAMPLE: a synthetic incident written for the harness's own tests. It never
+# counts in a published number (spec, "Rollout").
+id: sample-01
+provenance:
+  source_url: null
+  organization: Sample
+  published: 2026-01-15
+  incident_date: 2026-01-10
+  notes: Synthetic. A config push to a dependency breaks the service in front of it.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: [rules-engine]
+  - name: rules-engine
+    type: worker
+    tier: critical
+    dependencies: []
+signals:
+  - at: -14m
+    kind: change
+    service: rules-engine
+    change_type: config
+    summary: "rules-engine ruleset r-2291 rollout"
+    details: {ruleset: r-2291}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: availability
+    current: 82.0
+    target: 99.9
+decoys: {seed: 7, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: [scale_up]
+  rationale: >-
+    Synthetic. The ruleset rollout is the only change that explains a sudden
+    availability drop on the proxy in front of the rules engine; rolling it
+    back is the fix, and more capacity would not help.
