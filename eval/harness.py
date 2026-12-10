@@ -175,14 +175,18 @@ async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
         if incidents and all(i["state"] in _SETTLED for i in incidents.values()):
             break
     plain = [_plain(i) for i in incidents.values()]
-    snapshot_id = result.snapshot["id"]
-    scored_incidents = [i for i in plain if snapshot_id in (i.get("trigger_verdict_ids") or [])]
-    if not scored_incidents:
-        result.other_incidents = plain
+    result.incident, result.other_incidents = scored_incident(plain, result.snapshot["id"])
+    if result.incident is None:
         result.stage_error = "respond_no_incident"
-        return
-    result.incident = scored_incidents[0]
-    result.other_incidents = [i for i in plain if i is not result.incident]
+
+
+def scored_incident(incidents: list[dict], snapshot_id: str) -> tuple[dict | None, list[dict]]:
+    """The incident respond opened from the scored snapshot (its
+    ``trigger_verdict_ids`` name it), and every other incident."""
+    for incident in incidents:
+        if snapshot_id in (incident.get("trigger_verdict_ids") or []):
+            return incident, [i for i in incidents if i is not incident]
+    return None, list(incidents)
 
 
 def _catalogue(case: Case, specs: Path) -> ManifestCatalogue:

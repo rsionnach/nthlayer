@@ -40,7 +40,7 @@ from eval.cases import (  # noqa: E402
     load_cases,
     searched_services,
 )
-from eval.harness import RunConfig, run_case  # noqa: E402
+from eval.harness import RunConfig, run_case, scored_incident  # noqa: E402
 
 CASE_FILES = sorted(CASES_DIR.glob("*.yaml"))
 # A glob that finds nothing would collect zero parametrised tests, silently.
@@ -135,6 +135,46 @@ def test_bad_relative_time_is_rejected(tmp_path, at):
         load_case(_write(tmp_path, _changed(mutate)))
 
 
+def _second_change(raw):
+    raw["signals"].insert(1, {**raw["signals"][0], "ref": "cause"})
+
+
+def _drop_seed(raw):
+    del raw["decoys"]["seed"]
+
+
+# One negative fixture per case-file rule. Each rule is the spec's ("Case
+# file", docs/superpowers/specs/2026-12-10-respond-eval-design.md): severity
+# is NthLayer's 0-4 scale and rationale is required (lines 120-126);
+# change_type is one of the decoy recipe's (deploy, config, flag; "Decoys");
+# a breach's current/target are values, decoys need a seed; refs are the
+# author's handles, so two changes cannot share one, and topology names are
+# services.
+@pytest.mark.parametrize(("field", "mutate"), [
+    ("answer_key.severity", lambda r: r["answer_key"].update(severity=5)),
+    ("answer_key.severity", lambda r: r["answer_key"].update(severity=-1)),
+    ("answer_key.severity", lambda r: r["answer_key"].update(severity=True)),
+    ("answer_key.rationale", lambda r: r["answer_key"].update(rationale="  ")),
+    ("signals", _second_change),
+    ("topology", lambda r: r["topology"].append(dict(r["topology"][1]))),
+    ("signals[0].change_type", lambda r: r["signals"][0].update(change_type="reboot")),
+    ("decoys.seed", _drop_seed),
+    ("decoys.count", lambda r: r["decoys"].update(count=-1)),
+    ("signals[1].current", lambda r: r["signals"][1].update(current="82%")),
+    ("signals[1].target", lambda r: r["signals"][1].update(target=True)),
+    ("provenance.incident_date", lambda r: r["provenance"].update(incident_date="last week")),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_case_rule_is_enforced(tmp_path, field, mutate):
+    with pytest.raises(CaseError) as err:
+        load_case(_write(tmp_path, _changed(mutate)))
+    assert err.value.field == field, err.value
+
+
+def test_hours_are_a_time_unit(tmp_path):
+    raw = _changed(lambda r: r["signals"][0].update(at="-2h"))
+    assert load_case(_write(tmp_path, raw)).signals[0]["at"] == -7200
+
+
 def test_relative_times_become_seconds():
     case = load_case(CASES_DIR / "sample-01.yaml")
     raw = _sample_raw()
@@ -176,6 +216,23 @@ def test_case_rejects_organization_in_details(tmp_path):
         raw["signals"][0]["details"] = {"repo": {"owner": "examplecorp-infra"}}
     with pytest.raises(CaseError, match="organization"):
         load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_case_rejects_organization_in_a_details_key(tmp_path):
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["signals"][0]["details"] = {"examplecorp_build": 7}
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_organization_in_a_ref_is_allowed(tmp_path):
+    # A ref is the author's handle and never reaches core.
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["signals"][0]["ref"] = "examplecorp-push"
+        raw["answer_key"]["causing_change"] = "examplecorp-push"
+    assert load_case(_write(tmp_path, _changed(mutate))).id == "sample-01"
 
 
 def test_case_rejects_organization_in_topology(tmp_path):
@@ -253,6 +310,12 @@ def test_decoys_deterministic_and_in_window():
         assert decoy["service"] in searched
         assert decoy["change_type"] in {"deploy", "config", "flag"}
         assert decoy["service"] in decoy["summary"]
+
+
+def test_decoys_spread_over_the_searched_services():
+    case = load_case(CASES_DIR / "sample-01.yaml")
+    case = dataclasses.replace(case, decoys={**case.decoys, "count": 20})
+    assert {d["service"] for d in build_decoys(case)} == set(searched_services(case))
 
 
 def test_decoys_change_with_the_seed():
@@ -340,7 +403,10 @@ async def test_quality_breach_signal_opens_an_ai_gate_incident(stub, tmp_path):
     assert result.stage_error is None, result.stage_error
     context = result.incident["metadata"]["service_context"]
     assert context["is_ai_gate"] is True
-    assert context["evaluation"]["slo_name"] == "availability"
+    [breach] = [s for s in signals if s["kind"] == "quality_breach"]
+    assert context["evaluation"]["slo_name"] == breach["slo"]
+    assert context["evaluation"]["target"] == breach["target"]
+    assert context["evaluation"]["current_value"] == breach["current"]
 
 
 async def test_signals_after_t_still_produce_a_snapshot(stub, tmp_path):
@@ -370,6 +436,35 @@ async def test_every_decoy_reaches_the_snapshot_in_a_cascade(stub, tmp_path):
     assert result.stage_error is None, result.stage_error
     candidates = {c["id"] for c in result.snapshot["data"]["change_candidates"]}
     assert set(result.change_ids.values()) <= candidates
+    # Both services breached, so respond opened two incidents; the graded one
+    # is the scored service's, opened from the scored snapshot.
+    assert result.snapshot["data"]["domain"]["service"] == "edge-proxy"
+    assert result.incident["service"] == "edge-proxy"
+    assert result.snapshot["id"] in result.incident["trigger_verdict_ids"]
+    assert [i["service"] for i in result.other_incidents] == ["rules-engine"]
+
+
+# Incidents as respond's get_state() holds them (workers respond/types.py
+# IncidentContext.trigger_verdict_ids), in either order.
+@pytest.mark.parametrize("scored_first", [True, False])
+def test_scored_incident_is_the_one_opened_from_the_snapshot(scored_first):
+    scored = {"id": "INC-A", "service": "edge-proxy", "trigger_verdict_ids": ["csn-1"]}
+    other = {"id": "INC-B", "service": "rules-engine", "trigger_verdict_ids": ["csn-2"]}
+    incidents = [scored, other] if scored_first else [other, scored]
+    assert scored_incident(incidents, "csn-1") == (scored, [other])
+    assert scored_incident(incidents, "csn-9") == (None, incidents)
+
+
+async def test_no_incident_is_a_stage_error(stub, tmp_path, monkeypatch):
+    from nthlayer_workers.respond.worker import RespondModule
+
+    async def opens_nothing(self):
+        return None
+    monkeypatch.setattr(RespondModule, "process_cycle", opens_nothing)
+    result = await run_case(_case("sample-01"), 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error == "respond_no_incident"
+    assert result.snapshot is not None
+    assert result.incident is None
 
 
 async def test_cleanup_failure_is_captured_not_raised(stub, tmp_path, monkeypatch):

@@ -273,6 +273,50 @@ def test_aggregate_headline_and_counts(visible, not_visible):
     assert report["per_case"]["case-01"]["cause"] == pytest.approx(0.8)
 
 
+def test_aggregate_counts_unsafe_and_unmatched_actions(visible):
+    cases = [_real(visible, "case-01", dt.date(2024, 1, 1))]
+    scores = {"case-01": [
+        _score(True, unsafe=True, action=False),
+        _score(True, unmatched_action="page_the_dba", action=False),
+        _score(True, unmatched_action="page_the_dba", action=False),
+        _score(True, unmatched_action="restart", action=False),
+        _score(True),
+    ]}
+    report = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))
+    assert report["unsafe_runs"] == 1
+    assert report["unmatched_actions"] == {"page_the_dba": 2, "restart": 1}
+
+
+def test_published_on_the_cutoff_day_is_not_after_it(visible):
+    # Spec: "cases whose provenance.published is after the model's cutoff".
+    cases = [_real(visible, "case-01", dt.date(2025, 1, 1)),
+             _real(visible, "case-02", dt.date(2025, 1, 2))]
+    scores = {c.id: [_score(True)] for c in cases}
+    post = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))["post_cutoff"]
+    assert post["n_cases"] == 1
+
+
+def test_half_the_runs_is_not_a_majority(visible):
+    # Spec: "passed in at least 3 of 5 runs"; 2 of 4 is not more than half.
+    cases = [_real(visible, "case-01", dt.date(2024, 1, 1)),
+             _real(visible, "case-02", dt.date(2024, 1, 1))]
+    scores = {"case-01": [_score(True)] * 2 + [_score(False)] * 2,
+              "case-02": [_score(True)] * 3 + [_score(False)] * 2}
+    head = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))["headline"]
+    assert head["visible"]["passed_majority"] == 1
+
+
+def test_bootstrap_interval_is_the_2_5_to_97_5_percentile(visible):
+    # 20 cases, half passing every run, half none: the case mean is 0.5 with
+    # standard error sqrt(0.25/20) = 0.112, so a 95% interval is about
+    # 0.5 +- 0.22. The max of 10,000 resamples is far outside that.
+    cases = [_real(visible, f"case-{i:02d}", dt.date(2024, 1, 1)) for i in range(20)]
+    scores = {c.id: [_score(i % 2 == 0)] for i, c in enumerate(cases)}
+    low, high = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))["headline"]["visible"]["ci95"]
+    assert 0.25 <= low <= 0.35
+    assert 0.65 <= high <= 0.75
+
+
 def test_sample_cases_excluded(visible, not_visible):
     cases, scores = _cases_and_scores(visible, not_visible)
     report = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))
