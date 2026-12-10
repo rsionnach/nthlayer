@@ -172,15 +172,16 @@ def _validate(case_id: str, raw: dict) -> Case:
     topology = raw.get("topology")
     if not isinstance(topology, list) or not topology:
         fail("topology", "a non-empty list of services")
-    names: list[str] = []
-    for i, service in enumerate(topology):
-        if not isinstance(service, dict) or not _service_name(service.get("name")):
+    services: list[dict] = []  # normalised copies; the YAML's own dicts stay as read
+    for i, raw_service in enumerate(topology):
+        if not isinstance(raw_service, dict) or not _service_name(raw_service.get("name")):
             fail(f"topology[{i}].name",
                  "required, lowercase letters, digits and inner hyphens (a v2 metadata.name)")
-        deps = service.setdefault("dependencies", [])
+        deps = raw_service.get("dependencies", [])
         if not isinstance(deps, list) or not all(_name(d) for d in deps):
             fail(f"topology[{i}].dependencies", "a list of service names")
-        names.append(service["name"])
+        services.append({**raw_service, "dependencies": list(deps)})
+    names = [s["name"] for s in services]
     if len(set(names)) != len(names):
         fail("topology", "service names must be unique")
 
@@ -226,12 +227,12 @@ def _validate(case_id: str, raw: dict) -> Case:
     if not isinstance(key.get("rationale"), str) or not key["rationale"].strip():
         fail("answer_key.rationale", "required")
 
-    _check_no_organization(organization, topology, parsed_signals, fail)
+    _check_no_organization(organization, services, parsed_signals, fail)
 
     return Case(
         id=case_id,
         provenance=provenance,
-        topology=topology,
+        topology=services,
         signals=parsed_signals,
         decoys={"seed": decoys["seed"], "count": count},
         answer_key=key,

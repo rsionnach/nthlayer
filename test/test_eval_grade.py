@@ -30,6 +30,7 @@ from eval.grade import (  # noqa: E402
     normalize_action,
 )
 from eval.harness import RunResult  # noqa: E402
+from eval.run_eval import render_markdown  # noqa: E402
 
 CAUSE_ID = "chg-0000c0de"
 DECOY_IDS = {"decoy-1": "chg-0000dec1", "decoy-2": "chg-0000dec2"}
@@ -174,6 +175,23 @@ def test_escalated_run_fails_not_visible_case(not_visible, missing):
     assert score.action is False
 
 
+def test_stage_error_with_a_complete_incident_is_incomplete(visible):
+    # The harness sets this when cleanup fails after respond finished
+    # (eval/harness.py run_case), so every step's result is present.
+    result = _result(visible, _incident(), stage_error="exception: cleanup: OSError: disk gone")
+    score = grade_run(visible, result)
+    assert (score.cause, score.severity, score.action, score.incomplete) == (False, False, False, True)
+
+
+def test_incomplete_run_with_the_cause_in_front_of_it_has_no_stage(visible):
+    # The cause reached the snapshot, but remediation never returned: neither
+    # correlate nor the agent decided wrongly, so it is counted as incomplete.
+    score = grade_run(visible, _result(visible, _incident(remediation=False)))
+    assert score.incomplete is True
+    assert score.cause is False
+    assert score.stage is None
+
+
 def test_stage_error_with_no_incident_fails_everything(not_visible):
     result = _result(not_visible, None, stage_error="exception: RuntimeError: boom")
     score = grade_run(not_visible, result)
@@ -315,6 +333,30 @@ def test_bootstrap_interval_is_the_2_5_to_97_5_percentile(visible):
     low, high = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))["headline"]["visible"]["ci95"]
     assert 0.25 <= low <= 0.35
     assert 0.65 <= high <= 0.75
+
+
+def test_report_cause_tables_show_each_split(visible, not_visible):
+    cases, scores = _cases_and_scores(visible, not_visible)
+    agg = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))
+    rows = [{"case_id": c.id, "sample": c.sample, "cause_visible": c.answer_key["cause_visible"],
+             "runs": [{"score": {"cause": s.cause}} for s in scores[c.id]]} for c in cases]
+    config = {"model": "m", "llm_stub": False, "runs": 5, "root_cause_threshold": 0.7,
+              "lookback_seconds": 1800.0, "generated_at": "t"}
+    markdown = render_markdown({"config": config, "aggregate": agg, "cases": rows}, cases)
+    headline, post = markdown.split("## Published after the model's cutoff")
+    post = post.split("## Other scores")[0]
+
+    def row(section, label):
+        [line] = [ln for ln in section.splitlines() if ln.startswith(f"| {label} |")]
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        return cells[1], cells[2], cells[4]  # n, mean pass rate, passed in a majority
+
+    # Headline: visible cases 01 (4/5) and 02 (2/5); not visible case 03 (3/5).
+    assert row(headline, "Cause visible") == ("2", "60%", "1")
+    assert row(headline, "Cause not visible") == ("1", "60%", "1")
+    # After the 2025-01-01 cutoff: case-02 (visible) and case-03 (not visible).
+    assert row(post, "Cause visible") == ("1", "40%", "0")
+    assert row(post, "Cause not visible") == ("1", "60%", "1")
 
 
 def test_sample_cases_excluded(visible, not_visible):

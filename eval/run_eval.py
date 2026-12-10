@@ -150,19 +150,13 @@ def render_markdown(report: dict, cases) -> str:
         f"{cfg['runs']} runs per case; root cause threshold {cfg['root_cause_threshold']}; "
         f"change lookback {cfg['lookback_seconds']:.0f} s; generated {cfg['generated_at']}.", "",
         "## Cause (headline score)", "",
-        "| Cases | n | Mean pass rate | 95% interval | Passed in a majority of runs |",
-        "|---|---|---|---|---|",
+        *_cause_table(agg["headline"]),
     ]
-    for label, key in (("Cause visible", "visible"), ("Cause not visible", "not_visible")):
-        lines.append(_group_row(label, agg["headline"][key]))
     post = agg["post_cutoff"]
     lines += ["", f"## Published after the model's cutoff ({post['cutoff']})", ""]
     if post["too_small"]:
         lines += [f"n = {post['n_cases']}: too small to compare with the full set.", ""]
-    lines += ["| Cases | n | Mean pass rate | 95% interval | Passed in a majority of runs |",
-              "|---|---|---|---|---|"]
-    for label, key in (("Cause visible", "visible"), ("Cause not visible", "not_visible")):
-        lines.append(_group_row(label, post[key]))
+    lines += _cause_table(post)
     rates = agg["rates"]
     lines += [
         "", "## Other scores", "",
@@ -211,6 +205,17 @@ def _headline(headline: dict, runs: int) -> str:
         f"caused it, and correctly declined to name one in {hidden['passed_majority']} of "
         f"{hidden['n_cases']} cases where none did."
     )
+
+
+def _cause_table(split: dict) -> list[str]:
+    """The cause table for one split (``visible`` and ``not_visible`` groups):
+    the headline's, or the post-cutoff subset's."""
+    return [
+        "| Cases | n | Mean pass rate | 95% interval | Passed in a majority of runs |",
+        "|---|---|---|---|---|",
+        _group_row("Cause visible", split["visible"]),
+        _group_row("Cause not visible", split["not_visible"]),
+    ]
 
 
 def _group_row(label: str, group: dict) -> str:

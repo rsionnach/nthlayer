@@ -193,6 +193,20 @@ def test_decoy_ref_is_reserved(tmp_path):
         load_case(_write(tmp_path, _changed(mutate)))
 
 
+def test_validation_leaves_the_raw_case_untouched():
+    # _validate normalises into copies: a topology entry with no
+    # dependencies gets [] in the Case, never in the YAML it was read from.
+    from eval.cases import _validate
+
+    raw = _sample_raw()
+    del raw["topology"][1]["dependencies"]
+    before = copy.deepcopy(raw)
+    case = _validate("sample-01", raw)
+    assert raw == before
+    assert case.topology[1]["dependencies"] == []
+    assert case.topology[1] is not raw["topology"][1]
+
+
 def test_case_id_must_match_its_file_name(tmp_path):
     raw = _sample_raw()
     path = tmp_path / "other-name.yaml"
@@ -243,6 +257,16 @@ def test_case_rejects_organization_in_topology(tmp_path):
         for signal in raw["signals"]:
             if signal["service"] == "edge-proxy":
                 signal["service"] = "examplecorp-edge"
+    with pytest.raises(CaseError, match="organization"):
+        load_case(_write(tmp_path, _changed(mutate)))
+
+
+def test_case_rejects_organization_only_in_topology(tmp_path):
+    # The topology alone reaches core as manifests (spec "Case file": tier is
+    # a topology field); no signal carries the name here.
+    def mutate(raw):
+        raw["provenance"]["organization"] = "Examplecorp"
+        raw["topology"][1]["tier"] = "examplecorp-critical"
     with pytest.raises(CaseError, match="organization"):
         load_case(_write(tmp_path, _changed(mutate)))
 

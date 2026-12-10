@@ -69,7 +69,7 @@ def grade_run(case: Case, result) -> RunScore:
     """Score one ``eval.harness.RunResult`` against ``case``'s answer key."""
     key = case.answer_key
     incident = result.incident or {}
-    incomplete = result.stage_error is not None or any(not incident.get(s) for s in _STEPS)
+    incomplete = _incomplete(result)
 
     visible = key["cause_visible"]
     cause_id = result.change_ids.get(key["causing_change"]) if visible else None
@@ -149,10 +149,16 @@ def _stage(cause_id: str | None, result) -> str | None:
                   if isinstance(c, dict)}
     if cause_id not in candidates:
         return "correlate"
-    incident = result.incident or {}
-    if result.stage_error is not None or any(not incident.get(s) for s in _STEPS):
+    if _incomplete(result):
         return None
     return "agent"
+
+
+def _incomplete(result) -> bool:
+    """The run did not finish: a stage error, or triage, investigation or
+    remediation missing from the incident."""
+    incident = result.incident or {}
+    return result.stage_error is not None or any(not incident.get(s) for s in _STEPS)
 
 
 def _severity_ok(value, expected: int) -> bool:
