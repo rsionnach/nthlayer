@@ -360,7 +360,7 @@ examples, generator-specific scripts.
     deploy posted to the real core app reaches workers' correlation
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
-    test or the workflow (opensrm-l6qh.4).
+    test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.

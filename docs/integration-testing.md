@@ -69,10 +69,10 @@ cross-reference.
   process over an ASGI transport. Asserts the deploy on the breached
   service's dependency is attached (`change_lookup.status` `ok`,
   `dependency_of` the breached service) and named in the prompt, and that
-  an unrelated service's deploy, one older than the lookback and one in
-  another environment are not. No Docker. CI:
+  an unrelated service's deploy, one older than the lookback, one after the
+  skew allowance and one in another environment are not. No Docker. CI:
   `.github/workflows/change-ingestion-seam.yml`, siblings at `main`
-  (nightly, and PRs touching the test or the workflow).
+  (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_three_tier_content.py` — the content options of
   `three_tier_assertions.py`'s `wait-*` commands, heartbeat health and the
   bench case check, against the real core app in one process

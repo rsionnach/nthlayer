@@ -15,10 +15,12 @@ dependency the way the spec does, ``service: "component:default/db"``
 ``name`` and correlate reads the name, so a change on ``db`` is found as a
 dependency of ``checkout``.
 
-Three things are checked as well as the found change, so the test cannot pass
-by attaching everything: an unrelated service's deploy in the window is left
-out, a ``db`` deploy older than the lookback is left out, and a ``db`` deploy
-in another environment is left out.
+Four decoys are checked as well as the found change, so the test cannot pass
+by attaching everything: an unrelated service's deploy in the window, a ``db``
+deploy older than the lookback, one after the breach's skew allowance, and one
+in another environment are all left out. Core's ``GET /changes`` and workers'
+ranking both filter by service and window, so the decoys pin the two together;
+each layer's own suite pins it alone.
 
 CI: ``.github/workflows/change-ingestion-seam.yml``, siblings at ``main``. By
 hand, from the ecosystem root (``--frozen`` keeps core's uv.lock as it is):
@@ -49,6 +51,8 @@ from nthlayer_workers.respond.worker_helpers import open_from_snapshot
 
 CORE_URL = "http://core-in-process"
 LOOKBACK_SECONDS = 1800.0
+
+SKEW_SECONDS = 60.0
 
 # The breached service, and its dependency as a v2 manifest names it.
 CHECKOUT_MANIFEST = """\
@@ -131,6 +135,9 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     # On the dependency, but older than the lookback.
     await _ok(core.submit_change(_change(
         "chg-db-old", "db", breach_at - timedelta(seconds=LOOKBACK_SECONDS + 60))))
+    # On the dependency, but later than the breach plus the skew allowance.
+    await _ok(core.submit_change(_change(
+        "chg-db-after", "db", breach_at + timedelta(seconds=SKEW_SECONDS + 60))))
     # On the dependency and in the window, but in another environment.
     await _ok(core.submit_change(_change(
         "chg-db-staging", "db", breach_at - timedelta(minutes=3),
@@ -143,6 +150,7 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
 
     correlate = CorrelateSessionModule(
         client=core, gap_seconds=0.0, change_lookback_seconds=LOOKBACK_SECONDS,
+        change_skew_seconds=SKEW_SECONDS,
     )
     await correlate.process_cycle()
 
@@ -156,6 +164,7 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     assert [c["id"] for c in candidates] == ["chg-db-42"], candidates
     found = candidates[0]
     assert found["service"] == "db"
+    assert found["change_type"] == "deploy"
     assert found["dependency_of"] == "checkout"
     assert found["same_service"] is False
     assert found["seconds_before_anchor"] == 240.0
@@ -169,8 +178,9 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     lines = [line for line in user.splitlines() if "id=chg-db-42" in line]
     assert len(lines) == 1, user
     assert "service=db" in lines[0]
+    assert "type=deploy" in lines[0]
     assert "4m before breach" in lines[0]
     assert "dependency of checkout" in lines[0]
     assert "db v9.1 schema migration" in lines[0]
-    for absent in ("chg-search-7", "chg-db-old", "chg-db-staging"):
+    for absent in ("chg-search-7", "chg-db-old", "chg-db-after", "chg-db-staging"):
         assert absent not in user

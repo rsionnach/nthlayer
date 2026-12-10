@@ -29,11 +29,13 @@ on:
     branches: [main]
     paths:
       - test/test_change_ingestion_seam.py
+      - pyproject.toml
       - .github/workflows/change-ingestion-seam.yml
   push:
     branches: [main]
     paths:
       - test/test_change_ingestion_seam.py
+      - pyproject.toml
       - .github/workflows/change-ingestion-seam.yml
 
 permissions:
