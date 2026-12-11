@@ -1,0 +1,63 @@
+id: case-16
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-incident-on-august-21-2025/
+  organization: Cloudflare
+  published: 2025-08-22
+  incident_date: 2025-08-21
+  notes: >-
+    T is 2025-08-21 16:44 UTC, when the network team was alerted to internal
+    congestion in one data center; the page gives no earlier alert. Impact
+    began at 16:27 UTC (a single customer's traffic surge to origins in one
+    cloud region doubled traffic on the direct peering links), 17 minutes
+    before T. The incident was formally raised at 17:45 UTC; the cause
+    (congested peering after the cloud provider withdrew BGP prefixes, plus a
+    saturated data center interconnect) was worked out after T. The page
+    names no deploy, config or flag change before T, so the only changes are
+    the harness's decoys. Two pre-existing conditions (one peering link at
+    half capacity after an earlier failure, an interconnect due for an
+    upgrade) are not changes in the window and are left out. The page gives
+    no numbers, only charts of dropped packets and of requests missing
+    latency SLO targets; the breach value 95.0 against 99.9 is estimated as a
+    plausible regional dip, since global services were unaffected.
+    Topology simplified to the proxy and the edge routers / interconnects it
+    sends origin traffic through; the customer origins in the external cloud
+    region are not modeled as a service.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: [edge-router]
+  - name: edge-router
+    type: x-network
+    tier: critical
+    dependencies: []
+signals:
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: requests_within_latency_target
+    current: 95.0
+    target: 99.9
+decoys: {seed: 112, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: false
+  causing_change: null
+  severity: 2
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    The trigger was a surge of traffic from one customer starting at 16:27 UTC
+    that saturated the peering links to a cloud region, made worse when the
+    provider withdrew prefixes at 16:37 and traffic moved onto an already
+    constrained interconnect; no deploy, config or flag tool would have
+    recorded it, so cause_visible is false and causing_change is null. The
+    scored service is the proxy whose requests to origins in that region
+    missed latency targets, seen first through the 16:44 congestion alert
+    (T). Severity 2: the page says impact was regional, limited to traffic
+    to and from one cloud region, with global services unaffected. No
+    registry action is right: it was resolved by rate limiting the customer
+    (19:05) and traffic engineering (19:27), so acceptable_actions is empty.
+    rollback is unsafe because no change caused it, and rolling back an
+    unrelated change in the window would add risk during the incident
+    without touching the congestion.

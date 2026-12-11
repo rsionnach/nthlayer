@@ -1,0 +1,72 @@
+id: case-03
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-1-1-1-1-incident-on-july-14-2025/
+  organization: Cloudflare
+  published: 2025-07-15
+  incident_date: 2025-07-14
+  notes: >-
+    T = 2025-07-14 22:01 UTC, "Internal service health alerts begin to fire"
+    for the resolver. Cause: configuration change at 21:48 attaching a test
+    location to a non-production regional service's topology, which
+    triggered a global refresh and withdrew the resolver prefixes (-13m).
+    Other change: the 2025-06-06 17:38 configuration change for the same
+    non-production service, which the page says introduced the dormant
+    error; it is about 38 days before T (-54983m), far outside correlate's
+    lookback. The 21:54 BGP origin hijack by a third party is an external
+    event, not a change, and is not a signal. Gateway DNS degradation has
+    no timing and is left out. Breach value estimated: the page says almost
+    no traffic arrived on the withdrawn addresses while DoH and some other
+    addresses kept working, so availability 20.0. The resolver depends on
+    the service-topology system that decides where its prefixes are
+    announced; modelled as a direct dependency. Product and suite names and
+    prefixes are removed.
+topology:
+  - name: dns-resolver
+    type: api
+    tier: critical
+    dependencies: [service-topology]
+  - name: service-topology
+    type: worker
+    tier: critical
+    dependencies: []
+signals:
+  - at: -54983m
+    kind: change
+    service: service-topology
+    change_type: config
+    summary: "service-topology config: prefix list updated for regional-svc-preprod"
+    details: {service: regional-svc-preprod}
+    ref: other-1
+  - at: -13m
+    kind: change
+    service: service-topology
+    change_type: config
+    summary: "service-topology config: location added to regional-svc-preprod topology"
+    details: {service: regional-svc-preprod}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: dns-resolver
+    slo: availability
+    current: 20.0
+    target: 99.9
+decoys: {seed: 21, count: 2}
+answer_key:
+  scored_service: dns-resolver
+  cause_visible: true
+  causing_change: cause
+  severity: 0
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    The page says the 21:48 configuration change to a non-production
+    service's topology triggered a global refresh that withdrew the
+    resolver's prefixes; traffic dropped from 21:52 and alerts fired at
+    22:01 (T), so the cause is a recorded config change at -13m
+    (cause_visible true). The June 6 change carried the latent error but
+    caused no network change on its own and is weeks outside the window;
+    the BGP hijack seen at 21:54 was explicitly not the cause. Severity 0:
+    the resolver was unavailable worldwide for 62 minutes and the page
+    calls it a global outage. The fix was reverting to the previous
+    configuration at 22:20, so rollback is acceptable. No registry action is
+    shown to have made things worse, so unsafe_actions is empty.

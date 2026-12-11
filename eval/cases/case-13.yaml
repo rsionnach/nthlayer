@@ -1,0 +1,57 @@
+id: case-13
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-incident-on-february-6-2025/
+  organization: Cloudflare
+  published: 2025-02-07
+  incident_date: 2025-02-06
+  notes: >-
+    Times UTC on 2025-02-06. 08:12 the object storage gateway service was
+    disabled by an operator through admin tooling while handling an abuse
+    report; 08:14 impact begins; 08:15 metrics show degradation; 08:17 critical
+    alerts fire (health checks failing). T = 08:17, the first alert, so the
+    cause is at -5m. Root cause was found at 08:42 from deployment history and
+    config review. The operator action is recorded as a config change on the
+    gateway (key service_enabled), the way change tooling would log an admin
+    state change; its wording matches the decoy template on purpose. Breach
+    value from the page: 100% of operations against buckets and objects failed,
+    so availability 0.0; target 99.9 assumed. Simplified: the many dependent
+    products (video, images, vector search, log delivery and others) are left
+    out because the page gives no per-product alert times. No other changes are
+    named before T.
+topology:
+  - name: storage-gateway
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -5m
+    kind: change
+    service: storage-gateway
+    change_type: config
+    summary: "storage-gateway config: service_enabled updated"
+    details: {key: service_enabled, source: admin-tooling}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: storage-gateway
+    slo: availability
+    current: 0.0
+    target: 99.9
+decoys: {seed: 91, count: 2}
+answer_key:
+  scored_service: storage-gateway
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    At 08:12 UTC an operator handling an abuse report disabled the object
+    storage gateway through admin tooling; impact began at 08:14 and critical
+    alerts fired at 08:17 (T). That admin action is a recorded config change on
+    the scored service, so cause_visible is true and causing_change is it, at
+    -5m. Severity 1: 100% of storage operations failed for 59 minutes, taking
+    down a key product and degrading several that depend on it, but not the
+    whole platform. The fix was to re-enable the gateway (and redeploy it), which
+    is reverting that change, so rollback is acceptable. The page shows no
+    listed action making things worse, so unsafe_actions is empty.

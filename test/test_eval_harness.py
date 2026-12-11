@@ -590,8 +590,10 @@ def test_unknown_model_exits_before_any_run(tmp_path):
 
 def test_end_to_end_on_stub_writes_full_report(tmp_path):
     out = tmp_path / "reports"
-    proc = _run_eval(["--runs", "1", "--include-samples"], out,
-                     {"NTHLAYER_LLM_STUB": "canned"})
+    # Only the samples: the real cases are run by a paid eval, and a stub run
+    # of all of them would make this test slow without testing more plumbing.
+    proc = _run_eval(["--runs", "1", "--include-samples", "--cases", "sample-01,sample-02"],
+                     out, {"NTHLAYER_LLM_STUB": "canned"})
     assert proc.returncode == 0, proc.stderr[-3000:]
     [json_path] = list(out.glob("*.json"))
     [md_path] = list(out.glob("*.md"))

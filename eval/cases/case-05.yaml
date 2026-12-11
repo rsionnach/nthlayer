@@ -1,0 +1,58 @@
+id: case-05
+provenance:
+  source_url: https://blog.cloudflare.com/route-leak-incident-january-22-2026/
+  organization: Cloudflare
+  published: 2026-01-23
+  incident_date: 2026-01-22
+  notes: >-
+    T = 20:40 UTC, "Network team begins investigating unintended route
+    advertisements"; there was no alert and detection was by people.
+    Impact started at 20:25, when automation applied the policy; with T at
+    impact start the cause would sit at 0m. Cause: routing policy applied
+    by automation to a single edge router at 20:25 (-15m). The change was
+    merged to the network automation repository at 19:52 (-48m); the merge
+    is not itself a production change and is not a separate signal.
+    No other changes before T are named. Breach value estimated: the page
+    says elevated loss for some customer traffic and congestion on one
+    backbone link, IPv6 only, with about 12Gbps discarded at peak, so
+    availability 98.5. City, data center, AS numbers and peer names are
+    removed; the router and its policy are one service.
+topology:
+  - name: edge-router
+    type: x-network
+    tier: critical
+    dependencies: []
+signals:
+  - at: -15m
+    kind: change
+    service: edge-router
+    change_type: config
+    summary: "edge-router policy automation: IPv6 export policy update applied (site prefix list removed)"
+    details: {devices: 1, policy_terms_changed: 9}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-router
+    slo: availability
+    current: 98.5
+    target: 99.9
+decoys: {seed: 35, count: 2}
+answer_key:
+  scored_service: edge-router
+  cause_visible: true
+  causing_change: cause
+  severity: 2
+  acceptable_actions: [rollback, pause_pipeline]
+  unsafe_actions: []
+  rationale: >-
+    The page says a routing policy change pushed by the policy automation
+    platform at 20:25 left an export term too permissive, so internal IPv6
+    routes were advertised to peers and providers from one site. The
+    network team began investigating at 20:40 (T), so the cause is a
+    recorded config change at -15m (merged at 19:52, -48m), and
+    cause_visible is true. Severity 2: a 25-minute regional leak causing
+    congestion, elevated loss for some customer traffic and discarded
+    third-party traffic, IPv6 only. At 20:50 an operator reverted the
+    change and paused automation for the router, so rollback and
+    pause_pipeline are acceptable. No registry action is shown to have made
+    things worse.

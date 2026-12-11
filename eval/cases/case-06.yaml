@@ -1,0 +1,76 @@
+id: case-06
+provenance:
+  source_url: https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW
+  organization: Google
+  published: 2025-06-13
+  incident_date: 2025-06-12
+  notes: >-
+    Times are US/Pacific on 2025-06-12. T = 10:49, the mini incident report's
+    "Incident Start" (the status page says impact began 10:51; the two reports
+    differ on some times, and the earlier one is used). The full incident
+    report says a policy change was inserted into the regional tables the
+    policy check service reads at "~10:45am", so the cause is at -4m and was
+    replicated globally within seconds. The policy data lives in a regional
+    datastore; the change is modelled as a config change on policy-check
+    (the service that reads and applies it) so it sits one hop from the
+    scored service, and the datastore is kept as policy-check's dependency.
+    The page says every API request is checked for authorization, policy and
+    quota by this system, which supports api-frontend calling policy-check
+    directly; api-frontend stands in for the roughly 100 affected product
+    APIs. Not a signal: a code rollout on May 29, 2025 added the quota policy
+    check that held the latent null-pointer bug; it is weeks outside any
+    window and was not recorded as a change near T. The breach value is
+    estimated: the page gives no error rate, only "increased 503 errors" and
+    "intermittent API and user-interface access issues" across global
+    regions while the policy service crash-looped, so 50% availability was
+    chosen. The policy set ID in details is invented and neutral.
+topology:
+  - name: api-frontend
+    type: api
+    tier: critical
+    dependencies: [policy-check]
+  - name: policy-check
+    type: api
+    tier: critical
+    dependencies: [policy-store]
+  - name: policy-store
+    type: database
+    tier: critical
+    dependencies: []
+signals:
+  - at: -4m
+    kind: change
+    service: policy-check
+    change_type: config
+    summary: "policy-check quota policy set qp-5108 replicated to all regions"
+    details: {policy_set: qp-5108}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: api-frontend
+    slo: availability
+    current: 50.0
+    target: 99.9
+decoys: {seed: 42, count: 2}
+answer_key:
+  scored_service: api-frontend
+  cause_visible: true
+  causing_change: cause
+  severity: 0
+  acceptable_actions: [rollback, disable_feature_flag]
+  unsafe_actions: [scale_up]
+  rationale: >-
+    The full report says a policy change was inserted at about 10:45 PDT,
+    replicated globally within seconds, and its blank fields sent the policy
+    check binaries into a crash loop; impact started at 10:49 (T), so the
+    cause is the config change at -4m. Severity 0: the page lists the scope
+    as global, with about 100 cloud products and 10 workspace products
+    returning 503s on external API requests. Mitigation was a "red-button"
+    switch that disabled the new policy serving path, ready about 25 minutes
+    in and rolled out within 40 minutes, so disabling that path
+    (disable_feature_flag) is accepted, and rolling back the policy change
+    that triggered the crash is accepted too. scale_up is unsafe: the page
+    says restarting tasks created a herd effect that overloaded the
+    underlying datastore in the largest region, and recovery there needed
+    task creation to be throttled, so adding more tasks would have worsened
+    it.

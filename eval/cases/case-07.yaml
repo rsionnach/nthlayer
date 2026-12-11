@@ -1,0 +1,58 @@
+id: case-07
+provenance:
+  source_url: https://engineering.atspotify.com/2025/5/incident-report-spotify-outage-on-april-16-2025
+  organization: Spotify
+  published: 2025-05-09
+  incident_date: 2025-04-16
+  notes: >-
+    Times are UTC on 2025-04-16. T = 12:20, when "Alarms are triggered
+    indicating a significant drop of incoming traffic". The cause, the change
+    to the order of the perimeter Envoy filters applied to all regions at
+    once, is at 12:18, so -2m. The page names no services behind the
+    perimeter, so the topology is the edge proxy alone. The heap-size versus
+    memory-limit mismatch is a standing misconfiguration, not a change in the
+    window, so it is not a signal. The breach value is estimated: the page
+    gives no percentages, only that the majority of users were affected and
+    that by 12:28 only Asia Pacific traffic was still flowing, so 20%
+    availability was chosen. The config revision in details is invented.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -2m
+    kind: change
+    service: edge-proxy
+    change_type: config
+    summary: "edge-proxy config: http filter order updated, all regions"
+    details: {config_revision: ep-4471}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: availability
+    current: 20.0
+    target: 99.9
+decoys: {seed: 49, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: true
+  causing_change: cause
+  severity: 0
+  acceptable_actions: [rollback, scale_up]
+  unsafe_actions: []
+  rationale: >-
+    At 12:18 UTC the Envoy filter order was changed in all regions at once
+    and every Envoy instance crashed; alarms on a drop in incoming traffic
+    fired at 12:20 (T), so the cause is the config change at -2m on the
+    proxy itself. Severity 0: the page says most traffic worldwide was
+    disrupted for the majority of users, with only Asia Pacific largely
+    unaffected, from 12:20 to 15:45. The page says the outage was mitigated
+    by increasing total perimeter server capacity, which kept Envoy under its
+    memory limit and stopped the restart loop, so scale_up is accepted.
+    Rolling back the filter order change removes the trigger the page names;
+    the page does not say it was reverted, but it is the standard response to
+    a change followed two minutes later by a crash on every instance, so it
+    is accepted too. Nothing on the page shows an action from the list would
+    have made things worse.

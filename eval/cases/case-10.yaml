@@ -1,0 +1,67 @@
+id: case-10
+provenance:
+  source_url: https://launchdarkly.com/blog/what-happened-what-we-learned-and-how-were-improving/
+  organization: LaunchDarkly
+  published: 2025-10-28
+  incident_date: 2025-10-20
+  notes: >-
+    Phase two only. Times are US/Pacific on 2025-10-20. The page gives no
+    detection or alert time; it says the internal change at 11:48 triggered
+    the failure, so T = 11:48 and the cause is at 0m (correlate's window
+    includes a small skew after the breach). The change, made to reduce load
+    on the web application, reverted flag delivery to a legacy routing path
+    with cold caches; SDK retries then overwhelmed the streaming service and
+    its load balancer. It is modelled as a config change on flag-delivery.
+    flag-delivery lists web-app as a dependency because the page's
+    remediation is to decouple the flag delivery network from the
+    management app. Context, not signals: an upstream cloud provider outage
+    from the previous night until 11:40, which also made the web app and API
+    unstable; the page names no changes between 11:40 and 11:48. Breach
+    value from the page: server-side SDK connection errors "reaching ~99%
+    globally", so availability 1.0. The routing path name in details is
+    invented.
+topology:
+  - name: flag-delivery
+    type: api
+    tier: critical
+    dependencies: [web-app]
+  - name: web-app
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: 0m
+    kind: change
+    service: flag-delivery
+    change_type: config
+    summary: "flag-delivery config: request routing set to path-a"
+    details: {routing_path: path-a}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: flag-delivery
+    slo: availability
+    current: 1.0
+    target: 99.9
+decoys: {seed: 70, count: 2}
+answer_key:
+  scored_service: flag-delivery
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    At 11:48 PT an internal change meant to reduce web application load
+    switched flag delivery to a legacy routing path with cold caches, and the
+    resulting SDK retries overwhelmed the streaming service and its load
+    balancer; the page gives no separate detection time, so T is 11:48 and
+    the cause is at 0m on the scored service. The upstream cloud outage that
+    ended at 11:40 is context only and is not the cause of this phase.
+    Severity 1: server-side SDK connection errors reached about 99%
+    globally and US streaming stayed down until late night, though the page
+    says some environments were less affected. rollback is accepted because
+    it removes the routing change the page names; the page does not say it
+    was rolled back. scale_up is in neither list: the page says scaling out
+    was blocked by the provider's provisioning problems, and scaling out
+    load balancers is listed only as a later improvement.
