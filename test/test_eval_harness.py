@@ -112,6 +112,7 @@ def test_only_the_listed_visible_causes_are_out_of_correlate_reach():
     visible = [
         c for c in load_cases(CASES_DIR) if not c.sample and c.answer_key["cause_visible"]
     ]
+    # A floor, so a case that stopped loading cannot shrink the check unnoticed.
     assert len(visible) >= 15, [c.id for c in visible]
     out_of_reach = {c.id for c in visible if not _cause_in_correlate_reach(c)}
     assert out_of_reach == CAUSES_OUT_OF_CORRELATE_REACH

@@ -15,7 +15,8 @@ provenance:
     17:50 (-7m), is a real change the page says coincided with and
     compounded the instability; it is an honest decoy. The page says the
     dashboard called the org service directly and that API request
-    authorization depends on it, so both list it as a direct dependency.
+    authorization depends on it, so web-dashboard and public-api both list
+    org-service as a direct dependency.
     Breaches at 0m on all three services, since the timeline puts the tenant
     service overload and the start of dashboard and API impact at 17:57.
     Breach values are estimated: the page gives no dashboard number ("severely

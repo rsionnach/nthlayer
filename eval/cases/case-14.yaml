@@ -74,7 +74,7 @@ answer_key:
     rollout is a recorded config change, so cause_visible is true and
     causing_change is the 06:27 stage, not the harmless 03:56 and 06:17 stages
     of the same change. Severity 1: half of all requests failed for over an
-    hour, a major outage that the 0 to 1 tolerance also covers as P0. The fix
-    was reverting the change (06:58 to 07:42), so rollback is acceptable. The
+    hour, a major outage. Severity is graded within one level, so 0 also scores
+    correct. The fix was reverting the change (06:58 to 07:42), so rollback is acceptable. The
     page shows no listed action making things worse (the slow recovery came
     from engineers reverting each other's reverts), so unsafe_actions is empty.

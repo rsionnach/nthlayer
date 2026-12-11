@@ -18,7 +18,7 @@ provenance:
     no traffic arrived on the withdrawn addresses while DoH and some other
     addresses kept working, so availability 20.0. The resolver depends on
     the service-topology system that decides where its prefixes are
-    announced; modelled as a direct dependency. Product and suite names and
+    announced; modeled as a direct dependency. Product and suite names and
     prefixes are removed.
 topology:
   - name: dns-resolver

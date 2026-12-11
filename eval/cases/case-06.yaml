@@ -11,7 +11,7 @@ provenance:
     report says a policy change was inserted into the regional tables the
     policy check service reads at "~10:45am", so the cause is at -4m and was
     replicated globally within seconds. The policy data lives in a regional
-    datastore; the change is modelled as a config change on policy-check
+    datastore; the change is modeled as a config change on policy-check
     (the service that reads and applies it) so it sits one hop from the
     scored service, and the datastore is kept as policy-check's dependency.
     The page says every API request is checked for authorization, policy and

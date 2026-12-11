@@ -11,7 +11,7 @@ provenance:
     includes a small skew after the breach). The change, made to reduce load
     on the web application, reverted flag delivery to a legacy routing path
     with cold caches; SDK retries then overwhelmed the streaming service and
-    its load balancer. It is modelled as a config change on flag-delivery.
+    its load balancer. It is modeled as a config change on flag-delivery.
     flag-delivery lists web-app as a dependency because the page's
     remediation is to decouple the flag delivery network from the
     management app. Context, not signals: an upstream cloud provider outage
