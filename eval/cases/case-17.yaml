@@ -1,0 +1,84 @@
+id: case-17
+provenance:
+  source_url: https://aws.amazon.com/message/101925/
+  organization: AWS
+  published: 2025-10-23
+  incident_date: 2025-10-19
+  notes: >-
+    The page has no publish date; 2025-10-23 is estimated from the incident
+    date (the page must postdate it). T is 2025-10-19 23:48 PDT (2025-10-20
+    06:48 UTC), when the key-value store's impact began: its regional
+    endpoint's DNS record was emptied and clients got DNS failures. The page
+    gives no alert time, only that engineers were engaged immediately, so T
+    is the start of impact. The source (the store's DNS state) was found at
+    00:38 PDT (+50m); nothing after that is used. The cause was a latent race
+    between two instances of the store's own DNS automation (planner and
+    enactors), not a deploy, so no change signal shows it. The page names no
+    change before T. Breach value is estimated: the page states increased
+    API error rates without a percentage; with the endpoint record empty,
+    most new connections failed, so 10.0 against 99.9. The DNS automation is
+    modeled as a separate component the store depends on (the page treats
+    it as a distinct system, though it is part of the same service). Of the
+    dependent services, only two are modeled, with page times: the compute
+    control plane's state checks (23:48 PDT, +0m) and the serverless
+    function runtime (23:51 PDT, +3m); their breach values (90.0) are estimated, as the page gives no rates. A data warehouse breach at 23:47 PDT
+    and container launch failures at 23:45 PDT (not attributed to the store
+    on the page) are left out to keep the scored breach first.
+topology:
+  - name: kv-store
+    type: database
+    tier: critical
+    dependencies: [endpoint-dns]
+  - name: endpoint-dns
+    type: worker
+    tier: critical
+    dependencies: []
+  - name: compute-control-plane
+    type: api
+    tier: critical
+    dependencies: [kv-store]
+  - name: function-runtime
+    type: api
+    tier: critical
+    dependencies: [kv-store]
+signals:
+  - at: 0m
+    kind: slo_breach
+    service: kv-store
+    slo: availability
+    current: 10.0
+    target: 99.9
+  - at: 0m
+    kind: slo_breach
+    service: compute-control-plane
+    slo: availability
+    current: 90.0
+    target: 99.9
+  - at: 3m
+    kind: slo_breach
+    service: function-runtime
+    slo: availability
+    current: 90.0
+    target: 99.9
+decoys: {seed: 119, count: 2}
+answer_key:
+  scored_service: kv-store
+  cause_visible: false
+  causing_change: null
+  severity: 1
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    Impact began at 23:48 PDT (T) when the key-value store's regional
+    endpoint DNS record was left empty by a race between two DNS automation
+    workers applying plans; no deploy, config or flag change was involved,
+    so cause_visible is false and causing_change is null. The scored service
+    is the store, the first service whose failure responders acted on and
+    the one the page traces the cascade back to (engineers identified its
+    DNS state at 00:38). Severity 1: a regional but near-total outage of a
+    key product, from 23:48 to 02:40, with many dependent services (compute
+    control plane, function runtime, sign-in, token service) failing
+    through it. No registry action is right; recovery needed manual repair
+    of the DNS state, so acceptable_actions is empty. rollback is unsafe:
+    there was no change to roll back, and rolling back an unrelated change
+    in the window would add risk without restoring the record.

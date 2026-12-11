@@ -57,6 +57,13 @@ Field notes:
   is `roll_back`, not `rollback`. An action in neither list is listed in the
   report so the key can be widened on purpose.
 - `rationale` ties each key field to the postmortem.
+- A visible cause can sit where correlate does not search: two hops away,
+  older than the 30-minute lookback, or on a sibling service. Keep it there
+  if that is where the postmortem puts it; a correlate miss is a true
+  finding, and the visible headline counts it. List the case in
+  `CAUSES_OUT_OF_CORRELATE_REACH` in `test/test_eval_harness.py` and say why
+  in its notes. Today that is case-01, case-08, case-09 and case-15, so the
+  visible cases can find at most 11 of 15 causes.
 
 ## Running
 

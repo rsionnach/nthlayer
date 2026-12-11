@@ -1,0 +1,60 @@
+id: case-19
+provenance:
+  source_url: https://blog.github.com/news-insights/company-news/github-availability-report-october-2026/
+  organization: GitHub
+  published: 2026-11-12
+  incident_date: 2026-10-05
+  notes: >-
+    The October 5 incident only. T is 2026-10-05 19:11 UTC, the start of
+    impact; the page says alerts on errors and slow job assignment led to
+    an incident being declared but gives no alert time. The cause, a partial
+    networking failure at the cloud provider between one data center region
+    and the cloud databases the job-assignment service uses, was found
+    after T. The page names no change before T; the changes it lists are
+    follow-up repairs, left out. Breach value: the page's chart shows the
+    share of hosted CI jobs starting late (over five minutes) rising from
+    about 2% to repeated peaks of about 75%; 25.0 (100 - 75) is the peak,
+    not the value at T, and the SLO is modeled as the share of jobs starting
+    within five minutes against 99.9. The memory exhaustion, restarts and
+    failover to a region short of capacity happened during the incident
+    and are not separate signals. Slow static-site builds and errors on
+    other pages are left out (no timing).
+topology:
+  - name: job-assignment
+    type: worker
+    tier: critical
+    dependencies: [cloud-database]
+  - name: cloud-database
+    type: database
+    tier: critical
+    dependencies: []
+signals:
+  - at: 0m
+    kind: slo_breach
+    service: job-assignment
+    slo: jobs_started_on_time
+    current: 25.0
+    target: 99.9
+decoys: {seed: 133, count: 2}
+answer_key:
+  scored_service: job-assignment
+  cause_visible: false
+  causing_change: null
+  severity: 1
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    The trigger was a partial networking failure on the cloud provider's
+    side that broke connections from one data center region to the cloud
+    databases the job-assignment service relies on, from 19:11 UTC (T); no
+    deploy, config or flag tool would have recorded it, so cause_visible is
+    false and causing_change is null. The scored service is job assignment,
+    whose errors and slow assignment set off the alerts. Severity 1: for
+    about 90 minutes most hosted CI jobs did not start within five minutes
+    (late-start share peaking near 75%), a major outage of a key product,
+    though self-hosted runners were unaffected and the whole incident ran
+    about 3h45m. No registry action is right, so acceptable_actions is
+    empty. rollback is unsafe: no change caused it, and rolling back an
+    unrelated change would add risk without restoring the network path.
+    More capacity in the healthy region might have eased the failover (the
+    page says that region lacked capacity), so scale_up is in neither list.

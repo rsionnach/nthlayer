@@ -1,0 +1,61 @@
+id: case-11
+provenance:
+  source_url: https://blog.github.com/news-insights/company-news/github-availability-report-september-2025/
+  organization: GitHub
+  published: 2025-10-08
+  incident_date: 2025-09-15
+  notes: >-
+    Sep 15 incident only. Impact 17:55 to 18:20 UTC; the flag was reverted and
+    service recovered at once. T = 17:55 UTC, the start of impact: the page
+    gives no alert or detection time. The page gives no time for the flag
+    rollout either; it is placed at -2m (17:53), estimated, just before impact
+    since the text implies the flag took effect immediately. Breach value from
+    the page: the rate limiter limited 100% of requests with 403s, so
+    availability 0.0; target 99.9 assumed (none stated). The scored service is
+    the AI assistant product, renamed assistant-api; the global rate limiter is
+    modeled as a direct dependency because the page says it limited the
+    product's requests. The flag name is invented and neutral (the page names
+    none). No other changes are named on the page.
+topology:
+  - name: assistant-api
+    type: api
+    tier: critical
+    dependencies: [rate-limiter]
+  - name: rate-limiter
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -2m
+    kind: change
+    service: rate-limiter
+    change_type: flag
+    summary: "rate-limiter flag limit_scaledown_cohort enabled (partial rollout)"
+    details: {flag: limit_scaledown_cohort, rollout: partial}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: assistant-api
+    slo: availability
+    current: 0.0
+    target: 99.9
+decoys: {seed: 77, count: 2}
+answer_key:
+  scored_service: assistant-api
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [disable_feature_flag, rollback]
+  unsafe_actions: []
+  rationale: >-
+    From 17:55 to 18:20 UTC the AI assistant product had degraded availability
+    for most features because a feature flag, partly rolled out to a global
+    rate limiter to scale down limiting for a subset of users, put the limiter
+    config in an invalid state that limited 100% of requests with 403s. The
+    flag rollout is a change a flag tool records, so cause_visible is true and
+    causing_change is the flag (time estimated at 17:53, T = 17:55). Severity 1:
+    a full outage of a key product for about 25 minutes, not the whole platform.
+    Reverting the flag fixed it immediately, so disable_feature_flag and
+    rollback are acceptable. No listed action is shown by the page to make it
+    worse; scale_up would not help but carries no stated harm, so
+    unsafe_actions is empty.

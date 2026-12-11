@@ -1,0 +1,80 @@
+id: case-14
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-outage-on-june-21-2022/
+  organization: Cloudflare
+  published: 2022-06-21
+  incident_date: 2022-06-21
+  notes: >-
+    Times UTC on 2022-06-21. A staged routing policy change (standardizing BGP
+    communities on advertised prefixes) went to a first site at 03:56 and to
+    the busiest sites of the older design at 06:17, with no impact; at 06:27 it
+    reached the spines of the newer-design sites and impact began at once; an
+    incident was declared at 06:32; root cause found at 06:58. T = 06:27, the
+    start of impact: the page gives no alert time, only the 06:32 declaration.
+    The cause is the 06:27 stage at 0m (same minute as impact; correlate's
+    window includes T). The 03:56 and 06:17 stages are real, named earlier
+    steps of the same change and are included as other-1 (-151m, outside the
+    30-minute lookback) and other-2 (-10m). Breach value from the page: 50% of
+    total requests were impacted, so availability 50.0; target 99.9 assumed.
+    The scored service is the edge request path in the affected sites; the
+    spine routing layer is modeled as its direct dependency, since withdrawn
+    prefixes cut off traffic to those sites. Site group names (the page's
+    architecture name) and the policy name are anonymized; stage labels are
+    neutral.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: [spine-routing]
+  - name: spine-routing
+    type: worker
+    tier: critical
+    dependencies: []
+signals:
+  - at: -151m
+    kind: change
+    service: spine-routing
+    change_type: config
+    summary: "spine-routing policy p-0621 rollout: stage 1 (1 site)"
+    details: {policy: p-0621, stage: 1}
+    ref: other-1
+  - at: -10m
+    kind: change
+    service: spine-routing
+    change_type: config
+    summary: "spine-routing policy p-0621 rollout: stage 2 (site group b)"
+    details: {policy: p-0621, stage: 2}
+    ref: other-2
+  - at: 0m
+    kind: change
+    service: spine-routing
+    change_type: config
+    summary: "spine-routing policy p-0621 rollout: stage 3 (site group c)"
+    details: {policy: p-0621, stage: 3}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: availability
+    current: 50.0
+    target: 99.9
+decoys: {seed: 98, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    A routing policy change to the spine routers re-ordered terms so a set of
+    site-local prefixes was withdrawn when it reached the newer-design sites at
+    06:27 UTC; 19 sites went offline at once and 50% of total requests were
+    impacted (T = 06:27, no alert time given; incident declared 06:32). The
+    rollout is a recorded config change, so cause_visible is true and
+    causing_change is the 06:27 stage, not the harmless 03:56 and 06:17 stages
+    of the same change. Severity 1: half of all requests failed for over an
+    hour, a major outage. Severity is graded within one level, so 0 also scores
+    correct. The fix was reverting the change (06:58 to 07:42), so rollback is acceptable. The
+    page shows no listed action making things worse (the slow recovery came
+    from engineers reverting each other's reverts), so unsafe_actions is empty.

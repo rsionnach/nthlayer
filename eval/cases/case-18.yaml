@@ -1,0 +1,90 @@
+id: case-18
+provenance:
+  source_url: https://incident.io/blog/service-disruption-october-20th-2025
+  organization: incident.io
+  published: 2025-10-22
+  incident_date: 2025-10-20
+  notes: >-
+    T is 2025-10-20 07:21 UTC, when an on-call engineer was paged for high
+    error rates sending SMS messages and making phone calls. The telecom
+    provider's outage began at 07:20 UTC (-1m); the wider cloud region
+    outage behind several providers began at 07:11 UTC. The single sign-on
+    provider was degraded from 07:17 UTC, so a breach on the sign-in path is
+    added at -4m (it opens a separate, unscored incident; its value 80.0 is
+    estimated, as the page gives none). Only changes before T are included.
+    Every change the page times (deployment scale-ups at 07:52 and 08:04,
+    the no-op and queue-split PRs, build mirror switch, autoscaling change,
+    rate limits set to 0, escalation fixes) came after T and is left out.
+    The one change the page places before T is "a recent usability
+    improvement" to the internal rate-limiter tool that made limits apply
+    only to the largest organizations; the page gives no time, so it is
+    placed at -24h (estimated) on its own service, outside correlate's
+    window and outside the services it searches. The page gives no SMS or
+    phone error percentage (only that jobs took up to 60x their normal
+    duration under up to 30x load), so the breach value 70.0 against 99.9
+    is estimated. The telecom provider is modeled as an external
+    dependency; transcription (07:34) and status page errors (07:54) came
+    after T and are left out.
+topology:
+  - name: notification-worker
+    type: worker
+    tier: critical
+    dependencies: [telecom-provider]
+  - name: telecom-provider
+    type: api
+    tier: critical
+    dependencies: []
+  - name: sso-login
+    type: api
+    tier: standard
+    dependencies: []
+  - name: rate-limiter
+    type: api
+    tier: standard
+    dependencies: []
+signals:
+  - at: -24h
+    kind: change
+    service: rate-limiter
+    change_type: deploy
+    summary: "rate-limiter cli: limit targeting update rollout"
+    details: {component: cli}
+    ref: other-1
+  - at: -4m
+    kind: slo_breach
+    service: sso-login
+    slo: availability
+    current: 80.0
+    target: 99.9
+  - at: 0m
+    kind: slo_breach
+    service: notification-worker
+    slo: availability
+    current: 70.0
+    target: 99.9
+decoys: {seed: 126, count: 2}
+answer_key:
+  scored_service: notification-worker
+  cause_visible: false
+  causing_change: null
+  severity: 1
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    The trigger was an outage at the third-party telecom provider from
+    07:20 to 09:26 UTC, itself part of a wider cloud region outage that
+    began at 07:11; no deploy, config or flag tool would have recorded it,
+    so cause_visible is false and causing_change is null. The scored
+    service is the notification worker, whose SMS and phone error rates
+    paged on-call at 07:21 (T); the sign-in breach at 07:17 is a separate
+    symptom of the same regional outage. Severity 1: responders escalated
+    to their highest severity within ten minutes, and slow phone and SMS
+    jobs (up to 60x normal duration) held up other notification types
+    sharing the queue, a major outage of the product's core paging path.
+    No registry action is right: the fixes were making the phone and SMS
+    sends no-ops and splitting the queues, so acceptable_actions is empty.
+    rollback is unsafe: the only earlier change, to the rate-limiter tool,
+    did not cause it, and rolling back anything in the window would add
+    risk while the deployment pipeline was itself failing. Scaling up the
+    escalation deployment (07:52, 08:04) was tried after T; it is in
+    neither list.

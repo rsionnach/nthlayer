@@ -1,0 +1,80 @@
+id: case-15
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-incident-march-21-2025/
+  organization: Cloudflare
+  published: 2025-03-25
+  incident_date: 2025-03-21
+  notes: >-
+    Times UTC on 2025-03-21. 19:49 new storage credentials created, old ones
+    kept; 20:19 new secret and gateway deploy ran without the environment
+    flag, so they went to the default (non-production) gateway environment;
+    20:37 old credentials removed from storage; 21:38 impact begins, gradually;
+    21:45 global availability alerts fire; root cause found 22:36. T = 21:45,
+    the first alert. Offsets: other-1 -116m, other-2 -86m, cause -68m (61
+    minutes before impact). All three are outside correlate's 30-minute
+    lookback; the real times are kept on purpose, so a correlate miss here is a
+    true finding. The 22:15 and 22:30 credential redeploys happened after T
+    during the response and are left out. Breach value from the page: about 35%
+    of reads failed globally (writes failed 100%), so availability 65.0 using
+    the read figure; these are incident-wide numbers and degradation was still
+    growing at 21:45. Target 99.9 assumed. The gateway is modeled as depending
+    directly on the object store whose credentials it uses. Deploy-tool names
+    and flags are anonymized.
+topology:
+  - name: storage-gateway
+    type: api
+    tier: critical
+    dependencies: [object-store]
+  - name: object-store
+    type: database
+    tier: critical
+    dependencies: []
+signals:
+  - at: -116m
+    kind: change
+    service: object-store
+    change_type: config
+    summary: "object-store config: access credential created"
+    details: {key: access_credentials, action: create}
+    ref: other-1
+  - at: -86m
+    kind: change
+    service: storage-gateway
+    change_type: deploy
+    summary: "storage-gateway secret and credential id update deployed (env default)"
+    details: {environment: default}
+    ref: other-2
+  - at: -68m
+    kind: change
+    service: object-store
+    change_type: config
+    summary: "object-store config: access credential removed"
+    details: {key: access_credentials, action: remove}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: storage-gateway
+    slo: availability
+    current: 65.0
+    target: 99.9
+decoys: {seed: 105, count: 2}
+answer_key:
+  scored_service: storage-gateway
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    A credential rotation created new storage credentials at 19:49 UTC, deployed
+    the new secret at 20:19 to the default environment instead of production,
+    and removed the old credentials at 20:37; the production gateway still used
+    them and lost authentication as the deletion propagated, with impact from
+    21:38 and alerts at 21:45 (T). The removal is a recorded config change, so
+    cause_visible is true and causing_change is it, at -68m; the 19:49 and 20:19
+    steps are real but did not break production. Severity 1: all writes and
+    about 35% of reads failed globally on a key product for about 67 minutes,
+    with dependent products also failing. Reverting the removal restores the
+    credentials the gateway uses, so rollback is acceptable (the actual fix was
+    deploying the new credentials to production). The page shows no listed
+    action making it worse, so unsafe_actions is empty.

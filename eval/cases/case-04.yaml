@@ -1,0 +1,64 @@
+id: case-04
+provenance:
+  source_url: https://blog.cloudflare.com/cloudflare-outage-february-20-2026/
+  organization: Cloudflare
+  published: 2026-02-21
+  incident_date: 2026-02-20
+  notes: >-
+    T = 18:13 UTC, "Cloudflare engaged for failures" on the resolver's
+    public website, the first responder-visible moment; the page gives no
+    alert time. Impact started at 17:56 but nobody saw it then; with T at
+    impact start the cause would be at -10m instead. Cause: addressing API
+    release completing at 17:46 (-27m, inside the 30-minute lookback). The
+    code was merged on 2026-02-05 21:53; a merge is not a production change
+    and is not a separate signal. No other changes before T are named.
+    Breach value estimated: the page says visitors to the website got HTTP
+    403 errors and gives no rate, so availability 10.0. The website's edge
+    addresses and service bindings are configured by the addressing API,
+    modeled as a direct dependency. Customer-prefix impact (about 1,100 of
+    6,500 prefixes withdrawn from 17:56) had no responder-visible time
+    before T, so no separate breach. Product names (BYOIP, Magic Transit,
+    Spectrum, the resolver brand) are removed.
+topology:
+  - name: resolver-website
+    type: api
+    tier: standard
+    dependencies: [addressing-api]
+  - name: addressing-api
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -27m
+    kind: change
+    service: addressing-api
+    change_type: deploy
+    summary: "addressing-api release: scheduled prefix-removal task added to task runner"
+    details: {component: task-runner}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: resolver-website
+    slo: availability
+    current: 10.0
+    target: 99.9
+decoys: {seed: 28, count: 2}
+answer_key:
+  scored_service: resolver-website
+  cause_visible: true
+  causing_change: cause
+  severity: 2
+  acceptable_actions: [rollback, pause_pipeline]
+  unsafe_actions: []
+  rationale: >-
+    The page says the addressing API release that completed at 17:46
+    carried a cleanup sub-task whose query treated every customer prefix as
+    pending deletion, withdrawing prefixes and removing service bindings
+    from 17:56; responders engaged at 18:13 (T) on failures of the
+    resolver's website, so the cause is a recorded deploy at -27m
+    (cause_visible true). Severity 2: about 25% of customer-supplied
+    prefixes were withdrawn for up to six hours, and the page says the
+    outage "wasn't itself global". The fix was terminating the sub-task and
+    disabling its regular execution at 18:46 and reverting the change, so
+    rollback and pause_pipeline (stopping the recurring task) are
+    acceptable. No registry action is shown to have made things worse.

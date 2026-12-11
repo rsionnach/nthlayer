@@ -1,0 +1,98 @@
+id: case-08
+provenance:
+  source_url: https://blog.cloudflare.com/deep-dive-into-cloudflares-sept-12-dashboard-and-api-outage/
+  organization: Cloudflare
+  published: 2025-09-13
+  incident_date: 2025-09-12
+  notes: >-
+    Times are UTC on 2025-09-12. The page gives no alert time, so T = 17:57,
+    the timeline's start of impact ("The Tenant API Service becomes
+    overwhelmed"). The cause, the dashboard release with a bug that made
+    many more calls (with retries) to the org service, is at 16:32, so
+    -85m: outside the 30-minute correlate lookback, so correlate should miss
+    it, and that is a true finding. The page calls the dashboard bug "the
+    immediate trigger". The other change, the org service deploy at
+    17:50 (-7m), is a real change the page says coincided with and
+    compounded the instability; it is an honest decoy. The page says the
+    dashboard called the org service directly and that API request
+    authorization depends on it, so web-dashboard and public-api both list
+    org-service as a direct dependency.
+    Breaches at 0m on all three services, since the timeline puts the tenant
+    service overload and the start of dashboard and API impact at 17:57.
+    Breach values are estimated: the page gives no dashboard number ("severely
+    impacted throughout"), so 30% was chosen; the API only "climbs to 98%" at
+    18:17 after being severely impacted, so 50% was chosen at T; the tenant
+    service was "overwhelmed", so 40% was chosen. org-service stands for the
+    page's tenant API service. Version numbers in
+    summaries are invented.
+topology:
+  - name: web-dashboard
+    type: api
+    tier: critical
+    dependencies: [org-service]
+  - name: public-api
+    type: api
+    tier: critical
+    dependencies: [org-service]
+  - name: org-service
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -85m
+    kind: change
+    service: web-dashboard
+    change_type: deploy
+    summary: "web-dashboard v24.9.3 release"
+    details: {version: 24.9.3}
+    ref: cause
+  - at: -7m
+    kind: change
+    service: org-service
+    change_type: deploy
+    summary: "org-service v8.41.0 rollout"
+    details: {version: 8.41.0}
+    ref: other-1
+  - at: 0m
+    kind: slo_breach
+    service: web-dashboard
+    slo: availability
+    current: 30.0
+    target: 99.9
+  - at: 0m
+    kind: slo_breach
+    service: public-api
+    slo: availability
+    current: 50.0
+    target: 99.9
+  - at: 0m
+    kind: slo_breach
+    service: org-service
+    slo: availability
+    current: 40.0
+    target: 99.9
+decoys: {seed: 56, count: 2}
+answer_key:
+  scored_service: web-dashboard
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    The page names the dashboard release at 16:32 UTC as the immediate
+    trigger: a bug made the dashboard call the org service many times per
+    render, with retries. Impact began at 17:57 (T), so the cause is at -85m;
+    the org service deploy at 17:50 (-7m) coincided and compounded the
+    instability but is not the trigger, so naming it is wrong. The dashboard
+    is scored because it was severely impacted for the whole incident, from
+    17:57 to 19:12. Severity 1: the dashboard and API (the control plane)
+    were down or severely degraded, but the page says services on the
+    network and cached content serving were not affected. rollback is
+    accepted: removing the dashboard release removes the extra load, and the
+    page says the dashboard fix shipped as a hotfix after impact ended and
+    that reverting the org service changes at 19:12 restored dashboard
+    availability. scale_up is in neither list: the page says more pods and a
+    rate limit helped but were insufficient. A new org service patch at
+    18:58 made things worse, but that happened after T and is not an action
+    in the registry.
