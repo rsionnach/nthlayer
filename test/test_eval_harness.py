@@ -86,6 +86,37 @@ def test_sample_cases_are_marked_samples():
     assert {c.answer_key["cause_visible"] for c in cases} == {True, False}
 
 
+# Visible causes that correlate cannot reach, on purpose: each case's notes say
+# why (case-01 two hops away; case-08 and case-15 older than the lookback;
+# case-09 on a sibling service, and older). A correlate miss there is a true
+# finding. Any other visible case whose cause falls outside correlate's search
+# was moved by accident, and would quietly turn into a correlate miss.
+CAUSES_OUT_OF_CORRELATE_REACH = {"case-01", "case-08", "case-09", "case-15"}
+
+
+def _cause_in_correlate_reach(case) -> bool:
+    """Whether correlate's change search, as the harness configures it, covers
+    the causing change: a service it searches, inside
+    [first scored breach - lookback, first scored breach + skew]."""
+    config = RunConfig(model="unused")
+    scored = case.answer_key["scored_service"]
+    anchor = min(
+        s["at"] for s in case.signals if s["kind"] != "change" and s["service"] == scored
+    )
+    [cause] = [s for s in case.signals if s.get("ref") == case.answer_key["causing_change"]]
+    in_window = anchor - config.lookback_seconds <= cause["at"] <= anchor + config.skew_seconds
+    return in_window and cause["service"] in searched_services(case)
+
+
+def test_only_the_listed_visible_causes_are_out_of_correlate_reach():
+    visible = [
+        c for c in load_cases(CASES_DIR) if not c.sample and c.answer_key["cause_visible"]
+    ]
+    assert len(visible) >= 15, [c.id for c in visible]
+    out_of_reach = {c.id for c in visible if not _cause_in_correlate_reach(c)}
+    assert out_of_reach == CAUSES_OUT_OF_CORRELATE_REACH
+
+
 def test_load_cases_rejects_an_unknown_id():
     with pytest.raises(CaseError, match="no-such-case"):
         load_cases(CASES_DIR, ["no-such-case"])
