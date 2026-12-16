@@ -871,11 +871,10 @@ cmd_scenario() {
 
     # ── Step 7: Deployment Gate ─────────────────────────────
     header "Step 7: Deployment Gate"
-    clog "$C_OBSERVE" "observe" "running deploy gate against payment-api (cascade target)..."
+    clog "$C_OBSERVE" "observe" "running deploy gate against payment-api..."
     # The workers package ships a `gate` subcommand (CLI-only per design,
     # not a worker module). Targets payment-api because fraud-detect's 2m
-    # reversal_rate window heals before this step runs; payment-api carries
-    # the cascade budget impact and tells the cross-boundary story.
+    # reversal_rate window heals before this step runs.
     local gate_out="$OUTPUT_DIR/gate-result.json"
     set +e
     $RUN_WORKERS nthlayer-workers gate \
@@ -896,14 +895,17 @@ cmd_scenario() {
     # JSON whose "decision" is APPROVED, WARNING or BLOCKED, and exits 0 for
     # the first two, 2 for BLOCKED, 1 when it could not evaluate. A verdict
     # needs both to agree: uv itself exits 2 when it cannot launch the gate,
-    # with no JSON, which must not read as BLOCKED [opensrm-8lnu].
+    # with no JSON, which must not read as BLOCKED [opensrm-8lnu]. Only the
+    # decision is echoed: the gate's own JSON, printed above, says why. The
+    # demo adds no reason of its own (opensrm-81g7: it once printed "error
+    # budget low" for a gate that had no budget data).
     local GATE_DECISION=""
     GATE_DECISION="$(jq -r '.decision // empty' "$gate_out" 2>/dev/null)" || true
     case "$GATE_EXIT:$GATE_DECISION" in
         2:BLOCKED)
-            clog "$C_OBSERVE" "observe" "deploy BLOCKED — fraud-detect regression exhausted payment-api's budget" ;;
+            clog "$C_OBSERVE" "observe" "deploy BLOCKED" ;;
         0:WARNING)
-            clog "$C_OBSERVE" "observe" "deploy WARNING — error budget low" ;;
+            clog "$C_OBSERVE" "observe" "deploy WARNING" ;;
         0:APPROVED)
             clog "$C_OBSERVE" "observe" "deploy APPROVED" ;;
         1:*)
@@ -934,10 +936,10 @@ cmd_scenario() {
     clog "$C_OBSERVE" "observe" "polling core for post-incident portfolio_status assessment..."
     # Same renderer as Step 1 (opensrm-42y.3) — pattern (b) per the
     # 42y.16 audit. The audience sees the table again with the same
-    # shape, this time reflecting cascade damage: fraud-detect
-    # regressed, payment-api's budget exhausted across the service
-    # boundary. Before/after comparison is implicit in the matching
-    # output format.
+    # shape, showing whatever core now reports; the before/after
+    # comparison is in the matching output format, not in a caption
+    # (opensrm-81g7: a fixed "budget exhausted" line once ran under a
+    # table of NO_DATA services).
     local post_portfolio
     post_portfolio=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind portfolio_status \
         --core-url "$CORE_URL" --timeout 30 --interval 2 2>/dev/null) \
@@ -950,7 +952,6 @@ cmd_scenario() {
     $RUN_BENCH python "$ASSERTIONS" render-portfolio --core-url "$CORE_URL" 2>/dev/null \
         | while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done
     echo ""
-    clog "$C_OBSERVE" "observe" "fraud-detect model regression cascaded to payment-api. Budget exhausted across service boundary."
 
     # Provenance via verdict ancestry chain (replaces legacy
     # decision-record content-addressed hashes).
