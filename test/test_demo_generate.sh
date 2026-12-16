@@ -225,6 +225,11 @@ cat > "$WORK/bin/docker" <<'SH'
 # Records what cmd_start's docker call was given, then fails the start.
 printf 'MOUNT=%s\n' "${NTHLAYER_GENERATED_RULES_DIR-<unset>}" >> "$DOCKER_STUB_LOG"
 printf 'ARGS=%s\n' "$*" >> "$DOCKER_STUB_LOG"
+# How many rule files the mount holds when docker is called: cmd_start
+# generates them before Prometheus starts.
+n=0
+for f in "${NTHLAYER_GENERATED_RULES_DIR:-/nonexistent}"/*.yaml; do [[ -e "$f" ]] && n=$((n + 1)); done
+printf 'RULE_FILES=%s\n' "$n" >> "$DOCKER_STUB_LOG"
 exit 1
 SH
 cat > "$WORK/bin/generate" <<'SH'
@@ -262,6 +267,13 @@ if [[ "$mount_seen" == "$WORK/start-out/rules" ]]; then
 else
     fail "docker compose got NTHLAYER_GENERATED_RULES_DIR='${mount_seen:-<no docker call>}', want $WORK/start-out/rules (see $WORK/start.out)"
     tail -5 "$WORK/start.out" >&2
+fi
+files_seen="$(sed -n 's/^RULE_FILES=//p' "$WORK/docker.log" 2>/dev/null | head -1)"
+spec_files=("$SPECS_DIR"/*.yaml)
+if [[ "${files_seen:-0}" -eq ${#spec_files[@]} ]]; then
+    pass "the mount held ${files_seen} rule files (one per spec) when docker was called"
+else
+    fail "the mount held '${files_seen:-<no docker call>}' rule files when docker was called, want ${#spec_files[@]}"
 fi
 if [[ " $args_seen " == *" compose "*" up "*" prometheus "* ]]; then
     pass "the call was docker compose ... up ... prometheus"
