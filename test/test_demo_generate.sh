@@ -220,6 +220,9 @@ fi
 
 echo "Test 8: cmd_start points docker compose's mount at the generated rules"
 mkdir -p "$WORK/bin" "$WORK/start-out"
+for d in nthlayer-core nthlayer-workers nthlayer-bench nthlayer-common nthlayer-generate; do
+    mkdir -p "$WORK/workspace/$d"
+done
 cat > "$WORK/bin/docker" <<'SH'
 #!/usr/bin/env bash
 # Records what cmd_start's docker call was given, then fails the start.
@@ -242,6 +245,10 @@ cat > "$WORK/start-harness.sh" <<SH
 source "$FRONTDOOR/demo/demo.sh"
 OUTPUT_DIR="$WORK/start-out"
 GENERATED_RULES_DIR="\$OUTPUT_DIR/rules"
+# cmd_start's preflight wants the sibling component directories; CI checks
+# out only generate and common, so give it a workspace of empty ones. The
+# docker stub stops the start before anything would run from them.
+WORKSPACE_ROOT="$WORK/workspace"
 # Every path set from OUTPUT_DIR at source time, so a running demo's pid
 # files are not read as this start's.
 STATE_DB="\$OUTPUT_DIR/three-tier.db"
