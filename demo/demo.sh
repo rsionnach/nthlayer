@@ -23,23 +23,21 @@ set -euo pipefail
 # test/test_demo_paths.sh (opensrm-oey5) can source them in isolation.
 # Defines: DEMO_DIR, FRONTDOOR_ROOT, WORKSPACE_ROOT.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_paths.sh"
-# The browser demo's site checkout, a sibling like the component repos;
-# SITE_DIR overrides it [opensrm-ya7a].
-SITE_DIR="${SITE_DIR:-$WORKSPACE_ROOT/nthlayer-site}"
 TEST_DIR="$FRONTDOOR_ROOT/test"
 OUTPUT_DIR="$FRONTDOOR_ROOT/demo-output"
 
 SCENARIO_FILE="$DEMO_DIR/scenario-cascading-failure.yaml"
-VERDICT_FEED_SCRIPT="$DEMO_DIR/verdict-feed.sh"
 FAKE_SERVICE_SCRIPT="$TEST_DIR/fake-service.py"
 SCENARIO_RUNNER="$DEMO_DIR/scenario-runner.py"
 ASSERTIONS="$TEST_DIR/three_tier_assertions.py"
 RENDER_EXPLANATION="$DEMO_DIR/render_explanation.py"
 
-HTTP_SERVER_PORT=8080
 CORE_PORT="${CORE_PORT:-8000}"
 CORE_URL="http://localhost:${CORE_PORT}"
 PROMETHEUS_URL="http://localhost:9090"
+# The host port test/docker-compose.yml publishes for its grafana service.
+GRAFANA_PORT=3000
+GRAFANA_URL="http://localhost:${GRAFANA_PORT}"
 SPECS_DIR="$DEMO_DIR/specs"
 
 # Three-tier process directories (v1.5)
@@ -140,13 +138,6 @@ cmd_start_preflight() {
             missing=$((missing + 1))
         fi
     done
-
-    # nthlayer-site (browser demo)
-    if [[ -d "$SITE_DIR" ]]; then
-        success "nthlayer-site found at $SITE_DIR"
-    else
-        warn "nthlayer-site not found at $SITE_DIR — browser demo (cmd_demo) will skip"
-    fi
 
     # fake-service.py
     if [[ -f "$FAKE_SERVICE_SCRIPT" ]]; then
@@ -260,6 +251,34 @@ wait_generated_rules_loaded() {
 start_docker_stack() {
     NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR" \
         docker compose -f "$TEST_DIR/docker-compose.yml" up -d "$@"
+}
+
+# Poll Grafana's /api/health for up to GRAFANA_WAIT seconds (default 30).
+# A function so test/test_demo_live_view.sh runs the check cmd_start runs
+# [opensrm-a5dh].
+wait_grafana_ready() {
+    local wait_s="${GRAFANA_WAIT:-30}"
+    case "$wait_s" in
+        ''|*[!0-9]*) error "GRAFANA_WAIT must be a whole number of seconds, got '$wait_s'"; return 1 ;;
+    esac
+    local deadline=$(( $(date +%s) + 10#$wait_s ))
+    info "Polling $GRAFANA_URL/api/health ..."
+    until curl -sf "$GRAFANA_URL/api/health" &>/dev/null; do
+        if [[ $(date +%s) -ge $deadline ]]; then
+            error "Grafana did not become ready after ${wait_s}s — check Docker logs"
+            return 1
+        fi
+        sleep 1
+    done
+    success "Grafana is ready at $GRAFANA_URL"
+}
+
+# Is GRAFANA_PORT taken by something other than this stack's own Grafana?
+# Compose would fail on it after Prometheus is already up, so start checks
+# first. Probes with bash's /dev/tcp: no lsof or ss needed [opensrm-a5dh].
+grafana_port_taken() {
+    [[ -n "$(docker compose -f "$TEST_DIR/docker-compose.yml" ps -q grafana 2>/dev/null)" ]] && return 1
+    (exec 3<>"/dev/tcp/127.0.0.1/${GRAFANA_PORT}") 2>/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -379,7 +398,7 @@ cmd_start() {
     #     reconciliation block below handles only stale PID files
     #     (files whose process has since exited).
     local -a running=()
-    for pid_file in "$OUTPUT_DIR"/fake-*.pid "$WORKERS_PID_FILE" "$CORE_PID_FILE" "$OUTPUT_DIR/http-server.pid"; do
+    for pid_file in "$OUTPUT_DIR"/fake-*.pid "$WORKERS_PID_FILE" "$CORE_PID_FILE"; do
         [[ -f "$pid_file" ]] || continue
         local pid
         pid="$(cat "$pid_file" 2>/dev/null || true)"
@@ -404,7 +423,7 @@ cmd_start() {
     #     overwrite the old PID files (orphaning the originals) and the
     #     core port-binding later in this function aborts mid-start.
     info "Reconciling pre-existing PID files in $OUTPUT_DIR ..."
-    for pid_file in "$OUTPUT_DIR"/fake-*.pid "$WORKERS_PID_FILE" "$CORE_PID_FILE" "$OUTPUT_DIR/http-server.pid"; do
+    for pid_file in "$OUTPUT_DIR"/fake-*.pid "$WORKERS_PID_FILE" "$CORE_PID_FILE"; do
         [[ -f "$pid_file" ]] || continue
         local name
         name="$(basename "$pid_file" .pid)"
@@ -414,6 +433,10 @@ cmd_start() {
     # Port pre-flight (fail fast, before docker compose changes any state)
     if lsof -nP -iTCP:"$CORE_PORT" -sTCP:LISTEN &>/dev/null 2>&1; then
         error "Port $CORE_PORT is already in use — free it before running ./demo/demo.sh start"
+        exit 1
+    fi
+    if grafana_port_taken; then
+        error "Port $GRAFANA_PORT is already in use — the demo's Grafana publishes it; free it before running ./demo/demo.sh start"
         exit 1
     fi
 
@@ -427,17 +450,14 @@ cmd_start() {
     generate_rules || exit 1
     success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
 
-    # 2b. Docker stack — selective bring-up of prometheus + alertmanager +
-    #    otel-collector (which counts the ai-gate fake-service's OTLP
-    #    events into the nthlayer_* series, opensrm-s4ui). The full test/docker-compose.yml also includes Grafana but
-    #    its provisioning bind-mount is flaky on some Docker Desktop
-    #    setups. The browser demo's Grafana link still works if a
-    #    Grafana instance is running separately; the demo does not depend
-    #    on the dashboard's data path.
+    # 2b. Docker stack — prometheus + alertmanager + otel-collector (which
+    #    counts the ai-gate fake-service's OTLP events into the nthlayer_*
+    #    series, opensrm-s4ui) + grafana, half of the live view `demo`
+    #    opens (opensrm-a5dh), so start waits for it below.
     header "Starting Docker Stack"
-    info "Running: docker compose up -d prometheus alertmanager otel-collector (in $TEST_DIR)"
-    start_docker_stack prometheus alertmanager otel-collector
-    success "Prometheus + AlertManager + OTel Collector started"
+    info "Running: docker compose up -d prometheus alertmanager otel-collector grafana (in $TEST_DIR)"
+    start_docker_stack prometheus alertmanager otel-collector grafana
+    success "Prometheus + AlertManager + OTel Collector + Grafana started"
 
     # 3. Wait for Prometheus
     header "Waiting for Prometheus"
@@ -459,6 +479,9 @@ cmd_start() {
     while read -r file count; do
         success "  ${file%.yaml}: $count recording rules loaded"
     done < <(loaded_generated_rules)
+
+    # 3b. Wait for Grafana, the live view's dashboards [opensrm-a5dh]
+    wait_grafana_ready || exit 1
 
     # 4. Fake services (8 services, ports 8001-8008)
     header "Starting Fake Services"
@@ -544,71 +567,57 @@ cmd_start() {
         || { error "workers did not heartbeat in 30s"; exit 1; }
     success "workers heartbeating into core"
 
-    # 7. Verdict feed sidecar (saun.5): polls core's GET /verdicts and writes
-    # the response to nthlayer-site/demo/verdict-feed.json so the topology UI
-    # can read it same-origin via /demo/verdict-feed.json.
-    if [[ -d "$SITE_DIR/demo" ]]; then
-        info "Starting verdict-feed sidecar..."
-        CORE_URL="$CORE_URL" FEED_FILE="$SITE_DIR/demo/verdict-feed.json" \
-            nohup bash "$VERDICT_FEED_SCRIPT" \
-            >"$OUTPUT_DIR/verdict-feed.log" 2>&1 &
-        echo $! > "$OUTPUT_DIR/verdict-feed.pid"
-        success "verdict-feed PID $(cat "$OUTPUT_DIR/verdict-feed.pid") (writes $SITE_DIR/demo/verdict-feed.json)"
-    fi
-
     success "Infrastructure ready (core + workers + fake-services)"
     echo ""
-    info "Next step: ./demo/demo.sh demo"
+    info "Next step: ./demo/demo.sh demo (live view), then ./demo/demo.sh scenario in another terminal"
 }
 
 # ---------------------------------------------------------------------------
-# demo — open browser to live topology
+# demo — the live view: nthlayer-bench, Grafana, Prometheus [opensrm-a5dh]
 # ---------------------------------------------------------------------------
+#
+# The running demo is shown through NthLayer's own interfaces: the operator
+# TUI (nthlayer-bench) against the demo core, and the Prometheus and Grafana
+# the stack runs, where generate's recording rules write the error budgets.
+# nthlayer-site's walkthrough is example data, not this run (Rob, 2026-12-16).
 
-cmd_demo() {
-    header "NthLayer Demo — Browser"
-
-    if [[ ! -d "$SITE_DIR" ]]; then
-        warn "nthlayer-site not present — skipping browser open"
+# xdg-open first: on Linux `open` can be openvt, which does not open URLs.
+# Detached: in its generic mode (no desktop environment, e.g. Hyprland)
+# xdg-open runs the browser in the foreground, which would hold bench back
+# until the browser closed.
+open_url() {
+    local opener
+    if command -v xdg-open &>/dev/null; then
+        opener=xdg-open
+    elif command -v open &>/dev/null; then
+        opener=open
+    else
         return 0
     fi
+    ( "$opener" "$1" >/dev/null 2>&1 </dev/null & )
+}
 
-    # Start HTTP server from nthlayer-site so topology and verdict feed
-    # are same-origin (topology at /demo/, feed at /demo/verdict-feed.json)
-    if lsof -iTCP:"$HTTP_SERVER_PORT" -sTCP:LISTEN &>/dev/null 2>&1; then
-        warn "Port $HTTP_SERVER_PORT already in use — assuming HTTP server is running"
-    else
-        info "Starting HTTP server on port $HTTP_SERVER_PORT (serving $SITE_DIR)"
-        python3 -m http.server "$HTTP_SERVER_PORT" \
-            --directory "$SITE_DIR" \
-            >> "$OUTPUT_DIR/http-server.log" 2>&1 &
-        echo $! > "$OUTPUT_DIR/http-server.pid"
-        success "HTTP server started (PID $(cat "$OUTPUT_DIR/http-server.pid"))"
-        sleep 1
+cmd_demo() {
+    header "NthLayer Demo — Live View"
+
+    if ! curl -fsS "$CORE_URL/health" >/dev/null 2>&1; then
+        error "core is not answering at $CORE_URL — run ./demo/demo.sh start first"
+        return 1
     fi
 
-    local base_url="http://localhost:${HTTP_SERVER_PORT}/demo"
-    local live_url="${base_url}/?mode=live&prometheus=$PROMETHEUS_URL&verdict-feed=verdict-feed.json"
-    local guided_url="${base_url}/?mode=guided"
+    local budget_url="$PROMETHEUS_URL/graph?g0.expr=slo%3Aerror_budget_remaining%3Aratio&g0.tab=0"
+    info "Grafana:    $GRAFANA_URL"
+    info "Prometheus: $budget_url"
+    open_url "$GRAFANA_URL"
+    open_url "$budget_url"
 
-    info "Opening browser tabs:"
-    info "  Live:   $live_url"
-    info "  Guided: $guided_url"
-    if command -v open &>/dev/null; then
-        open "$live_url"
-        sleep 0.5
-        open "$guided_url"
-    elif command -v xdg-open &>/dev/null; then
-        xdg-open "$live_url"
-        sleep 0.5
-        xdg-open "$guided_url"
+    local -a bench_cmd=($RUN_BENCH nthlayer-bench --core-url "$CORE_URL")
+    if [[ -t 0 && -t 1 ]]; then
+        info "Starting nthlayer-bench against $CORE_URL (q quits)"
+        "${bench_cmd[@]}"
     else
-        warn "Cannot detect a browser opener — navigate manually to:"
-        warn "  $live_url"
-        warn "  $guided_url"
+        warn "No terminal here for nthlayer-bench; run it in one: ${bench_cmd[*]}"
     fi
-
-    success "Demo running in browser"
 }
 
 # ---------------------------------------------------------------------------
@@ -986,12 +995,13 @@ stop_pid_file() {
 cmd_teardown() {
     header "NthLayer Demo — Teardown"
 
-    # 1. Verdict-feed sidecar — stop first so it stops polling core before
-    #    core goes away (avoids spurious connection-error noise in its log).
-    info "Stopping verdict-feed sidecar..."
-    stop_pid_file "$OUTPUT_DIR/verdict-feed.pid" "verdict-feed"
+    # 0. A verdict-feed sidecar or HTTP server from a start before
+    #    opensrm-a5dh removed them: stop it before demo-output/ (its only
+    #    PID record) goes.
+    stop_pid_file "$OUTPUT_DIR/verdict-feed.pid" "verdict-feed (legacy)"
+    stop_pid_file "$OUTPUT_DIR/http-server.pid" "HTTP server (legacy)"
 
-    # 2. Workers + core (saun.3 — replaces individual CLI component
+    # 1. Workers + core (saun.3 — replaces individual CLI component
     #    teardown). Order matters: workers stop first so any in-flight
     #    cycles complete before core's API goes away.
     info "Stopping workers..."
@@ -1000,7 +1010,7 @@ cmd_teardown() {
     info "Stopping core..."
     stop_pid_file "$CORE_PID_FILE" "core"
 
-    # 3. Fake services
+    # 2. Fake services
     info "Stopping fake services..."
     for pid_file in "$OUTPUT_DIR"/fake-*.pid; do
         [[ -f "$pid_file" ]] || continue
@@ -1009,29 +1019,18 @@ cmd_teardown() {
         stop_pid_file "$pid_file" "$name"
     done
 
-    # 4. HTTP server
-    stop_pid_file "$OUTPUT_DIR/http-server.pid" "HTTP server"
-
-    # 5. Docker compose down
+    # 3. Docker compose down
     if [[ -f "$TEST_DIR/docker-compose.yml" ]]; then
         info "Running docker compose down..."
         docker compose -f "$TEST_DIR/docker-compose.yml" down
         success "Docker stack stopped"
     fi
 
-    # 6. demo-output/ cleanup
+    # 4. demo-output/ cleanup
     if [[ -d "$OUTPUT_DIR" ]]; then
         info "Removing $OUTPUT_DIR"
         rm -rf "$OUTPUT_DIR"
         success "demo-output/ removed"
-    fi
-
-    # 7. Remove feed file from nthlayer-site/demo/ (stale once core is gone)
-    local feed_path="$SITE_DIR/demo/verdict-feed.json"
-    if [[ -f "$feed_path" ]]; then
-        info "Removing $feed_path"
-        rm -f "$feed_path"
-        success "verdict-feed.json removed from nthlayer-site/demo/"
     fi
 
     success "Teardown complete"
@@ -1154,7 +1153,7 @@ usage() {
     echo "Usage: $(basename "$0") {start|demo|scenario|reviewer|teardown}"
     echo ""
     echo "  start     — pre-flight, Docker stack, fake services, core + workers"
-    echo "  demo      — HTTP server + open browser (live + guided tabs)"
+    echo "  demo      — live view: nthlayer-bench here, Grafana + Prometheus in the browser"
     echo "  scenario  — run cascading failure scenario (8-step trigger chain)"
     echo "  reviewer  — replay the R5 gate records: NthLayer measuring an AI reviewer"
     echo "  teardown  — stop everything and clean up"

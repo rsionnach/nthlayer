@@ -219,7 +219,7 @@ opensrm-36es):
   refuses with the manual-cleanup hint.
   Refuses to run if `$OUTPUT_DIR` is a symlink.
 - **0b — live-process refusal.** Walks the canonical PID files
-  (`fake-*.pid`, `workers.pid`, `core.pid`, `http-server.pid`); if
+  (`fake-*.pid`, `workers.pid`, `core.pid`); if
   any process is alive, refuse with the recovery hint to run
   `./demo.sh teardown` first.
 - **0c — stale PID file reconciliation.** Same canonical PID files;
@@ -235,6 +235,15 @@ waits until every file is loaded. A spec generate refuses, or a file
 Prometheus does not load, fails the start. observe's error budgets come from
 these rules and nothing else, so without them every SLO reads NO_DATA
 (opensrm-oj7a; test: `test/test_demo_generate.sh`).
+
+`cmd_start` also brings up Grafana (anonymous Viewer on :3000, the
+Prometheus datasource provisioned) and waits for `/api/health`. The live
+view is `./demo/demo.sh demo`: it refuses unless core answers, prints and
+opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio`,
+and runs `nthlayer-bench --core-url` against the demo core in the terminal
+(with no terminal it prints the command instead). The demo no longer serves
+nthlayer-site: the site's walkthrough is example data, not the running stack
+(opensrm-a5dh; test: `test/test_demo_live_view.sh`).
 
 For worker pipeline architecture see
 `docs/superpowers/specs/2026-04-25-p3-e1-respond-coordinator-worker-design.md`.

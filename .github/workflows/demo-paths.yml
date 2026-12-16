@@ -6,6 +6,7 @@ name: Demo paths
 # Nightly as well as on push/PR, so a rename on core's main shows here within
 # a day rather than on the next, unrelated front-door PR (opensrm-7bmn).
 # No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb).
+# Also demo.sh's live view, `demo.sh demo` (opensrm-a5dh).
 # Distinct from the (currently broken) ci.yml — tracked separately for overhaul.
 
 on:
@@ -44,6 +45,31 @@ jobs:
             src/nthlayer_core/cli.py
           sparse-checkout-cone-mode: false
 
+      # test_demo_live_view.sh reads the bench command from bench's declared
+      # console script and CLI, and the error-budget series from common's
+      # slo_series.py, so the expectations trace to the components
+      # [opensrm-a5dh].
+      - name: Checkout nthlayer-bench's pyproject and CLI
+        uses: actions/checkout@v6
+        with:
+          repository: rsionnach/nthlayer-bench
+          path: nthlayer-bench
+          ref: main
+          sparse-checkout: |
+            pyproject.toml
+            src/nthlayer_bench/cli.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout nthlayer-common's SLO series names
+        uses: actions/checkout@v6
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+          sparse-checkout: |
+            src/nthlayer_common/manifest/slo_series.py
+          sparse-checkout-cone-mode: false
+
       - name: Stub the other sibling component dirs at WORKSPACE_ROOT
         # Test 3 asserts WORKSPACE_ROOT contains nthlayer-{core,workers,
         # bench,common}; for these three only the directory matters
@@ -63,3 +89,9 @@ jobs:
       - name: Run demo scenario exit-status test
         working-directory: nthlayer
         run: bash test/test_demo_scenario_exit.sh
+
+      # demo.sh demo: the live view is nthlayer-bench, Grafana and
+      # Prometheus, against stubs; no Docker [opensrm-a5dh].
+      - name: Run demo live-view test
+        working-directory: nthlayer
+        run: bash test/test_demo_live_view.sh

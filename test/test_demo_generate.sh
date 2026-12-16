@@ -256,6 +256,9 @@ CORE_PID_FILE="\$OUTPUT_DIR/core.pid"
 WORKERS_PID_FILE="\$OUTPUT_DIR/workers.pid"
 RUN_GENERATE="$WORK/bin/generate"
 CORE_PORT=1
+# Port 3000's state is not this test's: test_demo_live_view.sh covers the
+# Grafana port check, which would otherwise be docker's first call here.
+grafana_port_taken() { return 1; }
 cmd_start
 SH
 unset NTHLAYER_GENERATED_RULES_DIR

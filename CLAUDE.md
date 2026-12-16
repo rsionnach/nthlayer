@@ -330,7 +330,11 @@ examples, generator-specific scripts.
   - `demo-paths.yml` — `cmd_start` path-resolution regression test
     (opensrm-oey5), plus demo.sh's core start commands checked against
     core main's declared scripts and subcommands via a sparse checkout
-    (opensrm-92z3.1); push/PR and nightly (opensrm-7bmn).
+    (opensrm-92z3.1); push/PR and nightly (opensrm-7bmn). Also
+    `test/test_demo_live_view.sh`: `demo.sh demo` is the live view,
+    nthlayer-bench against the demo core plus Grafana and Prometheus's
+    error-budget graph, with bench's script and flag read from a sparse
+    checkout of bench and the series from common (opensrm-a5dh).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
   - `demo-generate.yml` — `test/test_demo_generate.sh`: `demo.sh start`
