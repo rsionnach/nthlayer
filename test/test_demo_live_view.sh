@@ -28,6 +28,12 @@
 #      be openvt).
 #  10. teardown stops a verdict-feed sidecar and HTTP server left by a start
 #      from before a5dh, whose PID files demo-output/ held.
+#  11. An opener that does not return (xdg-open's generic mode runs the
+#      browser in the foreground) does not hold bench back.
+#  12. grafana_port_taken: a listener on GRAFANA_PORT is taken; a free port is
+#      not; the stack's own Grafana (docker compose ps -q grafana) is not.
+#  13. cmd_start refuses a taken Grafana port before docker compose up.
+#  14. wait_grafana_ready refuses a GRAFANA_WAIT that is not whole seconds.
 #
 # No Docker, no network: curl, docker, xdg-open, open and bench are stubs.
 # Needs ../nthlayer-bench and ../nthlayer-common (CI sparse-checks-out the
@@ -87,6 +93,12 @@ SH
 cat > "$WORK/bin/xdg-open" <<'SH'
 #!/usr/bin/env bash
 echo "$1" >> "$STUB_LOG.xdg-open"
+# XDG_BLOCK=N: stay in the foreground N seconds, as xdg-open's generic mode
+# does while the browser it launched runs.
+if [[ "${XDG_BLOCK:-0}" != 0 ]]; then
+    sleep "$XDG_BLOCK" & echo $! >> "$STUB_LOG.block-pids"
+    wait
+fi
 SH
 cat > "$WORK/bin/open" <<'SH'
 #!/usr/bin/env bash
@@ -101,6 +113,11 @@ SH
 cat > "$WORK/bin/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG.docker"
+# `compose ... ps -q grafana`: print DOCKER_PS (a container id, or nothing).
+if [[ " $* " == *" ps "* ]]; then
+    [[ -n "${DOCKER_PS:-}" ]] && echo "$DOCKER_PS"
+    exit 0
+fi
 exit "${DOCKER_RC:-1}"
 SH
 cat > "$WORK/bin/generate" <<'SH'
@@ -108,6 +125,24 @@ cat > "$WORK/bin/generate" <<'SH'
 echo "groups: []" > "$5"
 SH
 chmod +x "$WORK/bin/"*
+
+# A port nothing listens on, and a listener to take one.
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+listen_on() {  # listen_on <port>: background listener; sets listener_pid
+    python3 -c 'import socket, sys, time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(120)' "$1" &
+    listener_pid=$!
+    for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 0.1; done
+    return 1
+}
+# wait_lines <file> <n>: the detached opener writes after cmd_demo returns.
+wait_lines() {
+    for _ in $(seq 50); do
+        [[ -e "$1" && $(wc -l < "$1") -ge $2 ]] && return 0
+        sleep 0.1
+    done
+    return 1
+}
+GRAFANA_TEST_PORT="$(free_port)"
 
 # harness <name> <body>: a script that sources demo.sh with demo-owned paths
 # in scratch and RUN_BENCH stubbed, then runs <body>.
@@ -121,6 +156,7 @@ WORKERS_PID_FILE="\$OUTPUT_DIR/workers.pid"
 GENERATED_RULES_DIR="\$OUTPUT_DIR/rules"
 RUN_BENCH="$WORK/bin/bench"
 RUN_GENERATE="$WORK/bin/generate"
+GRAFANA_PORT="\${TEST_GRAFANA_PORT:-$GRAFANA_TEST_PORT}"
 $2
 SH
 }
@@ -154,7 +190,7 @@ fi
 echo "Test 3 and 5: wait_grafana_ready polls the published Grafana port"
 harness wait 'wait_grafana_ready'
 run wait CURL_OK=1
-if [[ $rc -eq 0 ]] && grep -qx "http://localhost:$GRAFANA_PORT/api/health" "$WORK/log.curl"; then
+if [[ $rc -eq 0 ]] && grep -qx "http://localhost:$GRAFANA_PORT/api/health" "$WORK/log.curl" 2>/dev/null; then
     pass "returns 0 once http://localhost:$GRAFANA_PORT/api/health answers"
 else
     fail "rc=$rc, asked for: $(tr '\n' ' ' < "$WORK/log.curl" 2>/dev/null)"
@@ -180,6 +216,7 @@ fi
 echo "Test 2 and 7: with no terminal, cmd_demo opens Grafana and the budget graph only"
 run demo CURL_OK=1
 opened=()
+wait_lines "$WORK/log.xdg-open" 2 || true
 [[ -e "$WORK/log.xdg-open" ]] && mapfile -t opened < "$WORK/log.xdg-open"
 if [[ $rc -eq 0 ]]; then pass "exit 0"; else fail "rc=$rc (see $WORK/demo.out)"; fi
 if [[ " ${opened[*]-} " == *" http://localhost:$GRAFANA_PORT "* ]]; then
@@ -226,6 +263,7 @@ done
 echo "Test 9: open_url prefers xdg-open to open"
 harness openurl 'open_url http://example.invalid/x'
 run openurl
+wait_lines "$WORK/log.xdg-open" 1 || true
 if [[ -e "$WORK/log.xdg-open" && ! -e "$WORK/log.open" ]]; then
     pass "xdg-open used, open not"
 else
@@ -250,6 +288,53 @@ for entry in "verdict-feed:$feed_pid" "http-server:$http_pid"; do
     fi
 done
 wait "$feed_pid" "$http_pid" 2>/dev/null || true
+
+echo "Test 11: an opener that stays in the foreground does not hold bench back"
+rm -f "$WORK/log".*
+rc=0
+start_s=$(date +%s)
+env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 XDG_BLOCK=60 \
+    timeout 30 script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-block.out" 2>&1 </dev/null || rc=$?
+took=$(( $(date +%s) - start_s ))
+[[ -e "$WORK/log.block-pids" ]] && xargs kill < "$WORK/log.block-pids" 2>/dev/null || true
+if [[ $rc -eq 0 && -e "$WORK/log.bench" && $took -lt 20 ]]; then
+    pass "bench ran after ${took}s with the opener still open"
+else
+    fail "rc=$rc after ${took}s, bench $([[ -e "$WORK/log.bench" ]] && echo ran || echo 'did not run') (see $WORK/demo-block.out)"
+fi
+
+echo "Test 12: grafana_port_taken"
+harness porttaken 'grafana_port_taken'
+taken_port="$(free_port)"
+listen_on "$taken_port" || fail "could not start a listener on $taken_port"
+run porttaken TEST_GRAFANA_PORT="$taken_port"
+if [[ $rc -eq 0 ]]; then pass "a listener on $taken_port is taken"; else fail "a listener on $taken_port reads as free (rc=$rc)"; fi
+run porttaken TEST_GRAFANA_PORT="$taken_port" DOCKER_PS=abc123
+if [[ $rc -ne 0 ]]; then pass "the stack's own Grafana does not count as taken"; else fail "the stack's own Grafana read as taken"; fi
+kill "$listener_pid" 2>/dev/null; wait "$listener_pid" 2>/dev/null || true
+run porttaken TEST_GRAFANA_PORT="$(free_port)"
+if [[ $rc -ne 0 ]]; then pass "a free port is not taken"; else fail "a free port reads as taken"; fi
+
+echo "Test 13: cmd_start refuses a taken Grafana port before docker compose up"
+taken_port="$(free_port)"
+listen_on "$taken_port" || fail "could not start a listener on $taken_port"
+run start TEST_GRAFANA_PORT="$taken_port"
+kill "$listener_pid" 2>/dev/null; wait "$listener_pid" 2>/dev/null || true
+if [[ $rc -ne 0 ]] && ! grep -q ' up ' "$WORK/log.docker" 2>/dev/null; then
+    pass "start exited $rc with no docker compose up"
+else
+    fail "rc=$rc, docker calls: $(tr '\n' ';' < "$WORK/log.docker" 2>/dev/null)"
+fi
+
+echo "Test 14: wait_grafana_ready refuses a GRAFANA_WAIT that is not whole seconds"
+for bad in abc 1.5 -3; do
+    run wait CURL_OK=0 GRAFANA_WAIT="$bad"
+    if [[ $rc -eq 1 && ! -e "$WORK/log.curl" ]]; then
+        pass "GRAFANA_WAIT=$bad refused before polling"
+    else
+        fail "GRAFANA_WAIT=$bad: rc=$rc, polled=$([[ -e "$WORK/log.curl" ]] && echo yes || echo no)"
+    fi
+done
 
 echo ""
 echo "Passed: $pass_count  Failed: $fail_count"

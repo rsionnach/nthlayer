@@ -35,7 +35,9 @@ RENDER_EXPLANATION="$DEMO_DIR/render_explanation.py"
 CORE_PORT="${CORE_PORT:-8000}"
 CORE_URL="http://localhost:${CORE_PORT}"
 PROMETHEUS_URL="http://localhost:9090"
-GRAFANA_URL="http://localhost:3000"
+# The host port test/docker-compose.yml publishes for its grafana service.
+GRAFANA_PORT=3000
+GRAFANA_URL="http://localhost:${GRAFANA_PORT}"
 SPECS_DIR="$DEMO_DIR/specs"
 
 # Three-tier process directories (v1.5)
@@ -255,16 +257,28 @@ start_docker_stack() {
 # A function so test/test_demo_live_view.sh runs the check cmd_start runs
 # [opensrm-a5dh].
 wait_grafana_ready() {
-    local deadline=$(( $(date +%s) + ${GRAFANA_WAIT:-30} ))
+    local wait_s="${GRAFANA_WAIT:-30}"
+    case "$wait_s" in
+        ''|*[!0-9]*) error "GRAFANA_WAIT must be a whole number of seconds, got '$wait_s'"; return 1 ;;
+    esac
+    local deadline=$(( $(date +%s) + 10#$wait_s ))
     info "Polling $GRAFANA_URL/api/health ..."
     until curl -sf "$GRAFANA_URL/api/health" &>/dev/null; do
         if [[ $(date +%s) -ge $deadline ]]; then
-            error "Grafana did not become ready after ${GRAFANA_WAIT:-30}s — check Docker logs"
+            error "Grafana did not become ready after ${wait_s}s — check Docker logs"
             return 1
         fi
         sleep 1
     done
     success "Grafana is ready at $GRAFANA_URL"
+}
+
+# Is GRAFANA_PORT taken by something other than this stack's own Grafana?
+# Compose would fail on it after Prometheus is already up, so start checks
+# first. Probes with bash's /dev/tcp: no lsof or ss needed [opensrm-a5dh].
+grafana_port_taken() {
+    [[ -n "$(docker compose -f "$TEST_DIR/docker-compose.yml" ps -q grafana 2>/dev/null)" ]] && return 1
+    (exec 3<>"/dev/tcp/127.0.0.1/${GRAFANA_PORT}") 2>/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -421,6 +435,10 @@ cmd_start() {
         error "Port $CORE_PORT is already in use — free it before running ./demo/demo.sh start"
         exit 1
     fi
+    if grafana_port_taken; then
+        error "Port $GRAFANA_PORT is already in use — the demo's Grafana publishes it; free it before running ./demo/demo.sh start"
+        exit 1
+    fi
 
     # 1. Output directory
     info "Creating $OUTPUT_DIR"
@@ -564,12 +582,19 @@ cmd_start() {
 # nthlayer-site's walkthrough is example data, not this run (Rob, 2026-12-16).
 
 # xdg-open first: on Linux `open` can be openvt, which does not open URLs.
+# Detached: in its generic mode (no desktop environment, e.g. Hyprland)
+# xdg-open runs the browser in the foreground, which would hold bench back
+# until the browser closed.
 open_url() {
+    local opener
     if command -v xdg-open &>/dev/null; then
-        xdg-open "$1" >/dev/null 2>&1 || warn "xdg-open could not open $1"
+        opener=xdg-open
     elif command -v open &>/dev/null; then
-        open "$1" >/dev/null 2>&1 || warn "open could not open $1"
+        opener=open
+    else
+        return 0
     fi
+    ( "$opener" "$1" >/dev/null 2>&1 </dev/null & )
 }
 
 cmd_demo() {
