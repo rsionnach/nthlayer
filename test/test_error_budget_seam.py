@@ -41,6 +41,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+import yaml
 from nthlayer_common.manifest import (
     ERROR_BUDGET_REMAINING,
     ManifestLoadError,
@@ -177,6 +178,15 @@ EXPECTED_AGREED_BUDGETS = {
         "payment-api-availability": "availability",
         "payment-api-error-rate": "error_rate",
     },
+    # Load since opensrm-1qy1 (nthlayer-common 5.22.0), each with an SLO
+    # $ref'd from a slos/ file beside it.
+    "opensrm/spec/v2/examples/service-manifest-full.yaml": {
+        "payment-availability": "availability",
+    },
+    "opensrm/spec/v2/examples/services/api.yaml": {
+        "checkout-availability": "availability",
+        "checkout-latency-p99": "latency",
+    },
     "opensrm/spec/v2/examples/services/worker.yaml": {
         "reconciliation-success-rate": "availability",
         "reconciliation-processing-time": "latency",
@@ -198,6 +208,11 @@ EXPECTED_READ_NOT_WRITTEN = {
     ("nthlayer-generate/examples/opensrm/stream.reliability.yaml", "error_rate"): _T13C,
     ("nthlayer-generate/examples/opensrm/worker.reliability.yaml", "error_rate"): _T13C,
     ("opensrm/spec/v2/examples/migration/api-full-v2.yaml", "payment-api-latency"): (
+        "opensrm-8jpp: a v2 latency bound is read from the objective"
+    ),
+    # Its bound is only the opensrm.nthlayer.io/latency-threshold annotation,
+    # which the published packages do not read yet.
+    ("opensrm/spec/v2/examples/service-manifest-full.yaml", "payment-latency-p99"): (
         "opensrm-8jpp: a v2 latency bound is read from the objective"
     ),
 }
@@ -235,6 +250,7 @@ EXPECTED_NO_BUDGET = {
 }
 
 _TEMPLATE = "template or fragment, not a service manifest"
+_REF_TARGET = "OpenSLO SLO $ref'd by a manifest, not a service manifest"
 # Every corpus file the loader rejects, with why. Spec examples that should
 # load carry the bead tracking the divergence.
 EXPECTED_REJECTED = {
@@ -252,8 +268,9 @@ EXPECTED_REJECTED = {
     "opensrm/spec/v2/examples/template-extension.yaml": "opensrm-moq0",
     "opensrm/spec/v2/examples/minimal.yaml": "opensrm-ta0m",
     "opensrm/spec/v2/examples/x-service-type.yaml": "opensrm-ta0m",
-    "opensrm/spec/v2/examples/services/api.yaml": "opensrm-1qy1",
-    "opensrm/spec/v2/examples/service-manifest-full.yaml": "opensrm-1qy1",
+    "opensrm/spec/v2/examples/slos/baseline-availability.yaml": _REF_TARGET,
+    "opensrm/spec/v2/examples/slos/payment-availability.yaml": _REF_TARGET,
+    "opensrm/spec/v2/examples/services/slos/checkout-latency-p99.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/services/ai-gate.yaml": "opensrm-moq0",
 }
 
@@ -292,10 +309,46 @@ def _selector(manifest: ReliabilityManifest, slo: str) -> str:
     return ERROR_BUDGET_REMAINING.selector(service=manifest.name, slo=slo)
 
 
+def _external_refs(path: Path) -> list[str]:
+    """Every external ``$ref`` the manifest names (a ``#`` ref points inside
+    the document), read from its YAML without the loader."""
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and not ref.startswith("#"):
+                found.append(ref)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    for document in yaml.safe_load_all(path.read_text()):
+        walk(document)
+    return found
+
+
 def _read(path: Path, spec_dir: Path) -> set[str]:
-    """Each error-budget query measure sends for the manifest."""
+    """Each error-budget query measure sends for the manifest.
+
+    measure reads a directory of manifests, so the manifest goes into one of
+    its own, with every file it ``$ref``s at the same relative path: a
+    deployment's spec directory holds what its manifests reference, and a
+    manifest copied alone would fail measure's load on a ``$ref`` the loader
+    accepted from the corpus (opensrm-l8qb)."""
     spec_dir.mkdir()
     shutil.copy(path, spec_dir / path.name)
+    for ref in _external_refs(path):
+        source = (path.parent / ref).resolve()
+        if not source.is_relative_to(path.parent.resolve()):
+            # Outside the manifest's directory, measure's load root; the
+            # loader refuses it, so a manifest that loaded cannot name one.
+            raise AssertionError(f"$ref {ref!r} leaves the manifest's directory")
+        target = spec_dir / source.relative_to(path.parent.resolve())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, target)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         loaded = load_specs(spec_dir)
