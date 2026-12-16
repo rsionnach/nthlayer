@@ -10,6 +10,10 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./rules:/etc/prometheus/rules:ro
+      # nthlayer-generate's recording rules: demo/demo.sh start points this at
+      # the rules it generates from demo/specs; anything else gets the empty
+      # tracked directory [opensrm-oj7a].
+      - ${NTHLAYER_GENERATED_RULES_DIR:-./generated-rules}:/etc/prometheus/generated:ro
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus

@@ -5,6 +5,8 @@ global:
 rule_files:
   - /etc/prometheus/rules/*.yaml
   - /etc/prometheus/rules/*.yml
+  # nthlayer-generate output (test/docker-compose.yml mount) [opensrm-oj7a]
+  - /etc/prometheus/generated/*.yaml
 
 alerting:
   alertmanagers:

@@ -1,0 +1,52 @@
+name: demo-generate
+
+# opensrm-oj7a: demo/demo.sh start runs nthlayer-generate over demo/specs and
+# the demo Prometheus loads the rules it writes; observe reads the error
+# budgets from them, and nothing else writes them. test/test_demo_generate.sh
+# runs generate's real CLI over the real specs, checks the files with the
+# pinned promtool, and loads them into the pinned Prometheus through
+# test/docker-compose.yml's mount, with the mount unset as the negative case.
+#
+# Siblings at main, as demo.sh resolves them (uv run --directory): generate,
+# and common because generate's path source points at it.
+# Nightly as well as on PRs: a generate change on main can stop the demo's
+# rules loading with no front-door change.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "25 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo-generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: nthlayer
+
+      - uses: actions/checkout@v6
+        with:
+          repository: rsionnach/nthlayer-generate
+          path: nthlayer-generate
+          ref: main
+
+      - uses: actions/checkout@v6
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Run demo-generate test
+        working-directory: nthlayer
+        run: bash test/test_demo_generate.sh

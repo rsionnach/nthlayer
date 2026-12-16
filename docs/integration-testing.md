@@ -226,6 +226,16 @@ opensrm-36es):
   for any PID file whose process is dead, clean up via
   `stop_pid_file` before binding new processes.
 
+After the guards, `cmd_start` runs `nthlayer-generate
+generate-recording-rules` over every spec in `demo/specs` into
+`$OUTPUT_DIR/rules` before Prometheus starts, mounts that directory through
+`test/docker-compose.yml`'s `NTHLAYER_GENERATED_RULES_DIR` (other compose
+users get the empty tracked `test/generated-rules/`), reloads Prometheus and
+waits until every file is loaded. A spec generate refuses, or a file
+Prometheus does not load, fails the start. observe's error budgets come from
+these rules and nothing else, so without them every SLO reads NO_DATA
+(opensrm-oj7a; test: `test/test_demo_generate.sh`).
+
 For worker pipeline architecture see
 `docs/superpowers/specs/2026-04-25-p3-e1-respond-coordinator-worker-design.md`.
 For demo orchestration see `demo/demo.sh` header and

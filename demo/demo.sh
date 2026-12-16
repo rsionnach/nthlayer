@@ -46,6 +46,10 @@ SPECS_DIR="$DEMO_DIR/specs"
 RUN_CORE="uv run --directory $WORKSPACE_ROOT/nthlayer-core"
 RUN_WORKERS="uv run --directory $WORKSPACE_ROOT/nthlayer-workers"
 RUN_BENCH="uv run --directory $WORKSPACE_ROOT/nthlayer-bench"
+# The demo's recording rules come from nthlayer-generate's own CLI, run over
+# demo/specs at start [opensrm-oj7a]: observe reads the error budgets they
+# record, and nothing else writes them.
+RUN_GENERATE="uv run --directory $WORKSPACE_ROOT/nthlayer-generate"
 # fake-service.py emits ai-gate events through nthlayer_common.telemetry,
 # which needs the otel extra; prometheus-client is its own exporter.
 RUN_FAKE="uv run --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
@@ -57,6 +61,10 @@ RUN_SCENARIO="uv run --quiet --script"
 STATE_DB="$OUTPUT_DIR/three-tier.db"
 CORE_PID_FILE="$OUTPUT_DIR/core.pid"
 WORKERS_PID_FILE="$OUTPUT_DIR/workers.pid"
+# generate's rule files, one per spec; test/docker-compose.yml mounts this
+# directory into Prometheus as /etc/prometheus/generated [opensrm-oj7a].
+GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
+PROMETHEUS_GENERATED_DIR="/etc/prometheus/generated"
 
 # ---------------------------------------------------------------------------
 # Styled output helpers (plain — no external dependencies)
@@ -123,7 +131,7 @@ cmd_start_preflight() {
 
     # Three-tier package directories (saun.3 — replaces the legacy
     # nthlayer-learn / nthlayer-measure / etc. checks)
-    local -a packages=(nthlayer-core nthlayer-workers nthlayer-bench nthlayer-common)
+    local -a packages=(nthlayer-core nthlayer-workers nthlayer-bench nthlayer-common nthlayer-generate)
     for pkg in "${packages[@]}"; do
         if [[ -d "$WORKSPACE_ROOT/$pkg" ]]; then
             success "$pkg directory found"
@@ -173,6 +181,85 @@ cmd_start_preflight() {
     fi
 
     success "Pre-flight passed"
+}
+
+# ---------------------------------------------------------------------------
+# Recording rules from nthlayer-generate [opensrm-oj7a]
+# ---------------------------------------------------------------------------
+
+# Run generate's generate-recording-rules over every spec in $SPECS_DIR,
+# one rule file per spec in $GENERATED_RULES_DIR. The demo adds nothing to
+# what generate writes. Any spec generate refuses fails the start: a demo
+# without a service's rules would show that service as NO_DATA, silently.
+generate_rules() {
+    mkdir -p "$GENERATED_RULES_DIR"
+    # Files from an earlier start whose spec is gone would still load.
+    rm -f "$GENERATED_RULES_DIR"/*.yaml
+    local -a specs=("$SPECS_DIR"/*.yaml)
+    if [[ ! -e "${specs[0]}" ]]; then
+        error "no specs in $SPECS_DIR to generate recording rules from"
+        return 1
+    fi
+    local spec name log
+    for spec in "${specs[@]}"; do
+        name="$(basename "$spec" .yaml)"
+        log="$OUTPUT_DIR/generate-${name}.log"
+        if ! $RUN_GENERATE nthlayer-generate generate-recording-rules "$spec" \
+                --output "$GENERATED_RULES_DIR/${name}.yaml" >"$log" 2>&1; then
+            error "nthlayer-generate refused $spec (log: $log)"
+            return 1
+        fi
+        if [[ ! -s "$GENERATED_RULES_DIR/${name}.yaml" ]]; then
+            error "nthlayer-generate wrote no rules for $spec (log: $log)"
+            return 1
+        fi
+    done
+}
+
+# Print one line per generated rule file Prometheus has loaded:
+# "<file basename> <recording rule count>". Reads Prometheus, not the files,
+# so it reports what is being evaluated.
+loaded_generated_rules() {
+    curl -fsS "$PROMETHEUS_URL/api/v1/rules?type=record" \
+        | jq -r --arg dir "$PROMETHEUS_GENERATED_DIR/" '
+            [.data.groups[] | select(.file | startswith($dir))]
+            | group_by(.file)[]
+            | "\(.[0].file | ltrimstr($dir)) \([.[].rules[]] | length)"'
+}
+
+# Reload Prometheus and wait until every file generate_rules wrote is loaded.
+wait_generated_rules_loaded() {
+    local -a want=()
+    local f
+    for f in "$GENERATED_RULES_DIR"/*.yaml; do
+        [[ -e "$f" ]] && want+=("$(basename "$f")")
+    done
+    curl -fsS -X POST "$PROMETHEUS_URL/-/reload" >/dev/null \
+        || { error "Prometheus refused /-/reload"; return 1; }
+    local wait_s="${GENERATED_RULES_WAIT:-30}"
+    local deadline=$(( $(date +%s) + wait_s )) loaded missing
+    while :; do
+        loaded="$(loaded_generated_rules 2>/dev/null | awk '{print $1}')" || loaded=""
+        missing=""
+        for f in "${want[@]}"; do
+            grep -qxF "$f" <<<"$loaded" || missing+=" $f"
+        done
+        [[ -z "$missing" ]] && return 0
+        if [[ $(date +%s) -ge $deadline ]]; then
+            error "Prometheus has not loaded generated rules after ${wait_s}s:$missing"
+            error "check the generated-rules mount in test/docker-compose.yml"
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+# Bring up the named services of test/docker-compose.yml with Prometheus's
+# generated-rules mount pointed at $GENERATED_RULES_DIR. A function so
+# test/test_demo_generate.sh runs the bring-up cmd_start runs [opensrm-oj7a].
+start_docker_stack() {
+    NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR" \
+        docker compose -f "$TEST_DIR/docker-compose.yml" up -d "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -334,7 +421,13 @@ cmd_start() {
     info "Creating $OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"
 
-    # 2. Docker stack — selective bring-up of prometheus + alertmanager +
+    # 2. Recording rules from nthlayer-generate, written before Prometheus
+    #    starts so its bind mount finds them [opensrm-oj7a].
+    header "Generating Recording Rules (nthlayer-generate)"
+    generate_rules || exit 1
+    success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
+
+    # 2b. Docker stack — selective bring-up of prometheus + alertmanager +
     #    otel-collector (which counts the ai-gate fake-service's OTLP
     #    events into the nthlayer_* series, opensrm-s4ui). The full test/docker-compose.yml also includes Grafana but
     #    its provisioning bind-mount is flaky on some Docker Desktop
@@ -343,7 +436,7 @@ cmd_start() {
     #    on the dashboard's data path.
     header "Starting Docker Stack"
     info "Running: docker compose up -d prometheus alertmanager otel-collector (in $TEST_DIR)"
-    docker compose -f "$TEST_DIR/docker-compose.yml" up -d prometheus alertmanager otel-collector
+    start_docker_stack prometheus alertmanager otel-collector
     success "Prometheus + AlertManager + OTel Collector started"
 
     # 3. Wait for Prometheus
@@ -361,6 +454,11 @@ cmd_start() {
         sleep 1
     done
     success "Prometheus is ready"
+    wait_generated_rules_loaded || exit 1
+    local file count
+    while read -r file count; do
+        success "  ${file%.yaml}: $count recording rules loaded"
+    done < <(loaded_generated_rules)
 
     # 4. Fake services (8 services, ports 8001-8008)
     header "Starting Fake Services"
@@ -591,7 +689,15 @@ cmd_scenario() {
     info "Specs:    $SPECS_DIR"
     info "Core:     $CORE_URL"
 
-    clog "$C_GENERATE" "generate" "monitoring infrastructure loaded from OpenSRM specs"
+    # What Prometheus is evaluating from generate's output, read back from
+    # Prometheus [opensrm-oj7a]; none loaded means every budget is NO_DATA.
+    local gen_file gen_count gen_loaded=0
+    while read -r gen_file gen_count; do
+        clog "$C_GENERATE" "generate" "${gen_file%.yaml}: $gen_count recording rules loaded in Prometheus"
+        gen_loaded=$((gen_loaded + 1))
+    done < <(loaded_generated_rules 2>/dev/null || true)
+    (( gen_loaded > 0 )) \
+        || step_failed "generate: Prometheus has no recording rules from nthlayer-generate (run ./demo/demo.sh start)"
 
     # Sanity: workers must be running
     curl -fsS "$CORE_URL/health" >/dev/null 2>&1 \
@@ -842,7 +948,6 @@ cmd_scenario() {
     clog "$C_OBSERVE" "observe" "verdict ancestry chain from triage upward (provenance):"
     show_lineage_tail "$TRIAGE_ID"
 
-    clog "$C_GENERATE" "generate" "all verdicts produced by real NthLayer workers via core HTTP API"
     if (( ${#failed_steps[@]} > 0 )); then
         error "Scenario finished with ${#failed_steps[@]} failed step(s):"
         printf '  - %s\n' "${failed_steps[@]}" >&2

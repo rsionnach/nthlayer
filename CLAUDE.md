@@ -333,6 +333,13 @@ examples, generator-specific scripts.
     (opensrm-92z3.1); push/PR and nightly (opensrm-7bmn).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
+  - `demo-generate.yml` — `test/test_demo_generate.sh`: `demo.sh start`
+    runs nthlayer-generate's `generate-recording-rules` over `demo/specs`
+    and the demo Prometheus loads the files through
+    `test/docker-compose.yml`'s `NTHLAYER_GENERATED_RULES_DIR` mount
+    (observe's error budgets come from them); real generate and common at
+    `main`, pinned Prometheus and promtool; push/PR and nightly
+    (opensrm-oj7a).
   - `release.yml` — meta-package release to PyPI (triggered on
     `meta-v*` tags).
   - `integration-three-tier.yml` — cross-repo three-tier integration
