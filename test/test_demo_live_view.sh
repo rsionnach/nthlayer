@@ -327,12 +327,17 @@ else
 fi
 
 echo "Test 14: wait_grafana_ready refuses a GRAFANA_WAIT that is not whole seconds"
+# Refused means returned to the caller: a bash arithmetic error on the same
+# value would end the whole script instead, so the caller's handler records it.
+harness waitcaller "wait_grafana_ready || echo \$? > \"$WORK/handled\""
 for bad in abc 1.5 -3; do
-    run wait CURL_OK=0 GRAFANA_WAIT="$bad"
-    if [[ $rc -eq 1 && ! -e "$WORK/log.curl" ]]; then
-        pass "GRAFANA_WAIT=$bad refused before polling"
+    rm -f "$WORK/handled"
+    run waitcaller CURL_OK=0 GRAFANA_WAIT="$bad"
+    handled="$(cat "$WORK/handled" 2>/dev/null || echo none)"
+    if [[ "$handled" == 1 && ! -e "$WORK/log.curl" ]]; then
+        pass "GRAFANA_WAIT=$bad refused (returned 1 to the caller) before polling"
     else
-        fail "GRAFANA_WAIT=$bad: rc=$rc, polled=$([[ -e "$WORK/log.curl" ]] && echo yes || echo no)"
+        fail "GRAFANA_WAIT=$bad: caller saw '$handled', rc=$rc, polled=$([[ -e "$WORK/log.curl" ]] && echo yes || echo no)"
     fi
 done
 
