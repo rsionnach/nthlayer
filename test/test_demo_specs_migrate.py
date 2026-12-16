@@ -14,8 +14,10 @@ migrate-manifest`` command:
 - it exits 0 and writes an ``opensrm.nthlayer.io/v2`` document that the
   published nthlayer-common loads, under the same name;
 - the SLOs that come out are exactly the file's: none dropped, none added;
-- a judgment SLO stays one, with its type; which SLOs those are is pinned in
-  EXPECTED_JUDGMENT, not read from the output;
+- a judgment SLO stays one, with its type, named ``{service}-{type}``: the
+  v2 parser's name for an inline judgment item, which migration adopts (Rob,
+  2026-12-15, opensrm-a742; nthlayer-common 5.22.0). Which SLOs are judgment
+  SLOs is pinned in EXPECTED_JUDGMENT, not read from the output;
 - every other SLO keeps its ``indicator.query`` unchanged.
 
 A judgment SLO's v1 query is not compared: v2 judgment SLOs carry a target
@@ -116,10 +118,15 @@ def test_demo_spec_migrates_to_a_loadable_v2_manifest(spec_name: str, tmp_path: 
     assert manifest.name == spec_path.stem
     migrated = {slo.name: slo for slo in manifest.slos}
     assert len(migrated) == len(manifest.slos), f"{spec_name}: a duplicated SLO name"
-    assert set(migrated) == set(declared)
+    # A judgment SLO comes out as `{service}-{type}` (opensrm-a742); a
+    # classical one keeps its name.
+    expected = {
+        (f"{manifest.name}-{name}" if name in judgment else name): name for name in declared
+    }
+    assert set(migrated) == set(expected)
 
     assert {n: s.judgment_type for n, s in migrated.items() if s.judgment_type} == {
-        name: name for name in judgment
+        f"{manifest.name}-{name}": name for name in judgment
     }
     classical = {name: q for name, q in declared.items() if name not in judgment}
     assert {name: migrated[name].indicator_query for name in classical} == classical
