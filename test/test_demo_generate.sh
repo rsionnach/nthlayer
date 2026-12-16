@@ -49,12 +49,14 @@ cleanup() {
     docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" down -v >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
-trap cleanup EXIT
 
 # Source demo.sh for its functions (it returns before dispatch when sourced),
 # then point its output paths at the scratch directory.
 # shellcheck source=../demo/demo.sh
 source "$FRONTDOOR/demo/demo.sh"
+# demo.sh owns the EXIT trap (_start_lock.sh's cleanup registry): a trap set
+# here would be replaced by sourcing it, leaving Prometheus running.
+_demo_register_cleanup cleanup
 set +e  # each test checks its own exit status
 OUTPUT_DIR="$WORK/out"
 GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
