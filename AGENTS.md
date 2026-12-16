@@ -98,6 +98,9 @@ commands are in the workflow that runs each and in
   `NTHLAYER_ECOSYSTEM_ROOT` pointing at the directory that holds the
   `opensrm` and `nthlayer-generate` checkouts.
 - `test/test_otel_collector.py` (`otel-collector.yml`): needs Docker.
+- `test/test_demo_generate.sh` (`demo-generate.yml`): needs Docker and the
+  `nthlayer-generate` and `nthlayer-common` checkouts; `demo.sh start`'s
+  recording rules from nthlayer-generate, loaded into Prometheus.
 - `test/test_jmy18_smoke.py` (`override-binding-smoke.yml`): needs the
   `nthlayer-core` and `nthlayer-override-adapter` checkouts.
 - `test/test_change_ingestion_seam.py` (`change-ingestion-seam.yml`): needs
