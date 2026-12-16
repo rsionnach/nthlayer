@@ -26,6 +26,9 @@
 #   7. With NTHLAYER_GENERATED_RULES_DIR unset, the mount is the empty
 #      tracked dir and wait_generated_rules_loaded fails, so a broken mount
 #      cannot pass as loaded.
+#   8. cmd_start itself hands docker compose the generated-rules directory:
+#      run with a PATH docker stub that records NTHLAYER_GENERATED_RULES_DIR
+#      and its arguments, then exits 1 (so nothing else starts).
 #
 # Needs: uv, docker, jq, curl, and ../nthlayer-generate with its
 # ../nthlayer-common path source. Runs Prometheus under its own compose
@@ -213,6 +216,57 @@ if NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" docker compose -p "$PROJECT" \
     fi
 else
     fail "Prometheus did not start under compose project $PROJECT"
+fi
+
+echo "Test 8: cmd_start points docker compose's mount at the generated rules"
+mkdir -p "$WORK/bin" "$WORK/start-out"
+cat > "$WORK/bin/docker" <<'SH'
+#!/usr/bin/env bash
+# Records what cmd_start's docker call was given, then fails the start.
+printf 'MOUNT=%s\n' "${NTHLAYER_GENERATED_RULES_DIR-<unset>}" >> "$DOCKER_STUB_LOG"
+printf 'ARGS=%s\n' "$*" >> "$DOCKER_STUB_LOG"
+exit 1
+SH
+cat > "$WORK/bin/generate" <<'SH'
+#!/usr/bin/env bash
+# RUN_GENERATE stub: writes a non-empty rule file to --output ($5).
+echo "groups: []" > "$5"
+SH
+chmod +x "$WORK/bin/docker" "$WORK/bin/generate"
+cat > "$WORK/start-harness.sh" <<SH
+source "$FRONTDOOR/demo/demo.sh"
+OUTPUT_DIR="$WORK/start-out"
+GENERATED_RULES_DIR="\$OUTPUT_DIR/rules"
+# Every path set from OUTPUT_DIR at source time, so a running demo's pid
+# files are not read as this start's.
+STATE_DB="\$OUTPUT_DIR/three-tier.db"
+CORE_PID_FILE="\$OUTPUT_DIR/core.pid"
+WORKERS_PID_FILE="\$OUTPUT_DIR/workers.pid"
+RUN_GENERATE="$WORK/bin/generate"
+CORE_PORT=1
+cmd_start
+SH
+unset NTHLAYER_GENERATED_RULES_DIR
+start_rc=0
+env -u NTHLAYER_GENERATED_RULES_DIR PATH="$WORK/bin:$PATH" DOCKER_STUB_LOG="$WORK/docker.log" \
+    bash "$WORK/start-harness.sh" >"$WORK/start.out" 2>&1 || start_rc=$?
+if [[ $start_rc -ne 0 ]]; then
+    pass "cmd_start stops when docker compose fails (exit $start_rc)"
+else
+    fail "cmd_start exited 0 although docker compose failed"
+fi
+mount_seen="$(sed -n 's/^MOUNT=//p' "$WORK/docker.log" 2>/dev/null | head -1)"
+args_seen="$(sed -n 's/^ARGS=//p' "$WORK/docker.log" 2>/dev/null | head -1)"
+if [[ "$mount_seen" == "$WORK/start-out/rules" ]]; then
+    pass "docker compose got NTHLAYER_GENERATED_RULES_DIR=$mount_seen"
+else
+    fail "docker compose got NTHLAYER_GENERATED_RULES_DIR='${mount_seen:-<no docker call>}', want $WORK/start-out/rules (see $WORK/start.out)"
+    tail -5 "$WORK/start.out" >&2
+fi
+if [[ " $args_seen " == *" compose "*" up "*" prometheus "* ]]; then
+    pass "the call was docker compose ... up ... prometheus"
+else
+    fail "unexpected docker call: '${args_seen:-<none>}'"
 fi
 
 echo ""
