@@ -14,10 +14,13 @@
 #   2. payment-api's rules record its availability budget: demo/specs/
 #      payment-api.yaml declares an availability SLO, and observe reads
 #      slo:error_budget_remaining:ratio{service, slo} for it.
-#   3. A spec generate refuses fails generate_rules (RUN_GENERATE=false).
+#   3. generate_rules fails when generate exits non-zero (even having written
+#      a file), and when generate exits 0 but writes no file: two stubs, so
+#      neither check can hide the other.
 #   4. An empty specs directory fails generate_rules.
 #   5. A rule file from an earlier run whose spec is gone is removed.
-#   6. Through test/docker-compose.yml with NTHLAYER_GENERATED_RULES_DIR set,
+#   6. Brought up by start_docker_stack, the function cmd_start uses, with
+#      NTHLAYER_GENERATED_RULES_DIR unset in the test's own environment,
 #      Prometheus loads every generated file (wait_generated_rules_loaded
 #      returns 0, loaded_generated_rules lists them all).
 #   7. With NTHLAYER_GENERATED_RULES_DIR unset, the mount is the empty
@@ -112,15 +115,37 @@ else
     fail "no availability budget for payment-api (got: ${budget_labels:-none})"
 fi
 
-echo "Test 3: a spec generate refuses fails generate_rules"
+echo "Test 3: generate_rules fails on either kind of generate failure"
+# Stubs for RUN_GENERATE, called as:
+#   <stub> nthlayer-generate generate-recording-rules <spec> --output <file>
+cat > "$WORK/generate-exits-1" <<'SH'
+#!/usr/bin/env bash
+# Writes a non-empty rule file, then exits 1.
+echo "groups: []" > "$5"
+exit 1
+SH
+cat > "$WORK/generate-writes-nothing" <<'SH'
+#!/usr/bin/env bash
+# Exits 0 without writing the output file.
+exit 0
+SH
+chmod +x "$WORK/generate-exits-1" "$WORK/generate-writes-nothing"
 saved_run_generate="$RUN_GENERATE"
-RUN_GENERATE="false"
+RUN_GENERATE="$WORK/generate-exits-1"
 if generate_rules 2>/dev/null; then
-    fail "generate_rules exited 0 although generate failed"
+    fail "generate_rules exited 0 although generate exited 1"
 else
-    pass "generate_rules exits non-zero when generate fails"
+    pass "generate_rules exits non-zero when generate exits 1 (file written)"
+fi
+RUN_GENERATE="$WORK/generate-writes-nothing"
+if generate_rules 2>/dev/null; then
+    fail "generate_rules exited 0 although generate wrote no rules"
+else
+    pass "generate_rules exits non-zero when generate writes no rules"
 fi
 RUN_GENERATE="$saved_run_generate"
+# Back to real rules for the tests that follow.
+generate_rules >/dev/null 2>&1 || fail "generate_rules failed restoring real rules"
 
 echo "Test 4: an empty specs directory fails generate_rules"
 saved_specs_dir="$SPECS_DIR"
@@ -144,10 +169,7 @@ fi
 
 PROMETHEUS_URL="http://localhost:$PROM_PORT"
 GENERATED_RULES_WAIT=20
-prom_up() {
-    NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" "$@" \
-        docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" up -d --force-recreate prometheus >/dev/null 2>&1 \
-        || return 1
+prom_ready() {
     local i
     for i in $(seq 1 30); do
         curl -sf "$PROMETHEUS_URL/-/ready" >/dev/null 2>&1 && return 0
@@ -157,7 +179,10 @@ prom_up() {
 }
 
 echo "Test 6: Prometheus loads every generated file through the compose mount"
-if prom_up env NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR"; then
+# The bring-up cmd_start runs; it, not this test, must point the mount.
+unset NTHLAYER_GENERATED_RULES_DIR
+if COMPOSE_PROJECT_NAME="$PROJECT" NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" \
+        start_docker_stack --force-recreate prometheus >/dev/null 2>&1 && prom_ready; then
     if wait_generated_rules_loaded; then
         pass "wait_generated_rules_loaded returns 0"
     else
@@ -177,7 +202,10 @@ else
 fi
 
 echo "Test 7: without the mount, the load check fails"
-if prom_up env -u NTHLAYER_GENERATED_RULES_DIR; then
+# test/docker-compose.yml on its own, as the integration harnesses run it.
+if NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" docker compose -p "$PROJECT" \
+        -f "$TEST_DIR/docker-compose.yml" up -d --force-recreate prometheus >/dev/null 2>&1 \
+        && prom_ready; then
     if wait_generated_rules_loaded 2>/dev/null; then
         fail "wait_generated_rules_loaded returned 0 with nothing mounted"
     else

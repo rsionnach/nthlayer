@@ -254,6 +254,14 @@ wait_generated_rules_loaded() {
     done
 }
 
+# Bring up the named services of test/docker-compose.yml with Prometheus's
+# generated-rules mount pointed at $GENERATED_RULES_DIR. A function so
+# test/test_demo_generate.sh runs the bring-up cmd_start runs [opensrm-oj7a].
+start_docker_stack() {
+    NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR" \
+        docker compose -f "$TEST_DIR/docker-compose.yml" up -d "$@"
+}
+
 # ---------------------------------------------------------------------------
 # start — bring up infrastructure
 # ---------------------------------------------------------------------------
@@ -428,8 +436,7 @@ cmd_start() {
     #    on the dashboard's data path.
     header "Starting Docker Stack"
     info "Running: docker compose up -d prometheus alertmanager otel-collector (in $TEST_DIR)"
-    NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR" \
-        docker compose -f "$TEST_DIR/docker-compose.yml" up -d prometheus alertmanager otel-collector
+    start_docker_stack prometheus alertmanager otel-collector
     success "Prometheus + AlertManager + OTel Collector started"
 
     # 3. Wait for Prometheus
