@@ -73,6 +73,7 @@ uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
 
 # Demo regression tests; no Docker
 bash test/test_demo_paths.sh
+bash test/test_demo_live_view.sh
 bash test/test_demo_start_lock.sh
 
 # Demo specs against the PUBLISHED packages (demo-specs.yml)
