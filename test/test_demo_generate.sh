@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# test_demo_generate.sh — demo/demo.sh loads nthlayer-generate's recording
+# rules into the demo Prometheus [opensrm-oj7a].
+#
+# observe reads the error budget from slo:error_budget_remaining:ratio, which
+# only nthlayer-generate's recording rules write. Before oj7a the demo never
+# ran generate, so every SLO read NO_DATA and nothing failed. These tests use
+# the real generate CLI (../nthlayer-generate, at whatever it is checked out
+# at) over the real demo/specs, and a real Prometheus at the image
+# test/docker-compose.yml pins.
+#
+#   1. generate_rules writes one non-empty rule file per demo spec, and
+#      promtool (the pinned Prometheus image) accepts every file.
+#   2. payment-api's rules record its availability budget: demo/specs/
+#      payment-api.yaml declares an availability SLO, and observe reads
+#      slo:error_budget_remaining:ratio{service, slo} for it.
+#   3. A spec generate refuses fails generate_rules (RUN_GENERATE=false).
+#   4. An empty specs directory fails generate_rules.
+#   5. A rule file from an earlier run whose spec is gone is removed.
+#   6. Through test/docker-compose.yml with NTHLAYER_GENERATED_RULES_DIR set,
+#      Prometheus loads every generated file (wait_generated_rules_loaded
+#      returns 0, loaded_generated_rules lists them all).
+#   7. With NTHLAYER_GENERATED_RULES_DIR unset, the mount is the empty
+#      tracked dir and wait_generated_rules_loaded fails, so a broken mount
+#      cannot pass as loaded.
+#
+# Needs: uv, docker, jq, curl, and ../nthlayer-generate with its
+# ../nthlayer-common path source. Runs Prometheus under its own compose
+# project and port, so a running demo is not touched.
+
+set -euo pipefail
+
+TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FRONTDOOR="$(cd "$TEST_DIR/.." && pwd)"
+
+pass_count=0
+fail_count=0
+pass() { echo "  PASS: $*"; pass_count=$((pass_count + 1)); }
+fail() { echo "  FAIL: $*" >&2; fail_count=$((fail_count + 1)); }
+
+for cmd in uv docker jq curl; do
+    command -v "$cmd" >/dev/null || { echo "FAIL: $cmd not found" >&2; exit 1; }
+done
+
+WORK="$(mktemp -d)"
+PROJECT="nthlayer-oj7a-test-$$"
+PROM_PORT="${NTHLAYER_TEST_PROMETHEUS_PORT:-19090}"
+cleanup() {
+    docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" down -v >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Source demo.sh for its functions (it returns before dispatch when sourced),
+# then point its output paths at the scratch directory.
+# shellcheck source=../demo/demo.sh
+source "$FRONTDOOR/demo/demo.sh"
+set +e  # each test checks its own exit status
+OUTPUT_DIR="$WORK/out"
+GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
+mkdir -p "$OUTPUT_DIR"
+
+if [[ ! -d "$WORKSPACE_ROOT/nthlayer-generate" ]]; then
+    echo "FAIL: nthlayer-generate not found at $WORKSPACE_ROOT/nthlayer-generate" >&2
+    exit 1
+fi
+
+PROM_IMAGE="$(awk '/^  prometheus:/{p=1} p && /image:/{print $2; exit}' "$TEST_DIR/docker-compose.yml")"
+[[ -n "$PROM_IMAGE" ]] || { echo "FAIL: no prometheus image in docker-compose.yml" >&2; exit 1; }
+
+echo "Test 1: one rule file per demo spec, each accepted by promtool"
+if generate_rules; then
+    pass "generate_rules exits 0 over $SPECS_DIR"
+else
+    fail "generate_rules failed over $SPECS_DIR"
+fi
+spec_count=0
+for spec in "$SPECS_DIR"/*.yaml; do
+    spec_count=$((spec_count + 1))
+    name="$(basename "$spec" .yaml)"
+    if [[ -s "$GENERATED_RULES_DIR/$name.yaml" ]]; then
+        pass "$name: rule file written"
+    else
+        fail "$name: no rule file"
+    fi
+done
+(( spec_count > 0 )) || fail "no specs found in $SPECS_DIR"
+# sh -c so the container expands the glob; the host's paths differ.
+if docker run --rm --entrypoint sh -v "$GENERATED_RULES_DIR:/rules:ro" \
+        "$PROM_IMAGE" -c 'promtool check rules /rules/*.yaml' >"$WORK/promtool.log" 2>&1; then
+    pass "promtool ($PROM_IMAGE) accepts every generated file"
+else
+    fail "promtool rejected generated rules: $(tail -5 "$WORK/promtool.log")"
+fi
+
+echo "Test 2: payment-api's availability budget is recorded"
+budget_labels="$(uv run --quiet --no-project --with pyyaml python - "$GENERATED_RULES_DIR/payment-api.yaml" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+for group in doc.get("groups", []):
+    for rule in group.get("rules", []):
+        if rule.get("record") == "slo:error_budget_remaining:ratio":
+            labels = rule.get("labels", {})
+            print(f'{labels.get("service")}/{labels.get("slo")}')
+PY
+)"
+if grep -qxF "payment-api/availability" <<<"$budget_labels"; then
+    pass "slo:error_budget_remaining:ratio{service=payment-api, slo=availability}"
+else
+    fail "no availability budget for payment-api (got: ${budget_labels:-none})"
+fi
+
+echo "Test 3: a spec generate refuses fails generate_rules"
+saved_run_generate="$RUN_GENERATE"
+RUN_GENERATE="false"
+if generate_rules 2>/dev/null; then
+    fail "generate_rules exited 0 although generate failed"
+else
+    pass "generate_rules exits non-zero when generate fails"
+fi
+RUN_GENERATE="$saved_run_generate"
+
+echo "Test 4: an empty specs directory fails generate_rules"
+saved_specs_dir="$SPECS_DIR"
+SPECS_DIR="$WORK/no-specs"
+mkdir -p "$SPECS_DIR"
+if generate_rules 2>/dev/null; then
+    fail "generate_rules exited 0 with no specs"
+else
+    pass "generate_rules exits non-zero with no specs"
+fi
+SPECS_DIR="$saved_specs_dir"
+
+echo "Test 5: a stale rule file is removed"
+echo "groups: []" > "$GENERATED_RULES_DIR/gone-service.yaml"
+generate_rules >/dev/null 2>&1
+if [[ -e "$GENERATED_RULES_DIR/gone-service.yaml" ]]; then
+    fail "stale gone-service.yaml survived generate_rules"
+else
+    pass "stale gone-service.yaml removed"
+fi
+
+PROMETHEUS_URL="http://localhost:$PROM_PORT"
+GENERATED_RULES_WAIT=20
+prom_up() {
+    NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" "$@" \
+        docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" up -d --force-recreate prometheus >/dev/null 2>&1 \
+        || return 1
+    local i
+    for i in $(seq 1 30); do
+        curl -sf "$PROMETHEUS_URL/-/ready" >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    return 1
+}
+
+echo "Test 6: Prometheus loads every generated file through the compose mount"
+if prom_up env NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR"; then
+    if wait_generated_rules_loaded; then
+        pass "wait_generated_rules_loaded returns 0"
+    else
+        fail "wait_generated_rules_loaded failed with the mount set"
+    fi
+    loaded="$(loaded_generated_rules | awk '{print $1}')"
+    for f in "$GENERATED_RULES_DIR"/*.yaml; do
+        b="$(basename "$f")"
+        if grep -qxF "$b" <<<"$loaded"; then
+            pass "Prometheus loaded $b"
+        else
+            fail "Prometheus did not load $b"
+        fi
+    done
+else
+    fail "Prometheus did not start under compose project $PROJECT"
+fi
+
+echo "Test 7: without the mount, the load check fails"
+if prom_up env -u NTHLAYER_GENERATED_RULES_DIR; then
+    if wait_generated_rules_loaded 2>/dev/null; then
+        fail "wait_generated_rules_loaded returned 0 with nothing mounted"
+    else
+        pass "wait_generated_rules_loaded fails when the rules are not mounted"
+    fi
+else
+    fail "Prometheus did not start under compose project $PROJECT"
+fi
+
+echo ""
+echo "Passed: $pass_count  Failed: $fail_count"
+(( fail_count == 0 ))
