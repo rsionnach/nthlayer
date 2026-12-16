@@ -15,6 +15,9 @@
 #     2 blocked (nthlayer-workers cli.py _run_gate); render_explanation.py
 #     exits 0.
 #   - runner: scenario-runner.py, which runs for the scenario's length.
+#   - loaded_generated_rules (demo.sh): one "<file> <count>" line per
+#     nthlayer-generate rule file Prometheus has loaded, nothing when none
+#     is [opensrm-oj7a]. STUB_GENERATED_RULES is its output.
 #
 # No Docker, no network. Runs in about 35s (each case waits for its stub
 # runner, ~2s).
@@ -97,6 +100,12 @@ RUN_SCENARIO="$STUBS/runner"
 OUTPUT_DIR="$WORK/out"
 DEMO_PAUSE=0
 curl() { return 0; }             # core's /health and ancestry lookups
+loaded_generated_rules() {
+    echo "generated_rules" >> "\$STUB_LOG"
+    [[ -n "\${STUB_GENERATED_RULES-payment-api.yaml 8}" ]] \
+        && printf '%s\\n' "\${STUB_GENERATED_RULES-payment-api.yaml 8}"
+    return 0
+}
 # The 35s ramp and the pauses. With STUB_RUNNER_SECS=0 the ramp waits for the
 # runner to be gone, so the early-exit check never races it; otherwise the
 # stub runner (2s) outlives the 0.2s ramp.
@@ -178,6 +187,9 @@ run_case no-gate-anchor 1 STUB_FAIL=deploy_gate
 assert_calls no-gate-anchor portfolio_status 2   # step 8 still ran
 run_case runner-failed 1 STUB_RUNNER_RC=4
 assert_ran runner-failed gate yes
+run_case no-generated-rules 1 STUB_GENERATED_RULES=
+assert_ran no-generated-rules generated_rules yes
+assert_ran no-generated-rules gate yes
 run_case gate-eval-error 1 STUB_GATE_EXIT=1
 run_case gate-inconclusive 1 STUB_GATE_EXIT=3
 run_case gate-exit2-no-json 1 STUB_GATE_EXIT=2 STUB_GATE_DECISION=none
