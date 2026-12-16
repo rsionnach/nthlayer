@@ -432,13 +432,10 @@ cmd_start() {
     generate_rules || exit 1
     success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
 
-    # 2b. Docker stack — selective bring-up of prometheus + alertmanager +
-    #    otel-collector (which counts the ai-gate fake-service's OTLP
-    #    events into the nthlayer_* series, opensrm-s4ui). The full test/docker-compose.yml also includes Grafana but
-    #    its provisioning bind-mount is flaky on some Docker Desktop
-    #    setups. The browser demo's Grafana link still works if a
-    #    Grafana instance is running separately; the demo does not depend
-    #    on the dashboard's data path.
+    # 2b. Docker stack — prometheus + alertmanager + otel-collector (which
+    #    counts the ai-gate fake-service's OTLP events into the nthlayer_*
+    #    series, opensrm-s4ui) + grafana, half of the live view `demo`
+    #    opens (opensrm-a5dh), so start waits for it below.
     header "Starting Docker Stack"
     info "Running: docker compose up -d prometheus alertmanager otel-collector grafana (in $TEST_DIR)"
     start_docker_stack prometheus alertmanager otel-collector grafana
@@ -972,6 +969,12 @@ stop_pid_file() {
 
 cmd_teardown() {
     header "NthLayer Demo — Teardown"
+
+    # 0. A verdict-feed sidecar or HTTP server from a start before
+    #    opensrm-a5dh removed them: stop it before demo-output/ (its only
+    #    PID record) goes.
+    stop_pid_file "$OUTPUT_DIR/verdict-feed.pid" "verdict-feed (legacy)"
+    stop_pid_file "$OUTPUT_DIR/http-server.pid" "HTTP server (legacy)"
 
     # 1. Workers + core (saun.3 — replaces individual CLI component
     #    teardown). Order matters: workers stop first so any in-flight

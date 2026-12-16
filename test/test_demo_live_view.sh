@@ -26,6 +26,8 @@
 #      the demo core, and bench's exit status is cmd_demo's.
 #   9. open_url uses xdg-open when it exists, not open (on Linux `open` can
 #      be openvt).
+#  10. teardown stops a verdict-feed sidecar and HTTP server left by a start
+#      from before a5dh, whose PID files demo-output/ held.
 #
 # No Docker, no network: curl, docker, xdg-open, open and bench are stubs.
 # Needs ../nthlayer-bench and ../nthlayer-common (CI sparse-checks-out the
@@ -99,7 +101,7 @@ SH
 cat > "$WORK/bin/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG.docker"
-exit 1
+exit "${DOCKER_RC:-1}"
 SH
 cat > "$WORK/bin/generate" <<'SH'
 #!/usr/bin/env bash
@@ -229,6 +231,25 @@ if [[ -e "$WORK/log.xdg-open" && ! -e "$WORK/log.open" ]]; then
 else
     fail "xdg-open=$([[ -e "$WORK/log.xdg-open" ]] && echo yes || echo no) open=$([[ -e "$WORK/log.open" ]] && echo yes || echo no)"
 fi
+
+echo "Test 10: teardown stops a legacy verdict-feed and HTTP server"
+mkdir -p "$WORK/out"
+sleep 300 & feed_pid=$!
+sleep 300 & http_pid=$!
+echo "$feed_pid" > "$WORK/out/verdict-feed.pid"
+echo "$http_pid" > "$WORK/out/http-server.pid"
+harness teardown 'cmd_teardown'
+run teardown DOCKER_RC=0
+for entry in "verdict-feed:$feed_pid" "http-server:$http_pid"; do
+    pid=${entry#*:}
+    if kill -0 "$pid" 2>/dev/null; then
+        fail "${entry%%:*} (PID $pid) still running after teardown (rc=$rc, see $WORK/teardown.out)"
+        kill "$pid" 2>/dev/null || true
+    else
+        pass "${entry%%:*} (PID $pid) stopped by teardown"
+    fi
+done
+wait "$feed_pid" "$http_pid" 2>/dev/null || true
 
 echo ""
 echo "Passed: $pass_count  Failed: $fail_count"
