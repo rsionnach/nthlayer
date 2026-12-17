@@ -1105,13 +1105,16 @@ def test_a_refused_batch_with_a_malformed_target_is_a_reason_not_a_crash(tmp_pat
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
-def test_a_refused_batch_named_only_by_its_batch_bead_is_a_reason(tmp_path, stub):
+@pytest.mark.parametrize("members", ["opensrm-fx.1", 5, {"opensrm-fx.1": 1}])
+def test_a_refused_batch_named_only_by_its_batch_bead_is_a_reason(tmp_path, stub, members):
     """A PR whose subjects name only the batch (an r5 fix commit) still hears
-    why its batch's record was refused, and gets the hand-merge note."""
+    why its batch's record was refused, and gets the hand-merge note, whatever
+    malformed value the declared members hold (a string, a non-iterable, a
+    mapping: thm6.3's builder refuses each)."""
     stub["view"] = view(files=("scripts/r5_record.py",), subjects=GROUPED[2:])
     path = batch(tmp_path)
     rec = json.loads(path.read_text())
-    rec["audit_trail"][0]["members"] = "opensrm-fx.1"
+    rec["audit_trail"][0]["members"] = members
     path.write_text(json.dumps(rec))
     with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused") as e:
         mc.judge(tmp_path, REPO, "7", BOUND)
