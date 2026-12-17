@@ -2075,7 +2075,8 @@ def test_a_summary_whose_name_is_not_a_string_is_refused():
 # ---------------------------------------------------------- archive (edix)
 #
 # r5-supervise Final step 3a: target r5-state-<bead>-completed.json (<bead>
-# without "opensrm-"), else r5-state-<bead>-<repo>-completed.json, else stop;
+# without "opensrm-"), else r5-state-<bead>-<repo>-completed.json, else that
+# name numbered from 2 (opensrm-m57x);
 # build, validate, move without overwriting, and only then remove the state
 # file. opensrm-edix makes that one command so it cannot be half-done.
 
@@ -2126,12 +2127,86 @@ def _refused_archive(tmp_path, record, before=()) -> tuple:
     return out, st, archives
 
 
-def test_archive_refuses_when_both_names_are_taken(tmp_path):
-    taken = ("r5-state-fx.1-completed.json", "r5-state-fx.1-nthlayer-completed.json")
-    out, st, archives = _refused_archive(tmp_path, _finished(), taken)
-    assert out.returncode == 2
-    assert "archive_exists" in out.stderr
-    assert st.exists() and archives == sorted(taken)
+# opensrm-m57x: a bead or batch gated a third time in one repo (z1ru: a
+# failed round 0, a gate, a re-gate after merging main) numbers its archive
+# rather than stopping for a name typed by hand.
+TWO_TAKEN = ("r5-state-fx.1-completed.json", "r5-state-fx.1-nthlayer-completed.json")
+
+
+def _taken(tmp_path, names) -> Path:
+    claude = tmp_path / "root" / ".claude"
+    claude.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (claude / name).write_text(json.dumps({"other": name}))
+    return claude
+
+
+def test_archive_numbers_the_repo_name_when_both_names_are_taken(tmp_path):
+    claude = _taken(tmp_path, TWO_TAKEN)
+    out, st, _ = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    target = claude / "r5-state-fx.1-nthlayer-2-completed.json"
+    assert out.stdout.strip() == str(target)
+    assert json.loads(target.read_text()) == r5_record.build(_finished())
+    for name in TWO_TAKEN:  # never overwritten
+        assert json.loads((claude / name).read_text()) == {"other": name}
+    assert not st.exists()
+
+
+def test_archive_takes_the_next_number_after_a_numbered_one(tmp_path):
+    claude = _taken(tmp_path, (*TWO_TAKEN, "r5-state-fx.1-nthlayer-2-completed.json"))
+    out, st, _ = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(claude / "r5-state-fx.1-nthlayer-3-completed.json")
+    assert json.loads((claude / "r5-state-fx.1-nthlayer-2-completed.json").read_text()) == {
+        "other": "r5-state-fx.1-nthlayer-2-completed.json"}
+
+
+def test_a_multi_repo_record_numbers_the_plain_name(tmp_path):
+    """No single repo (build leaves repo null): the numbers follow the bead."""
+    g = full_gate()
+    g["diff_range"]["nthlayer-common"] = {"base": "5555555", "head": "6666666", "worktree": None}
+    assert r5_record.build(g)["repo"] is None
+    claude = _taken(tmp_path, ("r5-state-fx.1-completed.json",))
+    out, st, _ = _archive(tmp_path, _finished(g))
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(claude / "r5-state-fx.1-2-completed.json")
+
+
+def test_a_rerun_finds_its_own_numbered_record(tmp_path):
+    """Killed between the link and the state's removal: the re-run removes the
+    state and writes nothing new, whatever number the first run took."""
+    claude = _taken(tmp_path, TWO_TAKEN)
+    own = claude / "r5-state-fx.1-nthlayer-2-completed.json"
+    own.write_text(json.dumps(r5_record.build(_finished())))
+    out, st, _ = _archive(tmp_path, _finished())
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(own)
+    assert not (claude / "r5-state-fx.1-nthlayer-3-completed.json").exists()
+    assert not st.exists()
+
+
+def test_archive_names_are_the_two_3a_names_then_numbered():
+    names = r5_record.archive_names("fx.1", "nthlayer")
+    assert names[:4] == ["r5-state-fx.1-completed.json", "r5-state-fx.1-nthlayer-completed.json",
+                         "r5-state-fx.1-nthlayer-2-completed.json",
+                         "r5-state-fx.1-nthlayer-3-completed.json"]
+    assert len(names) == 2 + r5_record.ARCHIVE_NUMBERED
+    assert len(set(names)) == len(names)
+
+
+def test_archive_refuses_when_every_name_is_taken(tmp_path, monkeypatch):
+    """The search is finite: past ARCHIVE_NUMBERED it stops for a name."""
+    monkeypatch.setattr(r5_record, "ARCHIVE_NUMBERED", 2)
+    claude = _taken(tmp_path, r5_record.archive_names("fx.1", "nthlayer"))
+    st = claude / "r5-active-nthlayer.json"
+    st.write_text(json.dumps(_finished()))
+    with pytest.raises(r5_record.ArchiveRefused) as exc:
+        r5_record.archive(st, tmp_path / "root")
+    assert exc.value.reason == "archive_exists"
+    assert st.exists()
+    assert sorted(p.name for p in claude.glob("r5-state-*-completed.json")) == sorted(
+        r5_record.archive_names("fx.1", "nthlayer"))
 
 
 @pytest.mark.parametrize("make,reason", [
