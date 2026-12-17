@@ -1074,3 +1074,32 @@ def test_a_batch_main_refuses_names_the_bootstrap(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
     assert "r5-state-fx-completed.json: batch record_refused: bad_batch_event" in str(e.value)
     assert e.value.bootstrap == "changes"
+
+
+def test_an_unreadable_archive_does_not_stop_the_scan(tmp_path, stub):
+    """One corrupt archive anywhere in .claude/ must not crash the check for
+    every PR: the batch that covers this one still allows it."""
+    stub["view"] = view(subjects=GROUPED)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "r5-state-zz-completed.json").write_text("{not json")
+    batch(tmp_path)
+    assert "from batch opensrm-fx" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_refused_batch_naming_none_of_the_beads_is_ignored(tmp_path, stub):
+    """An unrelated broken batch adds no reason and no hand-merge note."""
+    stub["view"] = view(files=("scripts/r5_record.py",))
+    archive(tmp_path, "r5-state-yy-completed.json", bead="opensrm-yy",
+            members=["opensrm-yy.1", "opensrm-yy.1"])
+    with pytest.raises(mc.Refused) as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "opensrm-yy" not in str(e.value) and e.value.bootstrap is None
+
+
+def test_a_refused_batch_with_a_malformed_target_is_a_reason_not_a_crash(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED[:2])
+    path = batch(tmp_path, members=("opensrm-fx.1", "opensrm-fx.1"))
+    rec = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(rec, target_bead=[BATCH])))
+    with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused"):
+        mc.judge(tmp_path, REPO, "7", BOUND)

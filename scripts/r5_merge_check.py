@@ -487,9 +487,11 @@ def archives_for(root: Path, bead: str, repo_name: str) -> list[Path]:
     return out
 
 
-def batch_archives(root: Path) -> list[Path]:
-    """Every archive of a grouped gate: one whose audit trail holds a
-    ``batch_declared`` event (opensrm-thm6.3), whatever its name says."""
+def batch_archives(root: Path) -> list[tuple[Path, dict]]:
+    """Every archive of a grouped gate, with its parsed record: one whose
+    audit trail holds a ``batch_declared`` event (opensrm-thm6.3), whatever
+    its name says. Parsed once, so a file rewritten under the scan is never
+    read twice."""
     out = []
     for path in sorted((root / ".claude").glob("r5-state-*-completed.json")):
         try:
@@ -499,7 +501,7 @@ def batch_archives(root: Path) -> list[Path]:
         trail = data.get("audit_trail") if isinstance(data, dict) else None
         if isinstance(trail, list) and any(
                 isinstance(e, dict) and e.get("event") == r5_record.BATCH_DECLARED for e in trail):
-            out.append(path)
+            out.append((path, data))
     return out
 
 
@@ -510,17 +512,16 @@ def batch_cover(root: Path, beads: list, name: str, tree: str) -> tuple:
     wanted = set(beads)
     reasons: list[str] = []
     unreadable = False
-    for path in batch_archives(root):
-        data = json.loads(path.read_text(encoding="utf-8"))
+    for path, data in batch_archives(root):
         try:
             built = r5_record.build(data)
         except r5_record.BuildRefused as exc:
             declared = [e for e in data["audit_trail"] if isinstance(e, dict)
                         and e.get("event") == r5_record.BATCH_DECLARED]
             listed = declared[0].get("members") if declared else None
-            named = {data.get("target_bead"),
-                     *(m for m in (listed if isinstance(listed, list) else ())
-                       if isinstance(m, str))}
+            named = {b for b in (data.get("target_bead"),
+                                 *(listed if isinstance(listed, list) else ()))
+                     if isinstance(b, str)}
             if wanted & named:
                 reasons.append(f"{path.name}: batch record_refused: {exc}")
                 unreadable = True
