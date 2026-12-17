@@ -660,9 +660,14 @@ cmd_demo() {
 # baseline between runs: ./demo/demo.sh teardown && ./demo/demo.sh start
 # (no Prometheus volume is mounted, so docker compose down wipes the
 # TSDB).
-# Core's rows are not the problem: the waits for a run's own rows (breach,
-# snapshot, triage, case, deploy_gate) take only rows created since it began
-# (RUN_STARTED), so a second run never reads the first run's [opensrm-gtdg].
+# The waits for a run's own rows (breach, snapshot, triage, case,
+# deploy_gate) take only rows created since it began (RUN_STARTED), so a
+# second run never reads the first run's [opensrm-gtdg]. That does not make
+# a quick re-run work: measure emits a quality_breach only when an SLO
+# moves into breach (nthlayer-workers measure/worker.py,
+# _detect_transitions), so while fraud-detect's SLO is still in breach from
+# the last run, this run's step 3 gets none and fails after 180s. Run
+# teardown && start between runs, or wait until the SLO has recovered.
 
 cmd_scenario() {
     header "NthLayer Demo — Running Scenario"
@@ -798,7 +803,7 @@ cmd_scenario() {
     breach_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type quality_breach \
         --service fraud-detect --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 180 --interval 2) \
-        || { clog "$C_MEASURE" "measure" "no quality_breach for fraud-detect in 180s"; \
+        || { clog "$C_MEASURE" "measure" "no quality_breach for fraud-detect in 180s since $RUN_STARTED (measure emits one when an SLO moves into breach)"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$breach_out"
     local QUALITY_BREACH_ID="$VERDICT_ID"

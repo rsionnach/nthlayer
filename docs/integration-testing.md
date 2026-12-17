@@ -248,6 +248,14 @@ and runs `nthlayer-bench --core-url` against the demo core in the terminal
 nthlayer-site: the site's walkthrough is example data, not the running stack
 (opensrm-a5dh; test: `test/test_demo_live_view.sh`).
 
+Running `./demo/demo.sh scenario` again against one `start`: the waits for
+the run's own rows (breach, snapshot, triage, case, deploy_gate) take
+`--created-after` the run's start, so it never reads an earlier run's rows
+(opensrm-gtdg). It still needs a fresh breach, and measure emits one only
+when an SLO moves into breach: while fraud-detect's SLO is still in breach
+from the last run, step 3 fails after 180s. Run `teardown && start` between
+runs, or wait for the SLO to recover.
+
 For worker pipeline architecture see
 `docs/superpowers/specs/2026-04-25-p3-e1-respond-coordinator-worker-design.md`.
 For demo orchestration see `demo/demo.sh` header and
