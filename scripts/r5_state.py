@@ -228,7 +228,11 @@ class _Op(str):
 
 
 def _is_state(word: str) -> bool:
-    return fnmatch.fnmatch(Path(word.rstrip("/")).name, STATE_GLOB)
+    """A state file's path, or a glob naming r5-active- that the shell may
+    expand to one (rm .claude/r5-active-*)."""
+    name = Path(word.rstrip("/")).name
+    return fnmatch.fnmatch(name, STATE_GLOB) or (
+        "r5-active-" in name and any(ch in name for ch in "*?["))
 
 
 def _closing(text: str, i: int) -> int:
@@ -286,6 +290,10 @@ def _scan(text: str) -> tuple[list[list[str]], list[str]]:
         elif c == "\n":
             end_command()
             i += 1
+        elif c == "#" and not in_word:
+            # A comment runs to the end of the line (bash(1), COMMENTS).
+            j = text.find("\n", i)
+            i = n if j < 0 else j
         elif c == "\\":
             if i + 1 < n and text[i + 1] == "\n":
                 end_word()

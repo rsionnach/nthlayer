@@ -526,6 +526,13 @@ def _hook(payload: str) -> int:
     pytest.param(f"command -p rm {STATE}", id="command-p-takes-no-value"),
     pytest.param(f"exec -a name rm {STATE}", id="exec-a-takes-a-value"),
     pytest.param(f"env -u HOME rm {STATE}", id="env-u-takes-a-value"),
+    pytest.param(f"jq . x > {STATE} # it's the state", id="write-before-a-comment"),
+    pytest.param(f"# don't do this by hand\nrm {STATE}", id="write-after-a-comment-line"),
+    pytest.param(f"jq . x  # first\nrm {STATE}", id="comment-ends-at-its-newline"),
+    pytest.param(f"echo a#b > {STATE}", id="hash-inside-a-word-then-redirect"),
+    pytest.param("rm /eco/.claude/r5-active-*", id="glob-ending-in-star"),
+    pytest.param("rm /eco/.claude/r5-active-nthlayer.js?n", id="glob-with-question-mark"),
+    pytest.param("cp -t /eco/.claude/ /tmp/r5-active-nthlayer.json", id="cp-t-lands-a-state-name"),
     pytest.param(f"rm -f\\\n{STATE}", id="backslash-newline-continues"),
     pytest.param(f'x="$(cat $(ls) > {STATE})"', id="redirect-after-nested-substitution"),
     pytest.param(f'x="$(rm {STATE}', id="unclosed-quoted-substitution"),
@@ -563,6 +570,11 @@ def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
     pytest.param(f"cp {STATE} /tmp/copy.json 2>/dev/null", id="cp-source-then-stderr-redirect"),
     pytest.param(f"cp new.json {STATE} '2'>/dev/null", id="quoted-digit-is-a-word"),
     pytest.param(f"perl -C7 -ne 'print' {STATE}", id="perl-C-value-holds-no-i"),
+    pytest.param(f"jq .passes {STATE}  # what's open", id="apostrophe-in-a-comment"),
+    pytest.param(f"# don't touch by hand\njq . {STATE}", id="comment-line-before-a-read"),
+    pytest.param(f"jq . {STATE} # > {STATE}", id="redirect-inside-a-comment"),
+    pytest.param(f"echo a#b > /tmp/x; jq . {STATE}", id="hash-inside-a-word-is-not-a-comment"),
+    pytest.param("ls /eco/.claude/r5-active-*", id="glob-read"),
 ])
 def test_hook_allows_reads_and_the_guarded_tools(command: str) -> None:
     assert _hook(_bash(command)) == 0

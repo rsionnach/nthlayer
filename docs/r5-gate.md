@@ -369,7 +369,8 @@ that is the provenance pass's kill check.
   `r5-active-*.json` path, or a Bash command in which a literal such path is
   a redirection target, a `tee`, `rm`, `mv` or `truncate` argument, the
   destination of `cp`, `install` or `ln`, a file `sed -i` or `perl -i` edits,
-  or `dd of=`. Reads pass. A path the shell computes (`> $SF`) is not seen:
+  or `dd of=`; a glob naming `r5-active-` counts as such a path. Reads and
+  comments pass. A path the shell computes (`> $SF`) is not seen:
   the hook stops the literal mistake, not a determined writer. A stale or
   foreign state is the owner's to remove by hand (opensrm-uhq8).
 - **Tests.** The lock and the hook are tested by
