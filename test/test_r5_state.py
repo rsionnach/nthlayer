@@ -437,3 +437,123 @@ def test_path_prints_the_state_file_beside_the_lock(root: Path) -> None:
     r = _run(root, "path", "--repo", REPO)
     assert r.returncode == 0
     assert Path(r.stdout.strip()) == _path(root)
+
+
+# ------------------------------------------------------------------ hook
+#
+# Sources for the hook's inputs and expected values (opensrm-uhq8), never the
+# script: the PreToolUse payload is ``{"tool_name", "tool_input"}`` with
+# ``tool_input.command`` for Bash and ``file_path`` (``notebook_path`` for
+# NotebookEdit) for the file tools, and exit 2 blocks the call; bash(1)
+# REDIRECTION for which operators write their target (``>``, ``>>``, ``>|``,
+# ``&>``, ``<>``) and which do not (``<``, ``2>&1``, ``<<<``); bash(1) Here
+# Documents for a heredoc body being data; the commands' own manuals for
+# which argument they write (mv moves its source, cp/install/ln write the
+# last operand, sed -i / perl -i edit their files, dd writes ``of=``). The
+# flni incident's own command shape is the first refused case.
+
+STATE = "/eco/.claude/r5-active-nthlayer.json"
+
+
+def _bash(command: str) -> str:
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+
+
+def _hook(payload: str) -> int:
+    out, err = io.StringIO(), io.StringIO()
+    old_stdin = sys.stdin
+    sys.stdin = io.StringIO(payload)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return rs.main(["hook"])
+    finally:
+        sys.stdin = old_stdin
+
+
+@pytest.mark.parametrize("command", [
+    pytest.param(f"jq '.audit_trail += [1]' {STATE} > {STATE}.tmp && mv {STATE}.tmp {STATE}", id="flni-incident-shape"),
+    pytest.param(f"jq . x > {STATE}", id="redirect"),
+    pytest.param(f"jq . x >{STATE}", id="redirect-touching"),
+    pytest.param(f"jq . x >> '{STATE}'", id="append-quoted"),
+    pytest.param(f"jq . x >| {STATE}", id="clobber"),
+    pytest.param(f"jq . x &> {STATE}", id="stdout-and-stderr"),
+    pytest.param(f"exec 3<> {STATE}", id="read-write-open"),
+    pytest.param(f"cat x | tee {STATE}", id="tee"),
+    pytest.param(f"cat x | tee -a {STATE} >/dev/null", id="tee-append"),
+    pytest.param(f"mv {STATE} /tmp/aside.json", id="mv-source"),
+    pytest.param(f"mv /tmp/new.json {STATE}", id="mv-destination"),
+    pytest.param(f"cp /tmp/new.json {STATE}", id="cp-destination"),
+    pytest.param(f"install -m 644 /tmp/new.json {STATE}", id="install-destination"),
+    pytest.param(f"ln -sf /tmp/new.json {STATE}", id="ln-destination"),
+    pytest.param(f"rm -f {STATE}", id="rm"),
+    pytest.param(f"unlink {STATE}", id="unlink"),
+    pytest.param(f"truncate -s 0 {STATE}", id="truncate"),
+    pytest.param(f"sed -i 's/a/b/' {STATE}", id="sed-i"),
+    pytest.param(f"sed -Ei 's/a/b/' {STATE}", id="sed-combined-flags"),
+    pytest.param(f"sed --in-place 's/a/b/' {STATE}", id="sed-in-place-long"),
+    pytest.param(f"perl -pi -e 's/a/b/' {STATE}", id="perl-pi"),
+    pytest.param(f"dd if=/tmp/new.json of={STATE}", id="dd-of"),
+    pytest.param(f"echo ok; FOO=1 rm {STATE}", id="after-separator-with-assignment"),
+    pytest.param(f"echo ok\nrm {STATE}", id="second-line"),
+    pytest.param(f"X=$(rm {STATE})", id="in-substitution"),
+    pytest.param("(cd /eco && rm .claude/r5-active-nthlayer.json)", id="in-subshell-relative"),
+    pytest.param(f"sudo rm {STATE}", id="wrapped"),
+    pytest.param(f"echo 'unbalanced {STATE}", id="unparseable-naming-a-state"),
+])
+def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
+    assert _hook(_bash(command)) == 2
+
+
+@pytest.mark.parametrize("command", [
+    pytest.param(f"jq . {STATE}", id="jq-read"),
+    pytest.param(f"cat {STATE} > /tmp/copy.json", id="read-redirected-elsewhere"),
+    pytest.param(f"jq . {STATE} 2>&1 | head", id="fd-duplication"),
+    pytest.param(f"jq . < {STATE}", id="input-redirection"),
+    pytest.param(f"cp {STATE} /tmp/copy.json", id="cp-source"),
+    pytest.param(f"sed -n 1p {STATE}", id="sed-without-i"),
+    pytest.param("ls -la /eco/.claude/ | grep r5-active-", id="mention-not-a-path"),
+    pytest.param(f"git commit -F - <<'EOF'\nrm {STATE}\nEOF", id="heredoc-body-is-data"),
+    pytest.param("jq . x > $SF", id="computed-path-not-seen"),
+    pytest.param(f"jq '.a=1' {STATE} | /eco/.claude/bin/r5-state.sh write --repo nthlayer --target b",
+                 id="the-guarded-writer"),
+    pytest.param("rm -f /eco/.claude/r5-state-flni-completed.json", id="an-archive-is-not-a-state"),
+    pytest.param("echo nothing to see", id="no-state-named"),
+])
+def test_hook_allows_reads_and_the_guarded_tools(command: str) -> None:
+    assert _hook(_bash(command)) == 0
+
+
+@pytest.mark.parametrize("tool,key", [("Write", "file_path"), ("Edit", "file_path"),
+                                      ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")])
+def test_hook_refuses_the_file_tools_on_a_state_file(tool: str, key: str) -> None:
+    assert _hook(json.dumps({"tool_name": tool, "tool_input": {key: STATE}})) == 2
+
+
+@pytest.mark.parametrize("payload", [
+    pytest.param({"tool_name": "Write", "tool_input": {"file_path": "/eco/.claude/r5-state-x-completed.json"}},
+                 id="write-an-archive"),
+    pytest.param({"tool_name": "Read", "tool_input": {"file_path": STATE}}, id="read-tool"),
+    pytest.param({"tool_name": "Agent", "tool_input": {"prompt": f"read {STATE}"}}, id="other-tool"),
+])
+def test_hook_allows_other_files_and_tools(payload: dict) -> None:
+    assert _hook(json.dumps(payload)) == 0
+
+
+@pytest.mark.parametrize("payload,expected", [
+    pytest.param(f"not json, but names {STATE}", 2, id="unreadable-naming-a-state"),
+    pytest.param("not json at all", 0, id="unreadable-naming-nothing"),
+    pytest.param(json.dumps({"tool_name": "Bash", "tool_input": f"rm {STATE}"}), 2, id="input-not-an-object"),
+])
+def test_hook_refuses_an_unreadable_payload_only_when_it_names_a_state(payload: str, expected: int) -> None:
+    assert _hook(payload) == expected
+
+
+def test_hook_runs_as_a_command_without_root(monkeypatch) -> None:
+    # The workspace hook pipes the payload into the file; it passes no --root.
+    monkeypatch.delenv("NTHLAYER_ECOSYSTEM_ROOT", raising=False)
+    r = subprocess.run([sys.executable, str(SCRIPT), "hook"], input=_bash(f"rm {STATE}"),
+                       capture_output=True, text=True)
+    assert r.returncode == 2
+    r = subprocess.run([sys.executable, str(SCRIPT), "hook"], input=_bash(f"jq . {STATE}"),
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

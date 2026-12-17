@@ -36,16 +36,37 @@ the rename is not detected. ``init`` creates the file exclusively.
 Exit 0 written (or path printed), 2 refused, 1 usage error or unreadable
 input. Standard library only, Python 3.9+, as the workspace shim
 ``.claude/bin/r5-state.sh`` runs it.
+
+    hook < payload.json                                         PreToolUse
+
+``hook`` is the workspace's PreToolUse hook ``.claude/hooks/r5-state-guard.sh``
+[opensrm-uhq8]: it refuses (exit 2) a tool call that writes a state file any
+other way. Write, Edit, MultiEdit and NotebookEdit on an
+``r5-active-*.json`` path are refused. In a Bash command, a literal
+``r5-active-*.json`` path refuses when it is a write target: a ``>``, ``>>``,
+``>|``, ``&>`` or ``<>`` redirection, a ``tee`` argument, any ``mv``
+argument (the source goes too), the destination of ``cp``, ``install`` or
+``ln``, any argument of ``rm``, ``unlink``, ``truncate`` or ``shred``, a file
+``sed -i`` or ``perl -i`` edits, or ``dd of=``. Reads (``jq``, ``cat``) pass,
+and so do the guarded tools themselves. A path the shell computes (``> $SF``)
+is not seen: the hook stops the literal mistake, not a determined writer. A
+command that names a state file and cannot be parsed is refused. The owner
+removes a stale or foreign state by hand.
 """
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from r5_merge_check import without_heredocs  # noqa: E402  (sibling script)
 
 _REPO_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -170,6 +191,124 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
     return path
 
 
+# ------------------------------------------------------------------ hook
+
+STATE_GLOB = "r5-active-*.json"
+WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
+               "NotebookEdit": "notebook_path"}
+# Command words: separators end a command; a redirection operator holds a
+# "<" or ">"; "(" and ")" open and close subshells and substitutions.
+_SEPARATORS = frozenset(";&|()")
+_ANY_ARG = frozenset({"rm", "unlink", "truncate", "shred", "tee", "mv"})
+_LAST_ARG = frozenset({"cp", "install", "ln"})
+_IN_PLACE = frozenset({"sed", "perl"})
+_WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "time", "exec"})
+
+
+def _is_state(word: str) -> bool:
+    return fnmatch.fnmatch(Path(word.rstrip("/")).name, STATE_GLOB)
+
+
+def _commands(text: str) -> list[list[str]]:
+    """The words of each simple command; a redirection operator and its
+    target stay in the command as words. Raises ValueError when the text
+    cannot be split (an unbalanced quote)."""
+    text = without_heredocs(text).replace("\\\n", " ").replace("\n", " ; ")
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    out, current = [], []
+    for tok in list(lexer) + [";"]:
+        if tok and set(tok) <= _SEPARATORS:
+            out.append(current)
+            current = []
+        else:
+            current.append(tok.lstrip("`$") if tok.startswith(("`", "$(")) else tok)
+    return [c for c in out if c]
+
+
+def _write_in(words: list[str]) -> str | None:
+    """Why this simple command writes a state file, or None."""
+    args = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w and set(w) <= set("<>&|") and ">" in w:
+            target = words[i + 1] if i + 1 < len(words) else ""
+            if w in (">&", "<&") and (target.isdigit() or target == "-"):
+                i += 2
+                continue
+            if _is_state(target):
+                return f"redirects to {target}"
+            i += 2
+            continue
+        if w and set(w) <= set("<>&") and "<" in w:
+            i += 2  # an input redirection reads its target
+            continue
+        args.append(w)
+        i += 1
+    while args and ("=" in args[0] and not args[0].startswith("=") or Path(args[0]).name in _WRAPPERS):
+        args.pop(0)
+    if not args:
+        return None
+    name, rest = Path(args[0]).name, args[1:]
+    paths = [a for a in rest if not a.startswith("-")]
+    if name in _ANY_ARG:
+        hit = next((a for a in paths if _is_state(a)), None)
+        return f"runs {name} on {hit}" if hit else None
+    if name in _LAST_ARG and paths and _is_state(paths[-1]):
+        return f"runs {name} onto {paths[-1]}"
+    if name in _IN_PLACE and any(a == "--in-place" or a.startswith("--in-place=")
+                                 or (a.startswith("-") and not a.startswith("--") and "i" in a)
+                                 for a in rest):
+        hit = next((a for a in paths if _is_state(a)), None)
+        return f"edits {hit} in place" if hit else None
+    if name == "dd":
+        hit = next((a for a in rest if a.startswith("of=") and _is_state(a[3:])), None)
+        return f"runs dd {hit}" if hit else None
+    return None
+
+
+def guard(payload: str) -> str | None:
+    """Why this PreToolUse payload would write a state file, or None."""
+    try:
+        data = json.loads(payload)
+        tool = data.get("tool_name")
+        tool_input = data.get("tool_input") or {}
+        if not isinstance(tool_input, dict):
+            raise ValueError("tool_input is not an object")
+    except (ValueError, AttributeError):
+        return ("the hook payload is unreadable and names a state file"
+                if "r5-active-" in payload else None)
+    if tool in WRITE_TOOLS:
+        target = tool_input.get(WRITE_TOOLS[tool])
+        return f"{tool} on {target}" if isinstance(target, str) and _is_state(target) else None
+    if tool != "Bash":
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str) or "r5-active-" not in command:
+        return None
+    try:
+        commands = _commands(command)
+    except ValueError as exc:
+        return f"the command names a state file and cannot be parsed ({exc})"
+    for words in commands:
+        why = _write_in(words)
+        if why:
+            return f"the command {why}"
+    return None
+
+
+def hook(payload: str) -> int:
+    why = guard(payload)
+    if why is None:
+        return 0
+    print(f"r5-state-guard: refused [opensrm-uhq8]: {why}. A gate's state file is written "
+          "only through .claude/bin/r5-state.sh (init, write); a stale or foreign state "
+          "is the owner's to remove by hand.", file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="r5_state", description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=os.environ.get("NTHLAYER_ECOSYSTEM_ROOT"),
@@ -182,7 +321,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--lock-target", help="the lock's target, when it is not --target (an epic)")
     p = sub.add_parser("path")
     p.add_argument("--repo", required=True)
+    sub.add_parser("hook", help="PreToolUse payload on stdin")
     args = parser.parse_args(argv)
+    if args.cmd == "hook":
+        return hook(sys.stdin.read())
     if not args.root:
         print("r5_state: pass --root or set NTHLAYER_ECOSYSTEM_ROOT", file=sys.stderr)
         return 1

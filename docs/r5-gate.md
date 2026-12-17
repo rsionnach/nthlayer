@@ -363,7 +363,15 @@ that is the provenance pass's kill check.
   Supervisors used to write it with jq, and on 2026-12-17 an intruding
   session, gating another bead, created the file over the in-flight gate
   whose lock it did not hold; the in-flight gate's appends then landed in
-  the intruder's file (opensrm-flni).
+  the intruder's file (opensrm-flni). The workspace's PreToolUse hook
+  `.claude/hooks/r5-state-guard.sh` (`r5_state.py hook`) refuses any other
+  write it can see: Write, Edit, MultiEdit or NotebookEdit on an
+  `r5-active-*.json` path, or a Bash command in which a literal such path is
+  a redirection target, a `tee`, `rm`, `mv` or `truncate` argument, the
+  destination of `cp`, `install` or `ln`, a file `sed -i` or `perl -i` edits,
+  or `dd of=`. Reads pass. A path the shell computes (`> $SF`) is not seen:
+  the hook stops the literal mistake, not a determined writer. A stale or
+  foreign state is the owner's to remove by hand (opensrm-uhq8).
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
   touches nothing live; the state writer by `test/test_r5_state.py`, in the
