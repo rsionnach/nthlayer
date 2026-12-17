@@ -486,6 +486,20 @@ def test_render_markdown_prints_every_report_row():
     assert all(f"{v:g}" in stats_line[0] for v in report["steps"].values())
 
 
+def test_render_markdown_prints_the_per_member_figures_under_their_labels():
+    """The pilot's published figure (opensrm-thm6.6). A grouped gate over three
+    members beside a single-bead gate makes the median and max differ, so a
+    label printing the other value goes red."""
+    rows = [_row(BASE_FIXTURE), r5_baseline.analyse_record(_grouped())]
+    markdown = r5_baseline.render_markdown(rows)
+    per_member = r5_baseline.report(rows)["steps_per_member"]
+    assert per_member["median"] != per_member["max"]
+    (line,) = [line for line in markdown.splitlines() if line.startswith("Per member")]
+    assert f"median {per_member['median']:g}," in line
+    assert f"max {per_member['max']:g} (" in line
+    assert "(4 members; 1 grouped gate(s)" in line
+
+
 def test_every_known_data_entry_matches_a_fixture_event():
     rows = [_row(p.name.removeprefix("r5-state-").removesuffix("-completed.json"))
             for p in sorted(FIXTURES.glob("*.json"))]
