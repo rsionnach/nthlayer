@@ -29,7 +29,7 @@ missing (opensrm-x7y2). --isolated --no-project matter: without them uv uses
 the workspace's editable sibling checkouts, not the published packages.
 
     NTHLAYER_ECOSYSTEM_ROOT=$PWD uv run --isolated --no-project --python 3.11 \\
-        --with nthlayer-generate --with nthlayer-workers --with pytest \\
+        --with nthlayer-generate --with nthlayer-workers --with pytest --with pyyaml \\
         pytest -q nthlayer/test/test_error_budget_seam.py
 """
 
@@ -306,46 +306,52 @@ def _selector(manifest: ReliabilityManifest, slo: str) -> str:
     return ERROR_BUDGET_REMAINING.selector(service=manifest.name, slo=slo)
 
 
+# The only places a v2 manifest's $ref is resolved: items of spec.slo and
+# spec.judgment_slo (nthlayer-common's parser/loader.py, ``ref_root``).
+_REF_LISTS = ("slo", "judgment_slo")
+
+
 def _external_refs(path: Path) -> list[str]:
-    """Every external ``$ref`` the manifest names (a ``#`` ref points inside
-    the document), read from its YAML without the loader."""
+    """Every external ``$ref`` the loader resolves for the manifest (a ``#``
+    ref points inside the document), read from its YAML without the loader."""
     found: list[str] = []
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, str) and not ref.startswith("#"):
-                found.append(ref)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-
     for document in yaml.safe_load_all(path.read_text()):
-        walk(document)
+        spec = document.get("spec") if isinstance(document, dict) else None
+        for key in _REF_LISTS:
+            items = spec.get(key) if isinstance(spec, dict) else None
+            for item in items if isinstance(items, list) else []:
+                ref = item.get("$ref") if isinstance(item, dict) else None
+                if isinstance(ref, str) and not ref.startswith("#"):
+                    found.append(ref)
     return found
 
 
-def _read(path: Path, spec_dir: Path) -> set[str]:
-    """Each error-budget query measure sends for the manifest.
+def _stage(path: Path, spec_dir: Path) -> None:
+    """Copy the manifest into *spec_dir*, with every file it ``$ref``s at the
+    same relative path.
 
-    measure reads a directory of manifests, so the manifest goes into one of
-    its own, with every file it ``$ref``s at the same relative path: a
-    deployment's spec directory holds what its manifests reference, and a
-    manifest copied alone would fail measure's load on a ``$ref`` the loader
-    accepted from the corpus (opensrm-l8qb)."""
+    measure reads a directory of manifests: a deployment's spec directory
+    holds what its manifests reference, and a manifest copied alone would
+    fail measure's load on a ``$ref`` the loader accepted from the corpus
+    (opensrm-l8qb)."""
+    root = path.parent.resolve()
     spec_dir.mkdir()
     shutil.copy(path, spec_dir / path.name)
     for ref in _external_refs(path):
-        source = (path.parent / ref).resolve()
-        if not source.is_relative_to(path.parent.resolve()):
+        source = (root / ref).resolve()
+        if not source.is_relative_to(root):
             # Outside the manifest's directory, measure's load root; the
             # loader refuses it, so a manifest that loaded cannot name one.
             raise AssertionError(f"$ref {ref!r} leaves the manifest's directory")
-        target = spec_dir / source.relative_to(path.parent.resolve())
+        target = spec_dir / source.relative_to(root)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(source, target)
+
+
+def _read(path: Path, spec_dir: Path) -> set[str]:
+    """Each error-budget query measure sends for the manifest, loaded the way
+    measure loads it: from a directory of its own (_stage)."""
+    _stage(path, spec_dir)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         loaded = load_specs(spec_dir)
