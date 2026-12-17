@@ -234,10 +234,8 @@ def _write_in(words: list[str]) -> str | None:
     while i < len(words):
         w = words[i]
         if w and set(w) <= set("<>&|") and ">" in w:
+            # Its target is the next word; for 2>&1 that is "1", never a state.
             target = words[i + 1] if i + 1 < len(words) else ""
-            if w in (">&", "<&") and (target.isdigit() or target == "-"):
-                i += 2
-                continue
             if _is_state(target):
                 return f"redirects to {target}"
             i += 2
