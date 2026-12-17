@@ -669,3 +669,41 @@ def test_hook_runs_as_a_command_without_root(monkeypatch) -> None:
     r = subprocess.run([sys.executable, str(SCRIPT), "hook"], input=_bash(f"jq . {STATE}"),
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ------------------------------------------------ shared scanner [o930]
+
+def test_a_read_after_an_ansi_c_quote_is_allowed() -> None:
+    """bash(1), QUOTING: $'it\\'s' is one word. The guard's own scanner could
+    not read it, so a later read of a state file was refused as unparseable;
+    shell_scan (opensrm-o930) reads it, and the read passes."""
+    assert _hook(_bash("echo $'it\\'s' > /tmp/x; cat .claude/r5-active-nthlayer.json")) == 0
+    assert _hook(_bash("echo $'it\\'s' > .claude/r5-active-nthlayer.json")) == 2
+
+
+def test_the_guard_reads_commands_with_the_shared_scanner() -> None:
+    """One reading for both hooks: the guard and the merge check import the
+    same scanner, not copies of it."""
+    import shell_scan
+    from r5_merge_check import shell_scan as merge_checks_scanner
+
+    assert _hook(_bash("cat .claude/r5-active-nthlayer.json")) == 0
+    assert sys.modules["shell_scan"] is shell_scan is merge_checks_scanner
+
+
+@pytest.mark.parametrize("command", ["cp x &>/dev/null .claude/r5-active-nthlayer.json",
+                                     "cp x &>>log .claude/r5-active-nthlayer.json"],
+                         ids=["both", "both-append"])
+def test_a_destination_after_a_both_streams_redirection_is_still_seen(command: str) -> None:
+    """bash(1), REDIRECTION: cp's destination after &>/dev/null is still cp's
+    last argument (correctness, opensrm-o930)."""
+    assert _hook(_bash(command)) == 2
+
+
+@pytest.mark.parametrize("command", ["tee $(echo x) .claude/r5-active-nthlayer.json",
+                                     "cp <(echo x) .claude/r5-active-nthlayer.json"],
+                         ids=["command-substitution", "process-substitution"])
+def test_a_target_after_an_unquoted_substitution_is_still_seen(command: str) -> None:
+    """bash(1): the substitution is one argument; the state file after it is
+    still tee's or cp's (edge cases, opensrm-o930)."""
+    assert _hook(_bash(command)) == 2

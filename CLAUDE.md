@@ -271,8 +271,18 @@ examples, generator-specific scripts.
     `.txt`), release-please and dependabot PRs are exempt. A merge it cannot
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
     PR that changes the record format is refused with that case named, and
-    the owner merges it by hand (opensrm-pu5l). Standard library only. Tests:
+    the owner merges it by hand (opensrm-pu5l). It reads the command with
+    `shell_scan.py`. Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
+  - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
+    with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
+    arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
+    bash(1)'s control operators, quoting (`$'...'` included), comments,
+    redirections, command substitutions (quoted or not, to `MAX_DEPTH`) and
+    heredoc bodies, and raises on an unclosed quote unless told to read to
+    the end. Before it each hook had its own tokenizer, and they disagreed: a
+    merge inside `"$(...)"` was not seen by the merge check. Standard library
+    only. Tests: `test/test_shell_scan.py`, on the runner's Python and on 3.9.
   - `r5_state.py` — the only writer of a gate's state file,
     `.claude/r5-active-<repo>.json` (opensrm-flni): `init` and `write` read
     the new state on stdin and refuse (exit 2) unless the repo's lock is
@@ -286,8 +296,8 @@ examples, generator-specific scripts.
     (redirection, `tee`, `mv`, `rm`, `unlink`, `truncate`, `shred`,
     `cp`/`install`/`ln` destination, `sed -i`, `perl -i`, `dd of=`; a
     glob naming `r5-active-` counts); a computed path is not seen. Standard
-    library only; `hook` imports `without_heredocs` from
-    `r5_merge_check.py`, only for a payload naming a state file. The
+    library only; `hook` reads the command with `shell_scan.py`, imported
+    only for a payload naming a state file. The
     workspace shim is `.claude/bin/r5-state.sh`. Tests:
     `test/test_r5_state.py`, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
@@ -333,6 +343,7 @@ examples, generator-specific scripts.
     `test/test_r5_findings.py` (opensrm-6kqs.3);
     `test/test_r5_record.py` (opensrm-6kqs.4);
     `test/test_r5_provenance_checks.py` (opensrm-6kqs.5);
+    `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
