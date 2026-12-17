@@ -1513,8 +1513,8 @@ ARCHIVE_REFUSALS = {
     "no_rounds": "the built record has no rounds: nothing the gate did is recorded",
     "invalid": "the built record fails validate",
     "archive_exists": "every 3a name is taken (r5-state-<id>-completed.json, "
-                      "r5-state-<id>-<repo>-completed.json and the numbered names "
-                      "after it, up to ARCHIVE_NUMBERED): name it by hand",
+                      "r5-state-<id>-<repo>-completed.json and its numbered names; "
+                      "the detail names the first and last): name it by hand",
 }
 
 
@@ -1525,7 +1525,7 @@ class ArchiveRefused(Exception):
         self.reason = reason
 
 
-# How many numbered names archive() tries after the two 3a names. A bead or
+# How many numbered names archive() tries after the two fixed names. A bead or
 # batch gated again in one repo (a re-gate after merging main, opensrm-z1ru)
 # takes -<repo>-2, then -3; nothing in practice reaches the cap, which only
 # keeps the search finite.
@@ -1533,9 +1533,10 @@ ARCHIVE_NUMBERED = 99
 
 
 def archive_names(ident: str, repo: Any) -> list:
-    """The 3a names in the order archive() tries them: r5-state-<id>-completed.json,
-    r5-state-<id>-<repo>-completed.json, then r5-state-<id>-<repo>-2-completed.json
-    and on (opensrm-m57x). A record with no single repo numbers off the plain
+    """The 3a names in the order archive() tries them: the two fixed names,
+    r5-state-<id>-completed.json and r5-state-<id>-<repo>-completed.json, then
+    the numbered names, r5-state-<id>-<repo>-2-completed.json and on
+    (opensrm-m57x). A record with no single repo numbers off the plain
     name, r5-state-<id>-2-completed.json."""
     names = [f"r5-state-{ident}-completed.json"]
     base = ident
@@ -1552,12 +1553,12 @@ def archive(state_path: Path, root: Path) -> Path:
     free name of ``archive_names`` (``r5-state-<id>-completed.json``, else
     ``r5-state-<id>-<repo>-completed.json``, else that name numbered from 2,
     opensrm-m57x), never over an existing file, and only then remove the
-    state file. Returns
-    the archive's path; BuildRefused or ArchiveRefused leave every file as it
-    was. A re-run that finds its own record already under a 3a name (a run
-    stopped between the write and the state's removal) only removes the
-    state file. Archives written by hand skipped the build (no ``rounds[]``) on
-    2026-11-17/18; one command cannot be half-run."""
+    state file. Returns the archive's path; BuildRefused or ArchiveRefused
+    leave every file as it was. A re-run that finds its own record already
+    under any of the 3a names (a run stopped between the write and the
+    state's removal) only removes the state file. Archives written by hand
+    skipped the build (no ``rounds[]``) on 2026-11-17/18; one command cannot
+    be half-run."""
     data = _load(str(state_path))
     if not isinstance(data, dict) or data.get("status") not in ("completed", "failed"):
         status = data.get("status") if isinstance(data, dict) else None

@@ -2117,11 +2117,7 @@ def test_archive_takes_the_repo_name_when_the_plain_one_exists(tmp_path):
     assert not st.exists()
 
 
-def _refused_archive(tmp_path, record, before=()) -> tuple:
-    root = tmp_path / "root"
-    (root / ".claude").mkdir(parents=True, exist_ok=True)
-    for name in before:
-        (root / ".claude" / name).write_text("{}")
+def _refused_archive(tmp_path, record) -> tuple:
     out, st, claude = _archive(tmp_path, record)
     archives = sorted(p.name for p in claude.glob("r5-state-*-completed.json"))
     return out, st, archives
