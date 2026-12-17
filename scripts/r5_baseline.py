@@ -56,8 +56,9 @@ by the replay corpus (scripts/r5_corpus.py, opensrm-6kqs.2):
   gated at several checkpoints, or in several repos one gate at a time, has
   one record each, run one after another, so its steps are their sum.
 - ``totals``: per lens over the counted records, as the table.
-- ``summary``: the table's data (report()): header counts, schema versions by
-  value, table rows and per-gate step statistics.
+- ``summary``: the table's data (report()): header counts (``members``
+  included), schema versions by value, table rows, and step statistics per
+  gate (``steps``) and per member (``steps_per_member``).
 
 Round records (opensrm-6kqs.4). A record written since bead 4 also carries
 ``rounds[]``, which scripts/r5_record.py derives from the same ``audit_trail``.
@@ -75,6 +76,22 @@ them. The severity columns still come from ``findings_received``: rounds hold
 parser findings or null, not counts. A record whose rounds and audit trail
 disagree on which lenses were reviewed is refused. A record without
 ``rounds[]`` is counted from ``audit_trail`` alone, as before.
+
+Grouped gates (opensrm-thm6.6). A grouped gate is one gate over several beads
+in one repository, under a batch bead (spec section 6 v1.20,
+docs/superpowers/decisions/grouped-gate.md). Its record keeps ``target_bead``
+as the batch bead's id and adds ``members`` and ``batch_size``. Its row stays
+one gate, the batch's, and adds ``grouped`` (true) and:
+
+- ``members``: the beads it gated (the members it kept, less any dropped
+  before the verdict). A single-bead gate is one member, its target bead.
+- ``changed_lines``: ``batch_size.changed_lines`` (goldens and lockfiles left
+  out, as declared); null for a gate that measured none, every single-bead
+  gate among them.
+- ``steps_per_member``: ``sequential_steps`` over the member count.
+
+The summary reports steps per member beside steps per gate. A record whose
+grouped fields break r5_record.grouped_problems' rules is refused.
 
 Like ``eco_doctor.py`` this depends on nothing in the ecosystem: the standard
 library only, and its sibling script r5_record.py (itself standard library).
@@ -338,6 +355,25 @@ def _count_from_rounds(lenses: dict, rounds: list[dict]) -> None:
         row["steps_source"] = "rounds"
 
 
+def _gated_beads(record: dict) -> tuple[bool, list, int | None]:
+    """Whether a gate is grouped, the beads it covered and its changed lines,
+    if it measured them:
+    ``members`` and ``batch_size.changed_lines`` for a grouped gate, else the
+    target bead alone and None (opensrm-thm6.6). Grouped fields that break
+    r5_record's rules (members missing beside batch_size, empty, duplicated,
+    holding the batch's own id, over several repos) raise RecordError: a
+    member count taken from them would be a guess."""
+    if not any(key in record for key in r5_record.GROUPED_KEYS):
+        return False, [record.get("target_bead")], None
+    problems = r5_record.grouped_problems(
+        record.get("target_bead"), record.get("members"), record.get("batch_size"),
+        record.get("dropped"), record.get("diff_range"))
+    if problems:
+        raise RecordError("grouped gate fields: " + "; ".join(problems))
+    size = record.get("batch_size")
+    return True, list(record["members"]), size["changed_lines"] if size else None
+
+
 def analyse_record(record: dict) -> dict:
     """The baseline row for one archived gate record.
 
@@ -362,6 +398,7 @@ def analyse_record(record: dict) -> dict:
         if not isinstance(p, dict) or not isinstance(p.get("name"), str):
             raise RecordError(f"completed_passes entry {p!r} has no name")
     summaries = {p["name"]: p for p in passes}
+    grouped, members, changed_lines = _gated_beads(record)
     scan = _scan_events(record)
 
     # Lens order: first appearance in the audit trail, which follows dispatch;
@@ -379,6 +416,7 @@ def analyse_record(record: dict) -> dict:
     if "rounds" in record:
         _count_from_rounds(lenses, record["rounds"])
     sequence = scan["sequence"] or order
+    steps = sum(v["steps"] for v in lenses.values())
     return {
         "bead": record.get("target_bead"),
         "version": record.get("version", 1),
@@ -387,7 +425,11 @@ def analyse_record(record: dict) -> dict:
         "lens_order": [lens for lens in order if lens in lenses],
         "dispatch_sequence": [lens for lens in sequence if lens in lenses],
         "lenses": lenses,
-        "sequential_steps": sum(v["steps"] for v in lenses.values()),
+        "sequential_steps": steps,
+        "grouped": grouped,
+        "members": members,
+        "changed_lines": changed_lines,
+        "steps_per_member": steps / len(members),
         "table_hits": [list(key) for key in scan["table_hits"]],
         "ts_span": _span(record),
     }
@@ -517,6 +559,14 @@ def step_stats(rows: list[dict]) -> dict[str, float]:
     return {"total": sum(steps), "median": statistics.median(steps), "max": max(steps)}
 
 
+def member_step_stats(rows: list[dict]) -> dict[str, float]:
+    """Median and maximum of each gate's sequential steps per member: the
+    grouped-gate pilot's measure (grouped-gate.md, "No saving"), where a
+    single-bead gate's figure is its steps."""
+    per_member = [r["steps_per_member"] for r in rows]
+    return {"median": statistics.median(per_member), "max": max(per_member)}
+
+
 TABLE_COLUMNS = (
     "pass", "records", "findings (first review)", "CRITICAL", "IMPORTANT", "MINOR",
     "other", "unattributed", "re-review findings", "reviews", "model steps",
@@ -539,11 +589,14 @@ def report(all_rows: list[dict]) -> dict:
     return {
         "records": len(rows),
         "beads": len({r["bead"] for r in rows}),
+        "members": sum(len(r["members"]) for r in rows),
+        "grouped_gates": sum(r["grouped"] for r in rows),
         "versions": schema_versions(rows),
         "excluded_dry_runs": sum(r["dry_run"] for r in all_rows),
         "excluded_unreviewed": sum(not r["dry_run"] and not r["lenses"] for r in all_rows),
         "table": table,
         "steps": step_stats(rows),
+        "steps_per_member": member_step_stats(rows),
     }
 
 
@@ -599,6 +652,9 @@ def render_markdown(all_rows: list[dict]) -> str:
         "",
         f"Sequential model steps per gate: total {stats['total']},"
         f" median {stats['median']:g}, max {stats['max']}.",
+        f"Per member: median {r['steps_per_member']['median']:g},"
+        f" max {r['steps_per_member']['max']:g} ({r['members']} members;"
+        f" {r['grouped_gates']} grouped gate(s), a single-bead gate is one member).",
     ]
     return "\n".join(lines)
 

@@ -2127,3 +2127,114 @@ def test_round_0_step_output_is_not_published(workspace, capsys):
     written = [p for p in out.rglob("*") if p.is_file()]
     assert any(p.parent.name == "opensrm-rrr" for p in written), "the entry must be written"
     assert not [p for p in written if marker in p.read_text(errors="replace")]
+
+
+# ------------------------------------------------------------ grouped gates
+# opensrm-thm6.7. A grouped record's shape comes from the spec, section 6
+# v1.20: target_bead is the batch bead, members the member bead ids,
+# batch_size {"members", "changed_lines", "excluded_paths"} and dropped
+# [{bead, reason, reverted_shas}], with the batch_declared event the record
+# derives them from (grouped-gate.md item 5). "A corpus entry carries none of
+# the three; a reader takes them from the entry's record."
+
+GROUPED_MEMBERS = ["opensrm-ggg.1", "opensrm-ggg.2"]
+GROUPED_SIZE = {"members": 2, "changed_lines": 312, "excluded_paths": ["uv.lock"]}
+
+
+def grouped_record(workspace) -> dict:
+    rec = record("opensrm-ggg", {"demo": {"base": workspace["base"], "head": workspace["head"]}},
+                 [("correctness", {"critical": 0, "important": 0, "minor": 0}, None)])
+    declared = {"ts": "2000-01-01T00:00:00Z", "event": "batch_declared",
+                "members": GROUPED_MEMBERS, "batch_size": GROUPED_SIZE}
+    return dict(rec, audit_trail=[declared, *rec["audit_trail"]], members=GROUPED_MEMBERS,
+                batch_size=GROUPED_SIZE, dropped=[])
+
+
+def _escape(workspace, claim="the test never runs") -> dict:
+    return {"lens": "provenance", "severity": "CRITICAL", "path": "app.py", "start_line": 1,
+            "end_line": 2, "at_commit": workspace["head"][:7], "claim": claim}
+
+
+def test_an_escape_traced_to_a_member_is_found_in_its_batch_s_entry(workspace, monkeypatch):
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    monkeypatch.setattr(r5_corpus, "KNOWN_ESCAPES", {("opensrm-ggg.2", "demo"): _escape(workspace)})
+    e = build(ws)["opensrm-ggg"]
+    assert (e["meta"]["bead"], e["meta"]["escape"]) == ("opensrm-ggg", True)
+    (missed,) = e["recorded"]["escaped"]
+    assert (missed["path"], missed["derived_from"]) == ("app.py", "known_escape")
+
+
+def test_an_escape_keyed_to_the_batch_bead_is_found_too(workspace, monkeypatch):
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    monkeypatch.setattr(r5_corpus, "KNOWN_ESCAPES", {("opensrm-ggg", "demo"): _escape(workspace)})
+    assert build(ws)["opensrm-ggg"]["meta"]["escape"] is True
+
+
+def test_a_member_s_escape_in_another_repo_matches_nothing_and_is_refused(workspace, monkeypatch):
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    monkeypatch.setattr(r5_corpus, "KNOWN_ESCAPES", {("opensrm-ggg.1", "elsewhere"): _escape(workspace)})
+    with pytest.raises(r5_corpus.CorpusError):
+        build(ws)
+
+
+# Two KNOWN_ESCAPES keys for one grouped entry: an entry carries one escape.
+TWO_ESCAPE_KEYS = [
+    ("member and batch", ("opensrm-ggg.1", "opensrm-ggg")),
+    ("two members", ("opensrm-ggg.1", "opensrm-ggg.2")),
+]
+
+
+@pytest.mark.parametrize(("why", "beads"), TWO_ESCAPE_KEYS, ids=[t[0] for t in TWO_ESCAPE_KEYS])
+def test_two_escapes_for_one_grouped_entry_are_refused(workspace, monkeypatch, why, beads):
+    assert len(TWO_ESCAPE_KEYS) == 2
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    monkeypatch.setattr(r5_corpus, "KNOWN_ESCAPES", {
+        (bead, "demo"): _escape(workspace, f"missed in {bead}") for bead in beads})
+    # The lookup itself refuses: picking one would leave the other unmatched,
+    # which build() refuses too, for a reason that would hide this one.
+    with pytest.raises(r5_corpus.CorpusError):
+        r5_corpus.escape_for(grouped_record(workspace), "demo")
+    with pytest.raises(r5_corpus.CorpusError):
+        build(ws)
+
+
+def test_a_grouped_entry_carries_none_of_the_grouped_fields(workspace, capsys):
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    out = ws / "out"
+    assert r5_corpus.main(["--out", str(out), "--archive-dir", str(ws / ".claude"),
+                           "--workspace", str(ws), "--no-bd"]) == 0
+    meta = json.loads((out / "opensrm-ggg" / "meta.json").read_text())
+    recorded = json.loads((out / "opensrm-ggg" / "recorded.json").read_text())
+    assert not {"members", "batch_size", "dropped", "grouped"} & (set(meta) | set(recorded))
+    # The reader's route to them: the entry names its archive record.
+    archive = json.loads((ws / ".claude" / meta["archive"]).read_text())
+    assert archive["members"] == GROUPED_MEMBERS
+
+
+def test_corpus_v1_is_frozen_against_grouped_gates(workspace, tmp_path, capsys):
+    """corpus-v1 was published before any grouped gate ran; a grouped record
+    enters corpus-v2 or later only (grouped-gate.md, "What's routed to
+    no-ops"). The refusal comes before any bundle is written."""
+    ws = workspace["ws"]
+    write_record(ws, "ggg", grouped_record(workspace))
+    base = ["--archive-dir", str(ws / ".claude"), "--workspace", str(ws), "--no-bd"]
+    v1 = base + ["--out", str(tmp_path / "o1"), "--bundles", str(tmp_path / "b1"), "--release-tag", "corpus-v1"]
+    assert r5_corpus.main(v1) == 2
+    assert not (tmp_path / "b1").exists() and not (tmp_path / "o1").exists()
+    v2 = base + ["--out", str(tmp_path / "o2"), "--bundles", str(tmp_path / "b2"), "--release-tag", "corpus-v2"]
+    assert r5_corpus.main(v2) == 0
+    assert (tmp_path / "o2" / "opensrm-ggg" / "meta.json").is_file()
+
+
+def test_corpus_v1_still_builds_without_a_grouped_gate(workspace, tmp_path):
+    ws = workspace["ws"]
+    write_record(ws, "hhh", record("opensrm-hhh", {"demo": {"base": workspace["base"], "head": workspace["head"]}},
+                                   [("correctness", {"critical": 0, "important": 0, "minor": 0}, None)]))
+    assert r5_corpus.main(["--archive-dir", str(ws / ".claude"), "--workspace", str(ws), "--no-bd",
+                           "--out", str(tmp_path / "o"), "--bundles", str(tmp_path / "b"),
+                           "--release-tag", "corpus-v1"]) == 0

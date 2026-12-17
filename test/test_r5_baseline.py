@@ -486,6 +486,20 @@ def test_render_markdown_prints_every_report_row():
     assert all(f"{v:g}" in stats_line[0] for v in report["steps"].values())
 
 
+def test_render_markdown_prints_the_per_member_figures_under_their_labels():
+    """The pilot's published figure (opensrm-thm6.6). A grouped gate over three
+    members beside a single-bead gate makes the median and max differ, so a
+    label printing the other value goes red."""
+    rows = [_row(BASE_FIXTURE), r5_baseline.analyse_record(_grouped())]
+    markdown = r5_baseline.render_markdown(rows)
+    per_member = r5_baseline.report(rows)["steps_per_member"]
+    assert per_member["median"] != per_member["max"]
+    (line,) = [line for line in markdown.splitlines() if line.startswith("Per member")]
+    assert f"median {per_member['median']:g}," in line
+    assert f"max {per_member['max']:g} (" in line
+    assert "(4 members; 1 grouped gate(s)" in line
+
+
 def test_every_known_data_entry_matches_a_fixture_event():
     rows = [_row(p.name.removeprefix("r5-state-").removesuffix("-completed.json"))
             for p in sorted(FIXTURES.glob("*.json"))]
@@ -880,3 +894,101 @@ def test_every_refused_archive_is_named_not_only_the_first(tmp_path, capsys):
              if line.startswith("r5-baseline: r5-state-")}
     assert named == {"r5-state-a-completed.json", "r5-state-b-completed.json",
                      "r5-state-c-completed.json"}
+
+
+# ------------------------------------------------------------ grouped gates
+# opensrm-thm6.6. The grouped shape comes from the spec, section 6 v1.20: a
+# grouped record keeps the batch bead as target_bead and adds members (the
+# member bead ids), batch_size ({"members": 3, "changed_lines": 312,
+# "excluded_paths": ["uv.lock"]}, the spec's own example) and dropped
+# ([{bead, reason, reverted_shas}]). The fields are written by r5_record.build
+# from the batch_declared and member_dropped events the supervisor logs
+# (grouped-gate.md item 5), never typed here, so the row reads what a real
+# archive carries.
+
+BATCH = "opensrm-fx"
+MEMBERS = ["opensrm-fx.1", "opensrm-fx.2", "opensrm-fx.3"]
+SPEC_SIZE = {"members": 3, "changed_lines": 312, "excluded_paths": ["uv.lock"]}
+BASE_FIXTURE = "fx-v2-per-review-severities"
+
+
+def _grouped(extra_events=()) -> dict:
+    """The v2 fixture as a grouped gate over MEMBERS, built by r5_record."""
+    record = json.loads((FIXTURES / f"r5-state-{BASE_FIXTURE}-completed.json").read_text())
+    declared = {"ts": "2000-01-01T00:00:00Z", "event": "batch_declared",
+                "members": MEMBERS, "batch_size": SPEC_SIZE}
+    record = dict(record, target_bead=BATCH,
+                  audit_trail=[declared, *record["audit_trail"], *extra_events])
+    return r5_baseline.r5_record.build(record)
+
+
+def test_a_grouped_gate_is_one_row_with_its_members_and_changed_lines():
+    single = _row(BASE_FIXTURE)
+    row = r5_baseline.analyse_record(_grouped())
+    assert (row["bead"], row["grouped"], row["members"], row["changed_lines"]) == (
+        BATCH, True, MEMBERS, 312)
+    # The same reviews, so the same steps: grouping changes the divisor only.
+    assert row["sequential_steps"] == single["sequential_steps"] == 17
+    assert row["steps_per_member"] == 17 / 3
+
+
+def test_a_single_bead_gate_is_one_member_with_no_changed_lines():
+    row = _row(BASE_FIXTURE)
+    assert (row["grouped"], row["members"], row["changed_lines"]) == (
+        False, ["fx-v2-per-review-severities"], None)
+    assert row["steps_per_member"] == row["sequential_steps"]
+
+
+def test_a_dropped_member_is_not_counted_as_gated():
+    dropped = {"ts": "2000-01-01T00:00:01Z", "event": "member_dropped", "bead": "opensrm-fx.3",
+               "reason": "a CRITICAL its own scope cannot fix", "reverted_shas": ["5" * 40]}
+    record = _grouped()
+    # member_dropped comes after batch_declared and before the verdict.
+    trail = record["audit_trail"]
+    record = r5_baseline.r5_record.build(dict(record, audit_trail=[trail[0], dropped, *trail[1:]]))
+    row = r5_baseline.analyse_record(record)
+    assert row["members"] == ["opensrm-fx.1", "opensrm-fx.2"]
+    assert row["changed_lines"] == 312  # as declared, before the drop
+    assert row["steps_per_member"] == 17 / 2
+
+
+# Grouped fields that break r5_record.grouped_problems' rules (the spec's:
+# non-empty, unique, never the batch's own id; batch_size without members).
+BAD_GROUPED = [
+    ("members missing beside batch_size", {"batch_size": SPEC_SIZE}),
+    ("empty members", {"members": [], "batch_size": dict(SPEC_SIZE, members=0)}),
+    ("a duplicated member", {"members": ["opensrm-fx.1", "opensrm-fx.1"],
+                             "batch_size": dict(SPEC_SIZE, members=2)}),
+    ("the batch's own id", {"members": [BATCH, "opensrm-fx.1"],
+                            "batch_size": dict(SPEC_SIZE, members=2)}),
+    ("a size naming another count", {"members": MEMBERS, "batch_size": dict(SPEC_SIZE, members=2)}),
+]
+
+
+@pytest.mark.parametrize(("why", "fields"), BAD_GROUPED, ids=[b[0] for b in BAD_GROUPED])
+def test_grouped_fields_it_cannot_trust_are_refused(tmp_path, why, fields):
+    assert len(BAD_GROUPED) == 5
+    record = json.loads((FIXTURES / f"r5-state-{BASE_FIXTURE}-completed.json").read_text())
+    record = {**record, "target_bead": BATCH, **fields}
+    with pytest.raises(r5_baseline.RecordError):
+        r5_baseline.analyse_record(record)
+    (tmp_path / "r5-state-fx-completed.json").write_text(json.dumps(record))
+    assert r5_baseline.main(["--archive-dir", str(tmp_path)]) == 2
+
+
+def test_the_summary_reports_steps_per_gate_and_per_member(tmp_path, capsys):
+    """Two gates: the v2 fixture alone (17 steps, one member) and the same
+    reviews as a grouped gate over three members (17 / 3 per member)."""
+    (tmp_path / f"r5-state-{BASE_FIXTURE}-completed.json").write_text(
+        (FIXTURES / f"r5-state-{BASE_FIXTURE}-completed.json").read_text())
+    (tmp_path / "r5-state-fx-completed.json").write_text(json.dumps(_grouped()))
+    assert r5_baseline.main(["--archive-dir", str(tmp_path), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    summary = out["summary"]
+    assert (summary["records"], summary["members"], summary["grouped_gates"]) == (2, 4, 1)
+    assert summary["steps"] == {"total": 34, "median": 17, "max": 17}
+    assert summary["steps_per_member"] == {"median": (17 + 17 / 3) / 2, "max": 17}
+    rows = {r["file"]: r for r in out["records"]}
+    assert rows["r5-state-fx-completed.json"]["members"] == MEMBERS
+    # The row stays one gate: the batch bead's, never one per member.
+    assert set(out["beads"]) == {BATCH, BASE_FIXTURE}
