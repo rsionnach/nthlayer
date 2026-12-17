@@ -121,14 +121,18 @@ echo
 echo "=== Test: no demo.sh function runs uv itself ==="
 # Every sibling uv call must go through a RUN_* variable, the commands the
 # test above runs. declare -f prints each function's body without comments,
-# so a direct `uv run` in any function (as cmd_reviewer had, unfrozen) shows.
+# one command per line, so a direct uv call in any function (as cmd_reviewer
+# had, unfrozen) shows: uv in command position, however its options are
+# spelled (`uv run --directory X`, `uv --directory X run`). A `uv` that is
+# only a word in a list (cmd_start_preflight's required commands) is not one.
+uv_command='(^[[:space:]]*|[;&|({][[:space:]]*|\$\([[:space:]]*|(then|do|exec|command)[[:space:]]+)uv[[:space:]]'
 direct="$(
     # shellcheck disable=SC1091
     source "$FRONTDOOR/demo/demo.sh"
-    declare -f | grep -n 'uv run' || true
+    declare -f | grep -nE "$uv_command" || true
 )"
 if [[ -z "$direct" ]]; then
-    pass "every uv run in demo.sh's functions is a RUN_* variable"
+    pass "no demo.sh function runs uv except through a RUN_* variable"
 else
     fail "demo.sh functions run uv directly: $direct"
 fi

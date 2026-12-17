@@ -25,7 +25,8 @@
 #      query fails, and so does the wait.
 #   5. A target that comes up during the wait: the wait returns 0.
 #   6. cmd_start with a target down exits non-zero before it starts core
-#      (with its slow steps stubbed out).
+#      (with its slow steps stubbed out), having brought up exactly
+#      DEMO_STACK_SERVICES and a fake service on every DEMO_FAKE_SERVICES port.
 #
 # Needs: bash, curl, jq, python3. No Docker.
 
@@ -224,9 +225,11 @@ for d in nthlayer-core nthlayer-workers nthlayer-bench nthlayer-common nthlayer-
 done
 # RUN_FAKE stand-in: answers the environment probe, and stays up as a
 # "service" until the cleanup kills it.
-cat > "$WORK/bin/fake" <<'SH'
+cat > "$WORK/bin/fake" <<SH
 #!/usr/bin/env bash
-[[ "${1:-}" == python && "${2:-}" == -c ]] && exit 0
+[[ "\${1:-}" == python && "\${2:-}" == -c ]] && exit 0
+# A fake service: record the port it was started on.
+while [[ \$# -gt 0 ]]; do [[ "\$1" == --port ]] && echo "\$2" >> "$WORK/fake-ports"; shift; done
 exec sleep 300
 SH
 # RUN_CORE stand-in: records that core was started.
@@ -250,7 +253,7 @@ grafana_port_taken() { return 1; }
 generate_rules() { mkdir -p \"\$GENERATED_RULES_DIR\"; }
 generate_dashboards() { mkdir -p \"\$GENERATED_DASHBOARDS_DIR\"; }
 load_generated_dashboards() { :; }
-start_docker_stack() { :; }
+start_docker_stack() { printf '%s\\n' \"\$@\" > '$WORK/stack-services'; }
 wait_generated_rules_loaded() { :; }
 loaded_generated_rules() { :; }
 wait_grafana_ready() { :; }
@@ -265,6 +268,22 @@ if [[ -e "$WORK/core-started" ]]; then
     fail "cmd_start started core with a scrape target down"
 else
     pass "cmd_start did not start core"
+fi
+# What cmd_start started is what demo.sh says it starts: test_demo_generate.sh
+# checks those lists against the targets the real Prometheus scrapes.
+want_stack="$(in_demo 'printf "%s\n" "${DEMO_STACK_SERVICES[@]}"')"
+got_stack="$(cat "$WORK/stack-services" 2>/dev/null || true)"
+if [[ -n "$want_stack" && "$got_stack" == "$want_stack" ]]; then
+    pass "cmd_start brought up exactly DEMO_STACK_SERVICES"
+else
+    fail "cmd_start brought up '$got_stack', want '$want_stack'"
+fi
+want_ports="$(in_demo 'for s in "${DEMO_FAKE_SERVICES[@]}"; do echo "${s##*:}"; done' | sort)"
+got_ports="$(sort "$WORK/fake-ports" 2>/dev/null || true)"
+if [[ -n "$want_ports" && "$got_ports" == "$want_ports" ]]; then
+    pass "cmd_start started a fake service on every DEMO_FAKE_SERVICES port"
+else
+    fail "fake services started on '$(echo $got_ports)', want '$(echo $want_ports)'"
 fi
 
 echo
