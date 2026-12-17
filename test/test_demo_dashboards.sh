@@ -18,6 +18,8 @@
 #      "<name> <url>" line each, and each dashboard is then readable by an
 #      anonymous viewer at its uid with the file's panel count.
 #   4. With the wrong admin password Grafana refuses and the load fails.
+#      Throughout, NTHLAYER_GRAFANA_ADMIN_PASSWORD is a non-default value,
+#      so test 3 passes only when compose and demo.sh share it.
 #   5. cmd_start stops when either step fails: a failed generate_dashboards
 #      before docker starts, a failed load before the fake services start.
 #
@@ -42,6 +44,11 @@ cleanup() {
     docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" down -v >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
+
+# A password that is not Grafana's default, in the environment both compose
+# and demo.sh read: the load succeeds only if they take it from the same
+# variable [opensrm-ama5].
+export NTHLAYER_GRAFANA_ADMIN_PASSWORD="ama5-test-$$"
 
 # shellcheck disable=SC1091
 source "$FRONTDOOR/demo/demo.sh"

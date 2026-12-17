@@ -77,6 +77,22 @@ WORKERS_PID_FILE="$OUTPUT_DIR/workers.pid"
 # generate's rule files, one per spec; test/docker-compose.yml mounts this
 # directory into Prometheus as /etc/prometheus/generated [opensrm-oj7a].
 GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
+# What cmd_start brings up: the compose services, and the fake services
+# ("name:type:port") on the host. test/prometheus.yml scrapes exactly these,
+# which test/test_demo_generate.sh checks against the real Prometheus: a job
+# for anything else would hold wait_scrape_targets_up down forever
+# [opensrm-adza].
+DEMO_STACK_SERVICES=(prometheus alertmanager otel-collector grafana)
+DEMO_FAKE_SERVICES=(
+    "fraud-detect:ai-gate:8001"
+    "payment-api:api:8002"
+    "checkout-svc:api:8003"
+    "order-service:api:8004"
+    "user-service:api:8005"
+    "auth-service:api:8006"
+    "stripe-api:api:8007"
+    "analytics-api:api:8008"
+)
 # nthlayer-generate's dashboards for demo/specs, loaded into Grafana at start
 # [opensrm-ama5]. Loading writes, so it uses Grafana's admin, which
 # test/docker-compose.yml sets from the same variable.
@@ -589,8 +605,8 @@ cmd_start() {
     #    series, opensrm-s4ui) + grafana, half of the live view `demo`
     #    opens (opensrm-a5dh), so start waits for it below.
     header "Starting Docker Stack"
-    info "Running: docker compose up -d prometheus alertmanager otel-collector grafana (in $TEST_DIR)"
-    start_docker_stack prometheus alertmanager otel-collector grafana
+    info "Running: docker compose up -d ${DEMO_STACK_SERVICES[*]} (in $TEST_DIR)"
+    start_docker_stack "${DEMO_STACK_SERVICES[@]}"
     success "Prometheus + AlertManager + OTel Collector + Grafana started"
 
     # 3. Wait for Prometheus
@@ -625,24 +641,13 @@ cmd_start() {
     # 4. Fake services (8 services, ports 8001-8008)
     header "Starting Fake Services"
 
-    local -a services=(
-        "fraud-detect:ai-gate:8001"
-        "payment-api:api:8002"
-        "checkout-svc:api:8003"
-        "order-service:api:8004"
-        "user-service:api:8005"
-        "auth-service:api:8006"
-        "stripe-api:api:8007"
-        "analytics-api:api:8008"
-    )
-
     # Resolve fake-service's environment once, before eight processes
     # contend for it.
     info "Resolving fake-service environment (nthlayer-common[otel] + prometheus-client)"
     $RUN_FAKE python -c "import nthlayer_common.telemetry, prometheus_client" \
         || { error "fake-service environment did not resolve"; exit 1; }
 
-    for svc in "${services[@]}"; do
+    for svc in "${DEMO_FAKE_SERVICES[@]}"; do
         local name type port
         name="${svc%%:*}"
         type="${svc#*:}"; type="${type%:*}"

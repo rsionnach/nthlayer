@@ -25,7 +25,9 @@
 #      returns 0, loaded_generated_rules lists them all).
 #   6b. On that Prometheus, the otel-collector target (not started here) is
 #      listed by down_scrape_targets and wait_scrape_targets_up fails: the
-#      target check, run against the real API's answer [opensrm-adza].
+#      target check, run against the real API's answer [opensrm-adza]. And
+#      every target it scrapes is one cmd_start starts (DEMO_FAKE_SERVICES'
+#      ports, DEMO_STACK_SERVICES), each fake service included.
 #   7. With NTHLAYER_GENERATED_RULES_DIR unset, the mount is the empty
 #      tracked dir and wait_generated_rules_loaded fails, so a broken mount
 #      cannot pass as loaded.
@@ -224,6 +226,38 @@ if listed_otel; then
     pass "down_scrape_targets lists otel-collector at $otel_url"
 else
     fail "down_scrape_targets did not list otel-collector at $otel_url: '${down:-}'"
+fi
+# Every target the real Prometheus scrapes is one cmd_start brings up: a
+# fake service's port on the host, or a compose service it starts. A job for
+# anything else (the nthlayer-respond:8090 job adza removed) would hold the
+# scrape wait down on every start. Read from the real targets, not the YAML.
+want_hosts=""
+for svc in "${DEMO_FAKE_SERVICES[@]}"; do want_hosts+=" host.docker.internal:${svc##*:}"; done
+targets="$(curl -fsS "$PROMETHEUS_URL/api/v1/targets?state=active" \
+    | jq -r '.data.activeTargets[] | .labels.job + " " + (.scrapeUrl | sub("^[a-z]+://"; "") | sub("/.*$"; ""))')" || targets=""
+unexpected=""
+seen_hosts=""
+while read -r job addr; do
+    [[ -n "$addr" ]] || continue
+    if [[ " $want_hosts " == *" $addr "* ]]; then
+        seen_hosts+=" $addr"
+    elif [[ " ${DEMO_STACK_SERVICES[*]} " == *" ${addr%%:*} "* ]]; then
+        :
+    else
+        unexpected+=" $job=$addr"
+    fi
+done <<<"$targets"
+if [[ -n "$targets" && -z "$unexpected" ]]; then
+    pass "every scrape target is a fake service or a compose service cmd_start starts"
+else
+    fail "scrape targets cmd_start never starts:${unexpected:- (no targets read)}"
+fi
+missing=""
+for h in $want_hosts; do [[ " $seen_hosts " == *" $h "* ]] || missing+=" $h"; done
+if [[ -z "$missing" ]]; then
+    pass "every fake service cmd_start starts is scraped"
+else
+    fail "fake services not scraped:$missing"
 fi
 if SCRAPE_TARGETS_WAIT=5 wait_scrape_targets_up 2>/dev/null; then
     fail "wait_scrape_targets_up returned 0 with otel-collector not running"

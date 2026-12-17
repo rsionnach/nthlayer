@@ -15,7 +15,8 @@
 # It locks each one, then moves common to a new version, so every lock is
 # stale exactly as in the rehearsal. Each RUN_* command the sourced demo.sh
 # defines then runs once, and every uv.lock must be byte-identical
-# afterwards. Without --frozen uv rewrites them (checked by hand when this was
+# afterwards, and no demo.sh function may run uv except through one of
+# them. Without --frozen uv rewrites them (checked by hand when this was
 # written: a plain `uv run` rewrote the lock, `uv run --frozen` did not).
 #
 # Needs uv and Python >= 3.11. The synthetic common builds with hatchling, so
@@ -115,6 +116,22 @@ for name in nthlayer-common "${siblings[@]}"; do
         fail "$name/uv.lock was rewritten"
     fi
 done
+
+echo
+echo "=== Test: no demo.sh function runs uv itself ==="
+# Every sibling uv call must go through a RUN_* variable, the commands the
+# test above runs. declare -f prints each function's body without comments,
+# so a direct `uv run` in any function (as cmd_reviewer had, unfrozen) shows.
+direct="$(
+    # shellcheck disable=SC1091
+    source "$FRONTDOOR/demo/demo.sh"
+    declare -f | grep -n 'uv run' || true
+)"
+if [[ -z "$direct" ]]; then
+    pass "every uv run in demo.sh's functions is a RUN_* variable"
+else
+    fail "demo.sh functions run uv directly: $direct"
+fi
 
 echo
 echo "Summary: $pass_count passed, $fail_count failed"
