@@ -33,9 +33,9 @@ rename, after reading the file again to check that it has not changed since
 it was validated; a writer that slips into the moment between that read and
 the rename is not detected. ``init`` creates the file exclusively.
 
-Exit 0 written (or path printed), 2 refused, 1 usage error or unreadable
-input. Standard library only, Python 3.9+, as the workspace shim
-``.claude/bin/r5-state.sh`` runs it.
+``init``, ``write`` and ``path`` exit 0 written (or path printed), 2 refused,
+1 usage error or unreadable input. Standard library only, Python 3.9+, as the
+workspace shim ``.claude/bin/r5-state.sh`` runs it.
 
     hook < payload.json                                         PreToolUse
 
@@ -47,11 +47,15 @@ other way. Write, Edit, MultiEdit and NotebookEdit on an
 ``>|``, ``&>`` or ``<>`` redirection, a ``tee`` argument, any ``mv``
 argument (the source goes too), the destination of ``cp``, ``install`` or
 ``ln``, any argument of ``rm``, ``unlink``, ``truncate`` or ``shred``, a file
-``sed -i`` or ``perl -i`` edits, or ``dd of=``. Reads (``jq``, ``cat``) pass,
-and so do the guarded tools themselves. A path the shell computes (``> $SF``)
-is not seen: the hook stops the literal mistake, not a determined writer. A
+``sed -i`` or ``perl -i`` edits, or ``dd of=``; a glob naming ``r5-active-``
+counts as such a path. Reads (``jq``, ``cat``) and comments pass, and so does
+``.claude/bin/r5-state.sh`` itself. A path the shell computes (``> $SF``) is
+not seen: the hook stops the literal mistake, not a determined writer. A
 command that names a state file and cannot be parsed is refused. The owner
-removes a stale or foreign state by hand.
+removes a stale or foreign state by hand. ``hook`` exits 2 to refuse and 0
+otherwise, an unreadable payload included unless it names a state file; it
+imports ``without_heredocs`` from the sibling ``r5_merge_check.py``, only
+when a payload names a state file, so ``init`` and ``write`` never load it.
 """
 from __future__ import annotations
 
@@ -63,9 +67,6 @@ import re
 import sys
 import tempfile
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from r5_merge_check import without_heredocs  # noqa: E402  (sibling script)
 
 _REPO_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -485,6 +486,9 @@ def guard(payload: str) -> str | None:
     if not isinstance(command, str) or "r5-active-" not in command:
         return None
     try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from r5_merge_check import without_heredocs  # sibling script
+
         why = _write_in_line(without_heredocs(command))
     except ValueError as exc:
         return f"the command names a state file and cannot be parsed ({exc})"
