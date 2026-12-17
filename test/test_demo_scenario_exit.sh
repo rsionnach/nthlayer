@@ -192,11 +192,29 @@ assert_ran all-ok wait-retrospective yes
 # for the retrospective learn writes once the chain is quiet [opensrm-478h].
 assert_calls all-ok case 2
 assert_argv all-ok wait-case --where id=c-1 --where state=resolved
-# Each wait is bound to this run: step 5 takes a pending case (an earlier
-# run's is resolved), and the retrospective is the one of the snapshot the
+# Each wait is bound to this run. From step 3 on, the breach, snapshot,
+# triage and case waits all take rows created since one run start, and the
+# case wait takes this run's case in any state (claimed in Bench, it is
+# leased) [opensrm-gtdg]. The retrospective is the one of the snapshot the
 # case is anchored on (a trigger: respond anchors it on the first breach
 # verdict), not the newest in core.
-assert_argv all-ok wait-case --service fraud-detect --where state=pending
+run_started=()
+for wait in "wait-verdict-type quality_breach" "wait-assessment-kind correlation_snapshot --created-after" \
+            "wait-verdict-type triage" "wait-case --service fraud-detect"; do
+    line="$(grep -m1 -F -- " $wait " "$WORK/stub.log.argv" || true)"
+    read -ra argv <<< "$line"
+    value=""
+    for i in "${!argv[@]}"; do
+        [[ "${argv[$i]}" == --created-after ]] && value="${argv[$((i + 1))]:-}"
+    done
+    [[ " $line " == *" --where state="* ]] && fail "all-ok: $wait filters on state: $line"
+    run_started+=("${value:-<none>}")
+done
+if [[ "${run_started[0]}" != "<none>" && $(printf '%s\n' "${run_started[@]}" | sort -u | wc -l) -eq 1 ]]; then
+    pass "all-ok: breach, snapshot, triage and case waits take rows created since ${run_started[0]}"
+else
+    fail "all-ok: --created-after per wait: ${run_started[*]}"
+fi
 assert_argv all-ok correlation_snapshot --contains data.parent_ids=v-breach
 assert_argv all-ok wait-retrospective --snapshot-id a-correlation_snapshot --closed-by quiet
 
