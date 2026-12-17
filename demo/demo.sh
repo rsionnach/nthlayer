@@ -50,8 +50,10 @@ SPECS_DIR="$DEMO_DIR/specs"
 # uv.lock and never rewrites it. Without it, uv relocks whenever the lock is
 # stale against the editable ../nthlayer-common (any common release), and the
 # sibling's main checkout is left with a modified uv.lock that leaks into other
-# lanes' gates [opensrm-rav4]. The editable common is still installed from its
-# checkout, so the demo runs the code on disk.
+# lanes' gates [opensrm-rav4]. The editable common's code is read from its
+# checkout, but every dependency version, common's own included, comes from the
+# sibling's lock: a common release that adds a dependency shows up here as an
+# ImportError until that sibling's lock is refreshed (by its own repo, not here).
 RUN_CORE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-core"
 RUN_WORKERS="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-workers"
 RUN_BENCH="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-bench"
