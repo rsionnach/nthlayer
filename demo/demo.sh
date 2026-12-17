@@ -75,6 +75,11 @@ WORKERS_PID_FILE="$OUTPUT_DIR/workers.pid"
 # generate's rule files, one per spec; test/docker-compose.yml mounts this
 # directory into Prometheus as /etc/prometheus/generated [opensrm-oj7a].
 GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
+# nthlayer-generate's dashboards for demo/specs, loaded into Grafana at start
+# [opensrm-ama5]. Loading writes, so it uses Grafana's admin, which
+# test/docker-compose.yml sets from the same variable.
+GENERATED_DASHBOARDS_DIR="$OUTPUT_DIR/dashboards"
+GRAFANA_ADMIN_PASSWORD="${NTHLAYER_GRAFANA_ADMIN_PASSWORD:-admin}"
 PROMETHEUS_GENERATED_DIR="/etc/prometheus/generated"
 
 # ---------------------------------------------------------------------------
@@ -217,6 +222,58 @@ generate_rules() {
             error "nthlayer-generate wrote no rules for $spec (log: $log)"
             return 1
         fi
+    done
+}
+
+# Run generate's generate-dashboard over every spec in $SPECS_DIR, one
+# dashboard per spec in $GENERATED_DASHBOARDS_DIR, in the shape generate
+# writes: Grafana's dashboard API body, {dashboard, message, overwrite}. The
+# demo adds nothing to it, and a spec generate refuses fails the start, as
+# for the rules [opensrm-ama5].
+generate_dashboards() {
+    mkdir -p "$GENERATED_DASHBOARDS_DIR"
+    rm -f "$GENERATED_DASHBOARDS_DIR"/*.json
+    local -a specs=("$SPECS_DIR"/*.yaml)
+    if [[ ! -e "${specs[0]}" ]]; then
+        error "no specs in $SPECS_DIR to generate dashboards from"
+        return 1
+    fi
+    local spec name log
+    for spec in "${specs[@]}"; do
+        name="$(basename "$spec" .yaml)"
+        log="$OUTPUT_DIR/generate-dashboard-${name}.log"
+        if ! $RUN_GENERATE nthlayer-generate generate-dashboard "$spec" \
+                --output "$GENERATED_DASHBOARDS_DIR/${name}.json" >"$log" 2>&1; then
+            error "nthlayer-generate refused $spec (log: $log)"
+            return 1
+        fi
+        if [[ ! -s "$GENERATED_DASHBOARDS_DIR/${name}.json" ]]; then
+            error "nthlayer-generate wrote no dashboard for $spec (log: $log)"
+            return 1
+        fi
+    done
+}
+
+# POST every generated dashboard, as generate wrote it, to Grafana's
+# /api/dashboards/db, and print one "<name> <dashboard url path>" line per
+# dashboard Grafana stored. Fails on the first one Grafana does not answer
+# with status "success" [opensrm-ama5].
+load_generated_dashboards() {
+    local f name resp
+    for f in "$GENERATED_DASHBOARDS_DIR"/*.json; do
+        [[ -e "$f" ]] || { error "no generated dashboards in $GENERATED_DASHBOARDS_DIR"; return 1; }
+        name="$(basename "$f" .json)"
+        if ! resp="$(curl -sS -u "admin:$GRAFANA_ADMIN_PASSWORD" \
+                -H 'Content-Type: application/json' \
+                --data-binary "@$f" "$GRAFANA_URL/api/dashboards/db")"; then
+            error "Grafana at $GRAFANA_URL did not answer for dashboard $name"
+            return 1
+        fi
+        if ! jq -e '.status == "success"' <<<"$resp" >/dev/null 2>&1; then
+            error "Grafana did not store dashboard $name: $resp"
+            return 1
+        fi
+        printf '%s %s\n' "$name" "$(jq -r '.url' <<<"$resp")"
     done
 }
 
@@ -519,6 +576,8 @@ cmd_start() {
     header "Generating Recording Rules (nthlayer-generate)"
     generate_rules || exit 1
     success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
+    generate_dashboards || exit 1
+    success "nthlayer-generate wrote dashboards for $(ls "$GENERATED_DASHBOARDS_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_DASHBOARDS_DIR"
 
     # 2b. Docker stack — prometheus + alertmanager + otel-collector (which
     #    counts the ai-gate fake-service's OTLP events into the nthlayer_*
@@ -552,6 +611,11 @@ cmd_start() {
 
     # 3b. Wait for Grafana, the live view's dashboards [opensrm-a5dh]
     wait_grafana_ready || exit 1
+    local loaded_dashboards dash_name dash_path
+    loaded_dashboards="$(load_generated_dashboards)" || exit 1
+    while read -r dash_name dash_path; do
+        success "  dashboard ${dash_name}: $GRAFANA_URL$dash_path"
+    done <<<"$loaded_dashboards"
 
     # 4. Fake services (8 services, ports 8001-8008)
     header "Starting Fake Services"

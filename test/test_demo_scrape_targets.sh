@@ -227,6 +227,8 @@ RUN_FAKE='$WORK/bin/fake'
 RUN_CORE='$WORK/bin/core'
 grafana_port_taken() { return 1; }
 generate_rules() { mkdir -p \"\$GENERATED_RULES_DIR\"; }
+generate_dashboards() { mkdir -p \"\$GENERATED_DASHBOARDS_DIR\"; }
+load_generated_dashboards() { :; }
 start_docker_stack() { :; }
 wait_generated_rules_loaded() { :; }
 loaded_generated_rules() { :; }

@@ -237,7 +237,14 @@ these rules and nothing else, so without them every SLO reads NO_DATA
 (opensrm-oj7a; test: `test/test_demo_generate.sh`).
 
 `cmd_start` also brings up Grafana (anonymous Viewer on :3000, the
-Prometheus datasource provisioned) and waits for `/api/health`. The live
+Prometheus datasource provisioned) and waits for `/api/health`. It then
+loads nthlayer-generate's own dashboards: `generate-dashboard` over every
+spec in `demo/specs`, each file POSTed as written to `/api/dashboards/db`
+(it is that API's body, which file provisioning cannot read) as Grafana's
+admin, whose password `test/docker-compose.yml` and demo.sh both take from
+`NTHLAYER_GRAFANA_ADMIN_PASSWORD` (default `admin`). A spec generate refuses,
+or a dashboard Grafana does not store, fails the start (opensrm-ama5; test:
+`test/test_demo_dashboards.sh`). The live
 view is `./demo/demo.sh demo`: it refuses unless core answers, prints and
 opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio`,
 and runs `nthlayer-bench --core-url` against the demo core in the terminal

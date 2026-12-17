@@ -374,7 +374,10 @@ examples, generator-specific scripts.
     `test/docker-compose.yml`'s `NTHLAYER_GENERATED_RULES_DIR` mount
     (observe's error budgets come from them); real generate and common at
     `main`, pinned Prometheus and promtool; push/PR and nightly
-    (opensrm-oj7a).
+    (opensrm-oj7a). Also `test/test_demo_dashboards.sh`: `demo.sh start`
+    runs generate's `generate-dashboard` over `demo/specs` and POSTs each
+    file, as written, to the pinned Grafana's `/api/dashboards/db`; every
+    dashboard is then readable by the anonymous viewer (opensrm-ama5).
   - `release.yml` — meta-package release to PyPI (triggered on
     `meta-v*` tags).
   - `integration-three-tier.yml` — cross-repo three-tier integration
