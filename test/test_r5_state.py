@@ -516,6 +516,16 @@ def _hook(payload: str) -> int:
     pytest.param(f"sudo -u me rm {STATE}", id="wrapper-flag-with-value"),
     pytest.param(f"perl -i.bak -pe 1 {STATE}", id="perl-i-with-suffix"),
     pytest.param(f"sed -n -i 's/a/b/' {STATE}", id="sed-i-separate-flag"),
+    pytest.param(f"cp new.json {STATE} 2>/dev/null", id="cp-destination-then-stderr-redirect"),
+    pytest.param(f"cp new.json {STATE} 2>&1 | tail", id="cp-destination-then-fd-duplication"),
+    pytest.param(f"ln -sf new.json {STATE} {{fd}}>/dev/null", id="ln-destination-then-named-fd"),
+    pytest.param(f"jq . x 3>{STATE}", id="numbered-fd-redirect"),
+    pytest.param(f"perl -0pi -e 's/a/b/' {STATE}", id="perl-0-then-i"),
+    pytest.param(f"perl -l012pi -e 1 {STATE}", id="perl-l-digits-then-i"),
+    pytest.param(f"time -p rm {STATE}", id="time-p-takes-no-value"),
+    pytest.param(f"command -p rm {STATE}", id="command-p-takes-no-value"),
+    pytest.param(f"exec -a name rm {STATE}", id="exec-a-takes-a-value"),
+    pytest.param(f"env -u HOME rm {STATE}", id="env-u-takes-a-value"),
     pytest.param(f"rm -f\\\n{STATE}", id="backslash-newline-continues"),
     pytest.param(f'x="$(cat $(ls) > {STATE})"', id="redirect-after-nested-substitution"),
     pytest.param(f'x="$(rm {STATE}', id="unclosed-quoted-substitution"),
@@ -550,6 +560,9 @@ def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
     pytest.param(f'x="$(echo ")")"; jq . {STATE}', id="quoted-paren-inside-substitution"),
     pytest.param(f'x="$(cat $(ls))"; jq . {STATE}', id="nested-substitution"),
     pytest.param("echo 'unbalanced", id="unparseable-naming-nothing"),
+    pytest.param(f"cp {STATE} /tmp/copy.json 2>/dev/null", id="cp-source-then-stderr-redirect"),
+    pytest.param(f"cp new.json {STATE} '2'>/dev/null", id="quoted-digit-is-a-word"),
+    pytest.param(f"perl -C7 -ne 'print' {STATE}", id="perl-C-value-holds-no-i"),
 ])
 def test_hook_allows_reads_and_the_guarded_tools(command: str) -> None:
     assert _hook(_bash(command)) == 0

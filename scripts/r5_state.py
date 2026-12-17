@@ -204,12 +204,22 @@ _SEPARATOR_CHARS = frozenset(";&|()")
 _REDIRECT_CHARS = frozenset("<>&|")
 _ANY_ARG = frozenset({"rm", "unlink", "truncate", "shred", "tee", "mv"})
 _LAST_ARG = frozenset({"cp", "install", "ln"})
-_WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "time", "exec"})
-# Wrapper options that take the next word as their value (sudo(8), env(1)).
-_WRAPPER_VALUE_FLAGS = frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-S", "-U"})
+# Commands that run the command after them, each with the options that take
+# the next word as their value: sudo(8), env(1), time(1), bash(1) exec and
+# command (command -p takes none), nohup(1).
+_WRAPPERS = {
+    "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
+    "env": frozenset({"-u", "-C", "-S"}),
+    "time": frozenset({"-f", "-o"}),
+    "exec": frozenset({"-a"}),
+    "command": frozenset(),
+    "nohup": frozenset(),
+}
 # Short options that take a value, so the rest of a cluster is that value:
-# sed(1) -e -f -l; perl(1) -e -E -M -m -I -x -d -D -C -F -0 -l.
-_VALUE_LETTERS = {"sed": "efl", "perl": "eEMmIxdDCF0l"}
+# sed(1) -e -f -l; perl(1) -e -E -M -m -I -x -d -D -C -F. perl's -0 and -l
+# take only optional digits, so the cluster goes on after them (-0pi, -lpi):
+# no digit is a letter here, so they need no case of their own.
+_VALUE_LETTERS = {"sed": "efl", "perl": "eEMmIxdDCF"}
 _MAX_DEPTH = 8
 
 
@@ -253,12 +263,13 @@ def _scan(text: str) -> tuple[list[list[str]], list[str]]:
     Raises ValueError for an unclosed quote or substitution."""
     commands, current, subs = [], [], []
     word, in_word, i, n = [], False, 0, len(text)
+    quoted_word = False  # the word holds quoted, escaped or substituted text
 
     def end_word():
-        nonlocal word, in_word
+        nonlocal word, in_word, quoted_word
         if in_word:
             current.append("".join(word))
-        word, in_word = [], False
+        word, in_word, quoted_word = [], False, False
 
     def end_command():
         nonlocal current
@@ -280,16 +291,16 @@ def _scan(text: str) -> tuple[list[list[str]], list[str]]:
                 end_word()
             elif i + 1 < n:
                 word.append(text[i + 1])
-                in_word = True
+                in_word = quoted_word = True
             i += 2
         elif c == "'":
             j = text.find("'", i + 1)
             if j < 0:
                 raise ValueError("unclosed single quote")
             word.append(text[i + 1:j])
-            in_word, i = True, j + 1
+            in_word, quoted_word, i = True, True, j + 1
         elif c == '"':
-            in_word, i = True, i + 1
+            in_word, quoted_word, i = True, True, i + 1
             while True:
                 if i >= n:
                     raise ValueError("unclosed double quote")
@@ -318,10 +329,16 @@ def _scan(text: str) -> tuple[list[list[str]], list[str]]:
             if j < 0:
                 raise ValueError("unclosed backquote")
             subs.append(text[i + 1:j])
-            in_word, i = True, j + 1
+            in_word, quoted_word, i = True, True, j + 1
         elif c in "<>":
             # &> and |& need no case of their own: the & or | before them
             # ends the command, and the redirection starts the next one.
+            # A file-descriptor number or {name} written against the
+            # operator (2>, {fd}>) belongs to it, not to the arguments.
+            fd = "".join(word)
+            if in_word and not quoted_word and (
+                    fd.isdigit() or (fd.startswith("{") and fd.endswith("}"))):
+                word, in_word = [], False
             end_word()
             j = i
             while j < n and text[j] in _REDIRECT_CHARS:
@@ -372,10 +389,10 @@ def _write_in(words: list[str]) -> str | None:
         if "=" in args[0] and not args[0].startswith("="):
             args.pop(0)  # an assignment before the command
         elif Path(args[0]).name in _WRAPPERS:
-            args.pop(0)
+            value_flags = _WRAPPERS[Path(args.pop(0)).name]
             while args and args[0].startswith("-"):
                 flag = args.pop(0)
-                if flag in _WRAPPER_VALUE_FLAGS and args:
+                if flag in value_flags and args:
                     args.pop(0)
         else:
             break
