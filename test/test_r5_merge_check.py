@@ -220,9 +220,9 @@ def test_a_second_bead_gated_for_another_tree_refuses(tmp_path, stub):
     assert "r5-state-fx.2-completed.json: tree_mismatch" in message
 
 
-# GitHub's own split of a long subject, as gh pr view returned it for
-# nthlayer#204: the headline ends in "\u2026" and the body starts with "\u2026"
-# and the rest of the subject.
+# Synthetic, in the shape of GitHub's own split of a long subject (PR204_CUT
+# below is the real thing): the headline ends in "\u2026" and the body starts
+# with "\u2026" and the rest of the subject, then a blank line.
 CUT = ("b: a long subject that GitHub cut before its bead [opensrm-f\u2026",
        "\u2026x.2]\n\nThe body proper.")
 
@@ -248,19 +248,32 @@ def test_a_cut_subject_with_no_continuation_refuses(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
+# nthlayer#204's five cut commits: headline and body exactly as `gh pr view 204
+# --json commits` returned them, and the whole subject from the REST commits API
+# (`commit.message`), an independent source (opensrm-thm6.2 provenance).
+PR204_CUT = [
+    ("chore: round 0's provenance mechanical checks, scripts/r5_provenance_…",
+     "…checks.py [opensrm-6kqs.5]\n\nR5-R33 over the test files changed in BASE..HEAD: module-level skip,\nlayout-relative path, early return in a test body, swallowing except and\ncollection-time parametrise without a minimum (static, ast at HEAD), and\nzero-collecting modules and changed tests SKIPPED or deselected (runtime,\nin the repo's own environment through a probe plugin). Each hit is a\nblocking section 6 provenance finding; a check that cannot run exits 1.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+     "chore: round 0's provenance mechanical checks, scripts/r5_provenance_checks.py [opensrm-6kqs.5]"),
+    ('chore: r5_record derives a preflight round from round0_completed [ope…',
+     '…nsrm-6kqs.5]\n\nRound 0 (R5-R1) is round 1, kind preflight, lenses {} and a preflight\nobject with results, findings and verdict. A PREFLIGHT_FAILED round 0 is a\ncomplete record; a contradicting verdict, a late or repeated round 0 and\nany round after a failed one are refused. Archives without the event\nderive unchanged (sweep: 61 built, 37 refused).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     'chore: r5_record derives a preflight round from round0_completed [opensrm-6kqs.5]'),
+    ('test: R5-R33 fixtures per clause and the preflight round [opensrm-6kq…',
+     '…s.5]\n\nSynthetic git repos in tmp_path, one fixture per R5-R33 clause, the\narchetypes shape rebuilt (module skip, parents[2], empty-able parametrise)\nwith all three hits, negatives for each check, and runtime checks over a\ntiny pytest project run with the current interpreter.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     'test: R5-R33 fixtures per clause and the preflight round [opensrm-6kqs.5]'),
+    ("ci: run test_r5_provenance_checks.py on the runner's Python and 3.9 […",
+     '…opensrm-6kqs.5]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     "ci: run test_r5_provenance_checks.py on the runner's Python and 3.9 [opensrm-6kqs.5]"),
+    ("docs: R5 Gate v2 spec v1.12, preflight round and bead 5's split closi…",
+     '…ng condition [opensrm-6kqs.5]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     "docs: R5 Gate v2 spec v1.12, preflight round and bead 5's split closing condition [opensrm-6kqs.5]"),
+]
+
+
 def test_subject_of_rejoins_github_s_split_exactly():
-    """nthlayer#204's three cut commits, as gh returned them."""
-    pairs = [
-        ("chore: round 0's provenance mechanical checks, scripts/r5_provenance_\u2026",
-         "\u2026checks.py [opensrm-6kqs.5]",
-         "chore: round 0's provenance mechanical checks, scripts/r5_provenance_checks.py "
-         "[opensrm-6kqs.5]"),
-        ("chore: r5_record derives a preflight round from round0_completed [ope\u2026",
-         "\u2026nsrm-6kqs.5]\r\nbody",
-         "chore: r5_record derives a preflight round from round0_completed [opensrm-6kqs.5]"),
-    ]
-    for headline, body, whole in pairs:
+    for headline, body, whole in PR204_CUT:
         assert mc.subject_of({"messageHeadline": headline, "messageBody": body}) == whole
+    assert {mc.beads_in([whole])[0] for _, _, whole in PR204_CUT} == {"opensrm-6kqs.5"}
 
 
 def test_a_covered_bead_s_other_archives_are_not_reasons(tmp_path, stub):

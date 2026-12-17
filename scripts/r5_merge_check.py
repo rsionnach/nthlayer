@@ -424,7 +424,7 @@ def subject_of(commit: dict) -> str:
     rest = (commit.get("messageBody") or "").split("\n", 1)[0]
     if not rest.startswith("\u2026"):
         raise ValueError(f"commit subject cut by GitHub with no continuation: {headline!r}")
-    return headline[:-1] + rest[1:].rstrip("\r")
+    return headline[:-1] + rest[1:]
 
 
 def exemption(facts: dict) -> str | None:
