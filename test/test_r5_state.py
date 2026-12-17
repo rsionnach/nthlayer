@@ -1,0 +1,315 @@
+"""Tests for scripts/r5_state.py (opensrm-flni).
+
+Sources for every input and expected value, never the script:
+
+- the lock's shape, from the header of the workspace's
+  ``.claude/hooks/r5-lock.sh``: ``{"supervisor", "target", "repo",
+  "session_id", "acquired_at", "refreshed_at"}``, stored at
+  ``<root>/.claude/r5-supervisor-<repo>.lock``, the state beside it at
+  ``<root>/.claude/r5-active-<repo>.json``;
+- the state file's schema, from r5-supervise's "State file schema":
+  ``target_bead``, ``status`` and an append-only ``audit_trail`` of
+  ``{ts, event, ...}``;
+- the incident opensrm-flni records (2026-12-17): a session gating one bead
+  created the nthlayer state file while the lock was held for another bead,
+  and the first gate's appends then landed in the second gate's file.
+
+Run: uv run --no-project --with pytest pytest -q test/test_r5_state.py
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE.parent / "scripts" / "r5_state.py"
+_spec = importlib.util.spec_from_file_location("r5_state", SCRIPT)
+assert _spec and _spec.loader
+rs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rs)
+
+REPO = "nthlayer"
+MINE = "opensrm-vmfh"
+OTHER = "opensrm-thm6.2"
+
+
+def _lock(root: Path, target: str = MINE, repo: str = REPO) -> None:
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(json.dumps({
+        "supervisor": "r5-supervise",
+        "target": target,
+        "repo": repo,
+        "session_id": "s-1",
+        "acquired_at": "2026-12-17T12:07:52Z",
+        "refreshed_at": "2026-12-17T12:07:52Z",
+    }))
+
+
+def _state(target: str = MINE, events: int = 1) -> dict:
+    trail = [{"ts": f"2026-12-17T12:0{i}:00Z", "event": "pass_started", "pass": "correctness"}
+             for i in range(events)]
+    return {"supervisor": "r5-supervise", "version": 2, "target_bead": target,
+            "status": "in_progress", "audit_trail": trail}
+
+
+def _path(root: Path) -> Path:
+    return root / ".claude" / f"r5-active-{REPO}.json"
+
+
+def _run(root: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), *args],
+                          input=stdin, capture_output=True, text=True)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    (tmp_path / ".claude").mkdir()
+    return tmp_path
+
+
+# ------------------------------------------------------------------ init
+
+def test_init_writes_when_the_lock_is_held_for_the_bead(root: Path) -> None:
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(_path(root).read_text()) == _state()
+
+
+def test_init_refuses_the_incident_another_beads_lock(root: Path) -> None:
+    # opensrm-flni: the lock named vmfh; a thm6.2 gate created the state file.
+    _lock(root, target=MINE)
+    r = _run(root, "init", "--repo", REPO, "--target", OTHER, stdin=json.dumps(_state(OTHER)))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_init_refuses_without_a_lock(root: Path) -> None:
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_init_refuses_a_lock_naming_another_repo(root: Path) -> None:
+    _lock(root, repo="nthlayer-common")
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_init_refuses_a_state_naming_another_bead(root: Path) -> None:
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(OTHER)))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_init_never_overwrites_an_existing_state(root: Path) -> None:
+    _lock(root)
+    before = json.dumps(_state(events=3))
+    _path(root).write_text(before)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+@pytest.mark.parametrize("lock_text", ["", "{not json", "[]"])
+def test_init_refuses_an_unreadable_lock(root: Path, lock_text: str) -> None:
+    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(lock_text)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+# ----------------------------------------------------------------- write
+
+def test_write_appends_when_lock_and_file_are_the_beads(root: Path) -> None:
+    _lock(root)
+    _path(root).write_text(json.dumps(_state(events=2)))
+    new = _state(events=3)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(new))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(_path(root).read_text()) == new
+
+
+def test_write_leaves_no_temporary_file(root: Path) -> None:
+    _lock(root)
+    _path(root).write_text(json.dumps(_state()))
+    _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(events=2)))
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == sorted(
+        [f"r5-supervisor-{REPO}.lock", f"r5-active-{REPO}.json"])
+
+
+def test_write_refuses_the_incident_appending_to_another_gates_file(root: Path) -> None:
+    # opensrm-flni: vmfh still held the lock, but the file on disk was thm6.2's.
+    _lock(root, target=MINE)
+    theirs = json.dumps(_state(OTHER))
+    _path(root).write_text(theirs)
+    mine = _state(MINE, events=2)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(mine))
+    assert r.returncode == 2
+    assert _path(root).read_text() == theirs
+
+
+def test_write_refuses_when_the_lock_is_anothers(root: Path) -> None:
+    _lock(root, target=OTHER)
+    before = json.dumps(_state())
+    _path(root).write_text(before)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(events=2)))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+def test_write_refuses_without_a_lock(root: Path) -> None:
+    before = json.dumps(_state())
+    _path(root).write_text(before)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(events=2)))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+def test_write_refuses_a_new_state_naming_another_bead(root: Path) -> None:
+    _lock(root)
+    before = json.dumps(_state())
+    _path(root).write_text(before)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(OTHER, 2)))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+@pytest.mark.parametrize("new_trail", [
+    pytest.param(lambda old: old[:-1], id="drops-the-last-event"),
+    pytest.param(lambda old: [], id="empties-the-trail"),
+    pytest.param(lambda old: [dict(old[0], event="pass_completed")] + old[1:], id="edits-an-event"),
+    pytest.param(lambda old: old[1:] + old[:1], id="reorders"),
+])
+def test_write_refuses_a_trail_that_does_not_extend_the_old(root: Path, new_trail) -> None:
+    _lock(root)
+    old = _state(events=3)
+    before = json.dumps(old)
+    _path(root).write_text(before)
+    new = dict(old, audit_trail=new_trail(old["audit_trail"]))
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(new))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+def test_write_allows_the_same_trail_with_other_fields_changed(root: Path) -> None:
+    # Advancing current_pass or status changes no event.
+    _lock(root)
+    old = _state(events=2)
+    _path(root).write_text(json.dumps(old))
+    new = dict(old, status="completed")
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(new))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(_path(root).read_text())["status"] == "completed"
+
+
+def test_write_refuses_when_there_is_no_state(root: Path) -> None:
+    _lock(root)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_write_refuses_when_the_file_changes_while_it_is_checked(root: Path, monkeypatch) -> None:
+    _lock(root)
+    _path(root).write_text(json.dumps(_state()))
+    racer = json.dumps(_state(events=2))
+    real_dump = rs._dump
+
+    def dump_then_race(state: dict) -> str:
+        _path(root).write_text(racer)  # another writer lands after validation
+        return real_dump(state)
+
+    monkeypatch.setattr(rs, "_dump", dump_then_race)
+    with pytest.raises(rs.Refused):
+        rs.write(root, REPO, MINE, json.dumps(_state(events=3)))
+    assert _path(root).read_text() == racer
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == sorted(
+        [f"r5-supervisor-{REPO}.lock", f"r5-active-{REPO}.json"])
+
+
+# ------------------------------------------------------------ lock target
+
+EPIC = "opensrm-6kqs"
+TASK = "opensrm-6kqs.4"
+
+
+@pytest.mark.parametrize("cmd", ["init", "write"])
+def test_epic_executor_writes_a_tasks_state_under_the_epics_lock(root: Path, cmd: str) -> None:
+    # epic-executor acquires the lock for <epic-id>; target_bead is the task.
+    _lock(root, target=EPIC)
+    if cmd == "write":
+        _path(root).write_text(json.dumps(_state(TASK)))
+    new = _state(TASK, events=2)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK, "--lock-target", EPIC, stdin=json.dumps(new))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(_path(root).read_text()) == new
+
+
+@pytest.mark.parametrize("cmd", ["init", "write"])
+def test_without_lock_target_the_epics_lock_refuses_the_task(root: Path, cmd: str) -> None:
+    _lock(root, target=EPIC)
+    before = json.dumps(_state(TASK))
+    if cmd == "write":
+        _path(root).write_text(before)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK, stdin=json.dumps(_state(TASK, events=2)))
+    assert r.returncode == 2
+    assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
+
+
+def test_lock_target_still_checks_the_states_bead(root: Path) -> None:
+    _lock(root, target=EPIC)
+    before = json.dumps(_state(OTHER))
+    _path(root).write_text(before)
+    r = _run(root, "write", "--repo", REPO, "--target", TASK, "--lock-target", EPIC,
+             stdin=json.dumps(_state(TASK, events=2)))
+    assert r.returncode == 2
+    assert _path(root).read_text() == before
+
+
+def test_a_wrong_lock_target_refuses(root: Path) -> None:
+    _lock(root, target=EPIC)
+    r = _run(root, "init", "--repo", REPO, "--target", TASK, "--lock-target", "opensrm-zzzz",
+             stdin=json.dumps(_state(TASK)))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+# ---------------------------------------------------------- input errors
+
+@pytest.mark.parametrize("stdin", ["", "{", "[]", json.dumps({"target_bead": MINE})])
+@pytest.mark.parametrize("cmd", ["init", "write"])
+def test_unusable_input_exits_1_and_writes_nothing(root: Path, cmd: str, stdin: str) -> None:
+    _lock(root)
+    r = _run(root, cmd, "--repo", REPO, "--target", MINE, stdin=stdin)
+    assert r.returncode == 1
+    assert not _path(root).exists()
+
+
+@pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
+def test_a_repo_that_is_not_a_name_exits_1(root: Path, repo: str) -> None:
+    _lock(root)
+    r = _run(root, "init", "--repo", repo, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 1
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
+
+
+def test_no_root_exits_1(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("NTHLAYER_ECOSYSTEM_ROOT", raising=False)
+    r = subprocess.run([sys.executable, str(SCRIPT), "path", "--repo", REPO],
+                       capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+    assert r.returncode == 1
+
+
+def test_path_prints_the_state_file_beside_the_lock(root: Path) -> None:
+    r = _run(root, "path", "--repo", REPO)
+    assert r.returncode == 0
+    assert Path(r.stdout.strip()) == _path(root)

@@ -350,6 +350,16 @@ that is the provenance pass's kill check.
   to `.claude/r5-state-<bead>-completed.json`, or
   `r5-state-<bead>-<repo>-completed.json` for a bead's second gate in another
   repo; an archive is never overwritten.
+- **State writes.** Every write goes through `scripts/r5_state.py` (shim
+  `.claude/bin/r5-state.sh`): `init` creates the file, `write` replaces it
+  with a new version, both reading the new state on stdin. Each refuses
+  unless the repo's lock is held for the bead being written and the state
+  names that bead; `init` never overwrites, and `write` refuses a file that
+  names another bead and an `audit_trail` that does not begin with the one
+  on disk. Supervisors used to write it with jq, and on 2026-12-17 a gate
+  created the file over another bead's gate in flight, whose lock it did not
+  hold; the first gate's appends then landed in the second's file
+  (opensrm-flni).
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
   touches nothing live.

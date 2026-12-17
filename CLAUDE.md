@@ -261,6 +261,14 @@ examples, generator-specific scripts.
     PR that changes the record format is refused with that case named, and
     the owner merges it by hand (opensrm-pu5l). Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
+  - `r5_state.py` — the only writer of a gate's state file,
+    `.claude/r5-active-<repo>.json` (opensrm-flni): `init` and `write` read
+    the new state on stdin and refuse (exit 2) unless the repo's lock is
+    held for that bead and the state names it; `init` never overwrites,
+    `write` refuses a file naming another bead or an `audit_trail` that
+    does not begin with the one on disk. Standard library only. The
+    workspace shim is `.claude/bin/r5-state.sh`. Tests:
+    `test/test_r5_state.py`, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
     (R5 Gate v2 Phase A.5, opensrm-6kqs.5; R5-R1, R5-R33): over the test
     files changed in `BASE..HEAD`, static checks read at HEAD with `ast`
@@ -305,6 +313,7 @@ examples, generator-specific scripts.
     `test/test_r5_record.py` (opensrm-6kqs.4);
     `test/test_r5_provenance_checks.py` (opensrm-6kqs.5);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
+    `test/test_r5_state.py` (opensrm-flni);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth); and
     `test/test_release_please_tags.py` (opensrm-j6ou).
