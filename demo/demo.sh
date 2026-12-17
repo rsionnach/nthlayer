@@ -35,8 +35,10 @@ RENDER_EXPLANATION="$DEMO_DIR/render_explanation.py"
 CORE_PORT="${CORE_PORT:-8000}"
 CORE_URL="http://localhost:${CORE_PORT}"
 PROMETHEUS_URL="http://localhost:9090"
-# The host port test/docker-compose.yml publishes for its grafana service.
-GRAFANA_PORT=3000
+# The host port test/docker-compose.yml publishes for its grafana service:
+# both read NTHLAYER_TEST_GRAFANA_PORT, so a shell that still exports it (a
+# test run beside the demo) moves them together, never apart.
+GRAFANA_PORT="${NTHLAYER_TEST_GRAFANA_PORT:-3000}"
 GRAFANA_URL="http://localhost:${GRAFANA_PORT}"
 # learn writes an incident's retrospective once no case is open on it and
 # nothing has joined its chain for this long (workers'
@@ -46,16 +48,26 @@ RETRO_QUIET_MINUTES=1
 SPECS_DIR="$DEMO_DIR/specs"
 
 # Three-tier process directories (v1.5)
-RUN_CORE="uv run --directory $WORKSPACE_ROOT/nthlayer-core"
-RUN_WORKERS="uv run --directory $WORKSPACE_ROOT/nthlayer-workers"
-RUN_BENCH="uv run --directory $WORKSPACE_ROOT/nthlayer-bench"
+# Every `uv run` against a sibling is --frozen: it runs from the sibling's own
+# uv.lock and never rewrites it. Without it, uv relocks whenever the lock is
+# stale against the editable ../nthlayer-common (any common release), and the
+# sibling's main checkout is left with a modified uv.lock that leaks into other
+# lanes' gates [opensrm-rav4]. The editable common's code is read from its
+# checkout, but every dependency version, common's own included, comes from the
+# sibling's lock: a common release that adds a dependency shows up here as an
+# ImportError until that sibling's lock is refreshed (by its own repo, not here).
+RUN_CORE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-core"
+RUN_WORKERS="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-workers"
+RUN_BENCH="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-bench"
 # The demo's recording rules come from nthlayer-generate's own CLI, run over
 # demo/specs at start [opensrm-oj7a]: observe reads the error budgets they
 # record, and nothing else writes them.
-RUN_GENERATE="uv run --directory $WORKSPACE_ROOT/nthlayer-generate"
+RUN_GENERATE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-generate"
 # fake-service.py emits ai-gate events through nthlayer_common.telemetry,
 # which needs the otel extra; prometheus-client is its own exporter.
-RUN_FAKE="uv run --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
+RUN_FAKE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
+# The R5 gate replay (cmd_reviewer) emits through the same telemetry.
+RUN_REVIEWER="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-common --extra otel"
 # scenario-runner.py declares its own dependencies (pyyaml) in a PEP 723 block;
 # the system python3 may not have them [opensrm-6qcb].
 RUN_SCENARIO="uv run --quiet --script"
@@ -67,6 +79,28 @@ WORKERS_PID_FILE="$OUTPUT_DIR/workers.pid"
 # generate's rule files, one per spec; test/docker-compose.yml mounts this
 # directory into Prometheus as /etc/prometheus/generated [opensrm-oj7a].
 GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
+# What cmd_start brings up: the compose services, and the fake services
+# ("name:type:port") on the host. Every target test/prometheus.yml scrapes is
+# one of these, and every fake service is scraped, which
+# test/test_demo_generate.sh checks against the real Prometheus: a job for
+# anything else would never come up, and wait_scrape_targets_up would fail
+# every start [opensrm-adza].
+DEMO_STACK_SERVICES=(prometheus alertmanager otel-collector grafana)
+DEMO_FAKE_SERVICES=(
+    "fraud-detect:ai-gate:8001"
+    "payment-api:api:8002"
+    "checkout-svc:api:8003"
+    "order-service:api:8004"
+    "user-service:api:8005"
+    "auth-service:api:8006"
+    "stripe-api:api:8007"
+    "analytics-api:api:8008"
+)
+# nthlayer-generate's dashboards for demo/specs, loaded into Grafana at start
+# [opensrm-ama5]. Loading writes, so it uses Grafana's admin, which
+# test/docker-compose.yml sets from the same variable.
+GENERATED_DASHBOARDS_DIR="$OUTPUT_DIR/dashboards"
+GRAFANA_ADMIN_PASSWORD="${NTHLAYER_GRAFANA_ADMIN_PASSWORD:-admin}"
 PROMETHEUS_GENERATED_DIR="/etc/prometheus/generated"
 
 # ---------------------------------------------------------------------------
@@ -212,6 +246,58 @@ generate_rules() {
     done
 }
 
+# Run generate's generate-dashboard over every spec in $SPECS_DIR, one
+# dashboard per spec in $GENERATED_DASHBOARDS_DIR, in the shape generate
+# writes: Grafana's dashboard API body, {dashboard, message, overwrite}. The
+# demo adds nothing to it, and a spec generate refuses fails the start, as
+# for the rules [opensrm-ama5].
+generate_dashboards() {
+    mkdir -p "$GENERATED_DASHBOARDS_DIR"
+    rm -f "$GENERATED_DASHBOARDS_DIR"/*.json
+    local -a specs=("$SPECS_DIR"/*.yaml)
+    if [[ ! -e "${specs[0]}" ]]; then
+        error "no specs in $SPECS_DIR to generate dashboards from"
+        return 1
+    fi
+    local spec name log
+    for spec in "${specs[@]}"; do
+        name="$(basename "$spec" .yaml)"
+        log="$OUTPUT_DIR/generate-dashboard-${name}.log"
+        if ! $RUN_GENERATE nthlayer-generate generate-dashboard "$spec" \
+                --output "$GENERATED_DASHBOARDS_DIR/${name}.json" >"$log" 2>&1; then
+            error "nthlayer-generate refused $spec (log: $log)"
+            return 1
+        fi
+        if [[ ! -s "$GENERATED_DASHBOARDS_DIR/${name}.json" ]]; then
+            error "nthlayer-generate wrote no dashboard for $spec (log: $log)"
+            return 1
+        fi
+    done
+}
+
+# POST every generated dashboard, as generate wrote it, to Grafana's
+# /api/dashboards/db, and print one "<name> <dashboard url path>" line per
+# dashboard Grafana stored. Fails on the first one Grafana does not answer
+# with status "success" [opensrm-ama5].
+load_generated_dashboards() {
+    local f name resp
+    for f in "$GENERATED_DASHBOARDS_DIR"/*.json; do
+        [[ -e "$f" ]] || { error "no generated dashboards in $GENERATED_DASHBOARDS_DIR"; return 1; }
+        name="$(basename "$f" .json)"
+        if ! resp="$(curl -sS -u "admin:$GRAFANA_ADMIN_PASSWORD" \
+                -H 'Content-Type: application/json' \
+                --data-binary "@$f" "$GRAFANA_URL/api/dashboards/db")"; then
+            error "Grafana at $GRAFANA_URL did not answer for dashboard $name"
+            return 1
+        fi
+        if ! jq -e '.status == "success"' <<<"$resp" >/dev/null 2>&1; then
+            error "Grafana did not store dashboard $name: $resp"
+            return 1
+        fi
+        printf '%s %s\n' "$name" "$(jq -r '.url' <<<"$resp")"
+    done
+}
+
 # Print one line per generated rule file Prometheus has loaded:
 # "<file basename> <recording rule count>". Reads Prometheus, not the files,
 # so it reports what is being evaluated.
@@ -244,6 +330,49 @@ wait_generated_rules_loaded() {
         if [[ $(date +%s) -ge $deadline ]]; then
             error "Prometheus has not loaded generated rules after ${wait_s}s:$missing"
             error "check the generated-rules mount in test/docker-compose.yml"
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+# Prometheus's active scrape targets that are not up, one per line:
+# "<job> <scrapeUrl> <health>: <lastError>" (health is "down" or "unknown"),
+# or one "(no active scrape target)" line before Prometheus has discovered
+# any. Prints nothing when every target is up; fails when Prometheus cannot
+# be read. Shape: Prometheus HTTP API, GET /api/v1/targets [opensrm-adza].
+down_scrape_targets() {
+    local body
+    body="$(curl -fsS "$PROMETHEUS_URL/api/v1/targets?state=active")" || return 1
+    jq -r '.data.activeTargets
+        | if length == 0 then "(no active scrape target)"
+          else .[] | select(.health != "up")
+               | "\(.labels.job) \(.scrapeUrl) \(.health): \(.lastError)"
+          end' <<<"$body" 2>/dev/null
+}
+
+# Wait until every scrape target in test/prometheus.yml is up. Before this,
+# start said "Infrastructure ready" while Prometheus could reach none of the
+# fake services, and every SLO read NO_DATA for the whole scenario with no
+# error [opensrm-adza]. Fails naming each target still down.
+wait_scrape_targets_up() {
+    local wait_s="${SCRAPE_TARGETS_WAIT:-30}"
+    case "$wait_s" in
+        ''|*[!0-9]*) error "SCRAPE_TARGETS_WAIT must be a whole number of seconds, got '$wait_s'"; return 1 ;;
+    esac
+    local deadline=$(( $(date +%s) + 10#$wait_s )) down
+    while :; do
+        if down="$(down_scrape_targets)"; then
+            [[ -z "$down" ]] && return 0
+        else
+            down="Prometheus at $PROMETHEUS_URL did not answer /api/v1/targets"
+        fi
+        if [[ $(date +%s) -ge $deadline ]]; then
+            error "Prometheus scrape targets not up after ${wait_s}s:"
+            local line
+            while IFS= read -r line; do error "  $line"; done <<<"$down"
+            error "On Linux, a host firewall can drop scrapes from the compose network to"
+            error "the host's ports 8001-8008 (docs/integration-testing.md, \"Linux hosts\")."
             return 1
         fi
         sleep 1
@@ -474,18 +603,20 @@ cmd_start() {
 
     # 2. Recording rules from nthlayer-generate, written before Prometheus
     #    starts so its bind mount finds them [opensrm-oj7a].
-    header "Generating Recording Rules (nthlayer-generate)"
+    header "Generating Recording Rules and Dashboards (nthlayer-generate)"
     generate_rules || exit 1
     success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
+    generate_dashboards || exit 1
+    success "nthlayer-generate wrote dashboards for $(ls "$GENERATED_DASHBOARDS_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_DASHBOARDS_DIR"
 
     # 2b. Docker stack — prometheus + alertmanager + otel-collector (which
     #    counts the ai-gate fake-service's OTLP events into the nthlayer_*
     #    series, opensrm-s4ui) + grafana, half of the live view `demo`
     #    opens (opensrm-a5dh), so start waits for it below.
     header "Starting Docker Stack"
-    info "Running: docker compose up -d prometheus alertmanager otel-collector grafana (in $TEST_DIR)"
-    start_docker_stack prometheus alertmanager otel-collector grafana
-    success "Prometheus + AlertManager + OTel Collector + Grafana started"
+    info "Running: docker compose up -d ${DEMO_STACK_SERVICES[*]} (in $TEST_DIR)"
+    start_docker_stack "${DEMO_STACK_SERVICES[@]}"
+    success "Started: ${DEMO_STACK_SERVICES[*]}"
 
     # 3. Wait for Prometheus
     header "Waiting for Prometheus"
@@ -510,20 +641,14 @@ cmd_start() {
 
     # 3b. Wait for Grafana, the live view's dashboards [opensrm-a5dh]
     wait_grafana_ready || exit 1
+    local loaded_dashboards dash_name dash_path
+    loaded_dashboards="$(load_generated_dashboards)" || exit 1
+    while read -r dash_name dash_path; do
+        success "  dashboard ${dash_name}: $GRAFANA_URL$dash_path"
+    done <<<"$loaded_dashboards"
 
     # 4. Fake services (8 services, ports 8001-8008)
     header "Starting Fake Services"
-
-    local -a services=(
-        "fraud-detect:ai-gate:8001"
-        "payment-api:api:8002"
-        "checkout-svc:api:8003"
-        "order-service:api:8004"
-        "user-service:api:8005"
-        "auth-service:api:8006"
-        "stripe-api:api:8007"
-        "analytics-api:api:8008"
-    )
 
     # Resolve fake-service's environment once, before eight processes
     # contend for it.
@@ -531,7 +656,7 @@ cmd_start() {
     $RUN_FAKE python -c "import nthlayer_common.telemetry, prometheus_client" \
         || { error "fake-service environment did not resolve"; exit 1; }
 
-    for svc in "${services[@]}"; do
+    for svc in "${DEMO_FAKE_SERVICES[@]}"; do
         local name type port
         name="${svc%%:*}"
         type="${svc#*:}"; type="${type%:*}"
@@ -547,8 +672,9 @@ cmd_start() {
         success "  $name PID $(cat "$OUTPUT_DIR/fake-${name}.pid")"
     done
 
-    info "Waiting 3 seconds for services to register with Prometheus..."
-    sleep 3
+    info "Waiting for Prometheus to scrape every target ..."
+    wait_scrape_targets_up || exit 1
+    success "Prometheus is scraping every target"
 
     # 5. nthlayer-core (saun.3 — replaces direct verdict-store access).
     # Port-conflict check happened at cmd_start entry (fail-fast).
@@ -1164,8 +1290,7 @@ cmd_reviewer() {
     before=${before:-0}
     info "Gate records: $records_dir"
     info "Replaying the reviewer's decisions at $rate a second ..."
-    uv run --directory "$WORKSPACE_ROOT/nthlayer-common" --extra otel \
-        python "$TEST_DIR/reviewer_adapter.py" \
+    $RUN_REVIEWER python "$TEST_DIR/reviewer_adapter.py" \
         --records "$records_dir" --rate "$rate" --summary "$summary"
     local want
     want=$(jq '[.decisions[]] | add // 0' "$summary")

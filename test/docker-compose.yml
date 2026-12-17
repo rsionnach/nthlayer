@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   prometheus:
     image: prom/prometheus:v2.51.0
@@ -41,8 +39,11 @@ services:
   grafana:
     image: grafana/grafana:11.0.0
     ports:
-      - "3000:3000"
+      - "${NTHLAYER_TEST_GRAFANA_PORT:-3000}:3000"
     environment:
+      # demo.sh loads nthlayer-generate's dashboards as this admin
+      # (NTHLAYER_GRAFANA_ADMIN_PASSWORD there too) [opensrm-ama5].
+      - GF_SECURITY_ADMIN_PASSWORD=${NTHLAYER_GRAFANA_ADMIN_PASSWORD:-admin}
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
       - GF_SECURITY_ALLOW_EMBEDDING=true

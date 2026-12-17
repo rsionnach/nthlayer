@@ -367,6 +367,13 @@ examples, generator-specific scripts.
     nthlayer-bench against the demo core plus Grafana and Prometheus's
     error-budget graph, with bench's script and flag read from a sparse
     checkout of bench and the series from common (opensrm-a5dh).
+    And `test/test_demo_frozen_locks.sh`: every `uv run` demo.sh points at
+    a sibling is `--frozen`, so a lock made stale by a common release is
+    never rewritten in a sibling's checkout (opensrm-rav4).
+    And `test/test_demo_scrape_targets.sh`: `demo.sh start` waits until
+    every Prometheus scrape target is up and fails naming the ones that
+    are not, against a stub of the documented `/api/v1/targets` answer
+    (opensrm-adza; `test_demo_generate.sh` checks the real Prometheus).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
   - `demo-generate.yml` — `test/test_demo_generate.sh`: `demo.sh start`
@@ -375,7 +382,10 @@ examples, generator-specific scripts.
     `test/docker-compose.yml`'s `NTHLAYER_GENERATED_RULES_DIR` mount
     (observe's error budgets come from them); real generate and common at
     `main`, pinned Prometheus and promtool; push/PR and nightly
-    (opensrm-oj7a).
+    (opensrm-oj7a). Also `test/test_demo_dashboards.sh`: `demo.sh start`
+    runs generate's `generate-dashboard` over `demo/specs` and POSTs each
+    file, as written, to the pinned Grafana's `/api/dashboards/db`; every
+    dashboard is then readable by the anonymous viewer (opensrm-ama5).
   - `release.yml` — meta-package release to PyPI (triggered on
     `meta-v*` tags).
   - `integration-three-tier.yml` — cross-repo three-tier integration

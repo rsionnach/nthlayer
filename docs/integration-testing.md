@@ -237,10 +237,18 @@ Prometheus does not load, fails the start. observe's error budgets come from
 these rules and nothing else, so without them every SLO reads NO_DATA
 (opensrm-oj7a; test: `test/test_demo_generate.sh`).
 
-`cmd_start` also brings up Grafana (anonymous Viewer on :3000, the
+`cmd_start` also brings up Grafana (anonymous Viewer on :3000, or on
+`NTHLAYER_TEST_GRAFANA_PORT`, which compose and demo.sh both read; the
 Prometheus datasource provisioned) and waits up to `GRAFANA_WAIT` seconds
 (default 30) for `/api/health`; when it gives up, `docker compose -f
-test/docker-compose.yml logs grafana` says why. The live
+test/docker-compose.yml logs grafana` says why. It then
+loads nthlayer-generate's own dashboards: `generate-dashboard` over every
+spec in `demo/specs`, each file POSTed as written to `/api/dashboards/db`
+(it is that API's body, which file provisioning cannot read) as Grafana's
+admin, whose password `test/docker-compose.yml` and demo.sh both take from
+`NTHLAYER_GRAFANA_ADMIN_PASSWORD` (default `admin`). A spec generate refuses,
+or a dashboard Grafana does not store, fails the start (opensrm-ama5; test:
+`test/test_demo_dashboards.sh`). The live
 view is `./demo/demo.sh demo`: it refuses unless core answers, prints and
 opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio`,
 and runs `nthlayer-bench --core-url` against the demo core in the terminal
@@ -255,6 +263,35 @@ the run's own rows (breach, snapshot, triage, case, deploy_gate) take
 when an SLO moves into breach: while fraud-detect's SLO is still in breach
 from the last run, step 3 fails after 180s. Run `teardown && start` between
 runs, or wait for the SLO to recover.
+
+Once the fake services are up, `cmd_start` waits until Prometheus reports
+every scrape target in `test/prometheus.yml` up (`/api/v1/targets`), for
+up to `SCRAPE_TARGETS_WAIT` seconds (default 30), and fails naming each target still down and its last scrape error. Before this
+the start said "Infrastructure ready" while Prometheus reached none of the
+fake services, and every SLO read NO_DATA for the whole scenario with no
+error (opensrm-adza; test: `test/test_demo_scrape_targets.sh`, and against
+the pinned Prometheus in `test/test_demo_generate.sh`).
+
+Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
+demo never rewrites a sibling's `uv.lock`, however stale a common release has
+made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
+
+### Linux hosts
+
+The fake services, core and workers run on the host; Prometheus runs in a
+container on the compose network (`test_default`, its own `br-*` bridge) and
+scrapes them at `host.docker.internal`, which compose maps to the host
+gateway. A host firewall that allows Docker traffic only on `docker0` drops
+those scrapes: on one Linux host, ufw's Docker rules covered `docker0` alone, and
+every fake-service target was down until the bridge was allowed. Allow the
+compose network's subnet to reach the host's ports 8001-8008:
+
+```bash
+subnet=$(docker network inspect test_default -f '{{(index .IPAM.Config 0).Subnet}}')
+sudo ufw allow from "$subnet" to any port 8001:8008 proto tcp
+```
+
+`./demo/demo.sh start` names the down targets when this is the cause.
 
 For worker pipeline architecture see
 `docs/superpowers/specs/2026-04-25-p3-e1-respond-coordinator-worker-design.md`.

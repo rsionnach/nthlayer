@@ -97,3 +97,17 @@ jobs:
       - name: Run demo live-view test
         working-directory: nthlayer
         run: bash test/test_demo_live_view.sh
+
+      # demo.sh's `uv run` against a sibling never rewrites its uv.lock: a
+      # throwaway workspace of synthetic siblings with stale locks
+      # [opensrm-rav4].
+      - name: Run demo frozen-locks test
+        working-directory: nthlayer
+        run: bash test/test_demo_frozen_locks.sh
+
+      # demo.sh start fails while a Prometheus scrape target is down: a stub
+      # Prometheus serving the documented /api/v1/targets shape
+      # [opensrm-adza]. test_demo_generate.sh checks the real one.
+      - name: Run demo scrape-targets test
+        working-directory: nthlayer
+        run: bash test/test_demo_scrape_targets.sh

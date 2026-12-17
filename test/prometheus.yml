@@ -36,8 +36,3 @@ scrape_configs:
     static_configs:
       - targets:
           - otel-collector:8889
-
-  - job_name: nthlayer-respond
-    static_configs:
-      - targets:
-          - host.docker.internal:8090
