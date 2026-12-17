@@ -264,10 +264,11 @@ examples, generator-specific scripts.
   - `r5_state.py` — the only writer of a gate's state file,
     `.claude/r5-active-<repo>.json` (opensrm-flni): `init` and `write` read
     the new state on stdin and refuse (exit 2) unless the repo's lock is
-    held for that bead (or its epic, `--lock-target`) and the state names it; `init` never overwrites,
-    `write` refuses a file naming another bead or an `audit_trail` that
-    does not begin with the one on disk. Standard library only. The
-    workspace shim is `.claude/bin/r5-state.sh`. Tests:
+    held for that bead (or its epic, `--lock-target`) and the state names
+    it; `init` never overwrites, `write` refuses a file naming another bead
+    or an `audit_trail` that does not begin with the one on disk; `path`
+    prints the file. Standard library only. The workspace shim is
+    `.claude/bin/r5-state.sh`. Tests:
     `test/test_r5_state.py`, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
     (R5 Gate v2 Phase A.5, opensrm-6kqs.5; R5-R1, R5-R33): over the test
