@@ -32,9 +32,10 @@ jobs:
           path: nthlayer
 
       # Test 4 checks demo.sh's core start commands against the console
-      # scripts and subcommands core really declares, so it needs these two
-      # files from core's main; nothing else [opensrm-92z3.1].
-      - name: Checkout nthlayer-core's pyproject and CLI
+      # scripts and subcommands core really declares [opensrm-92z3.1], and
+      # test_demo_live_view.sh reads core's health route from server.py
+      # [opensrm-4ex5]; these three files from core's main, nothing else.
+      - name: Checkout nthlayer-core's pyproject, CLI and routes
         uses: actions/checkout@v6
         with:
           repository: rsionnach/nthlayer-core
@@ -43,6 +44,7 @@ jobs:
           sparse-checkout: |
             pyproject.toml
             src/nthlayer_core/cli.py
+            src/nthlayer_core/server.py
           sparse-checkout-cone-mode: false
 
       # test_demo_live_view.sh reads the bench command from bench's declared
