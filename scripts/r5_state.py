@@ -220,6 +220,8 @@ _WRAPPERS = {
 # take only optional digits, so the cluster goes on after them (-0pi, -lpi):
 # no digit is a letter here, so they need no case of their own.
 _VALUE_LETTERS = {"sed": "efl", "perl": "eEMmIxdDCF"}
+# The value letters whose value is the script (sed -e -f; perl -e -E).
+_SCRIPT_LETTERS = {"sed": "ef", "perl": "eE"}
 _MAX_DEPTH = 8
 
 
@@ -296,7 +298,7 @@ def _scan(text: str) -> tuple[list[list[str]], list[str]]:
             i = n if j < 0 else j
         elif c == "\\":
             if i + 1 < n and text[i + 1] == "\n":
-                end_word()
+                pass  # a line continuation: bash(1) removes it, joining the word
             elif i + 1 < n:
                 word.append(text[i + 1])
                 in_word = quoted_word = True
@@ -380,6 +382,30 @@ def _edits_in_place(name: str, args: list[str]) -> bool:
     return False
 
 
+def _edited_files(name: str, args: list[str]) -> list[str]:
+    """The files sed(1) or perl(1) reads and, with -i, edits: the operands,
+    less the script. The script is an -e (sed -f, perl -E) value when one is
+    given, else the first operand."""
+    values, script_letters = _VALUE_LETTERS[name], _SCRIPT_LETTERS[name]
+    files, scripted, take_next = [], False, False
+    for a in args:
+        if take_next:
+            take_next = False
+        elif a.startswith("--"):
+            if a.split("=", 1)[0] in ("--expression", "--file"):
+                scripted = True
+                take_next = "=" not in a
+        elif a.startswith("-") and len(a) > 1:
+            for k, letter in enumerate(a[1:], 1):
+                if letter in values:
+                    scripted = scripted or letter in script_letters
+                    take_next = k == len(a) - 1  # its value is the next word
+                    break
+        else:
+            files.append(a)
+    return files if scripted else files[1:]
+
+
 def _write_in(words: list[str]) -> str | None:
     """Why this simple command writes a state file, or None."""
     args, i = [], 0
@@ -414,7 +440,7 @@ def _write_in(words: list[str]) -> str | None:
     if name in _LAST_ARG and paths and _is_state(paths[-1]):
         return f"runs {name} onto {paths[-1]}"
     if name in _VALUE_LETTERS and _edits_in_place(name, rest):
-        hit = next((a for a in paths if _is_state(a)), None)
+        hit = next((a for a in _edited_files(name, rest) if _is_state(a)), None)
         return f"edits {hit} in place" if hit else None
     if name == "dd":
         hit = next((a for a in rest if a.startswith("of=") and _is_state(a[3:])), None)

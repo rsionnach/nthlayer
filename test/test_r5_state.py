@@ -533,7 +533,13 @@ def _hook(payload: str) -> int:
     pytest.param("rm /eco/.claude/r5-active-*", id="glob-ending-in-star"),
     pytest.param("rm /eco/.claude/r5-active-nthlayer.js?n", id="glob-with-question-mark"),
     pytest.param("cp -t /eco/.claude/ /tmp/r5-active-nthlayer.json", id="cp-t-lands-a-state-name"),
-    pytest.param(f"rm -f\\\n{STATE}", id="backslash-newline-continues"),
+    pytest.param(f"rm -f \\\n{STATE}", id="backslash-newline-continues"),
+    pytest.param(f"true\\\n# ; rm {STATE}", id="backslash-newline-joins-a-hash"),
+    pytest.param(f"sed -i -e 's/r5-active-*//' {STATE}", id="sed-e-script-then-state"),
+    pytest.param(f"sed -i --expression='s/a/b/' {STATE}", id="sed-long-expression-then-state"),
+    pytest.param(f"sed -i -f /tmp/script.sed {STATE}", id="sed-f-script-file-then-state"),
+    pytest.param(f"sed -i -es/a/b/ {STATE}", id="sed-attached-e-value-then-state"),
+    pytest.param(f"perl -pi -e 's/r5-active-.*//' notes.md {STATE}", id="perl-e-then-two-files"),
     pytest.param(f'x="$(cat $(ls) > {STATE})"', id="redirect-after-nested-substitution"),
     pytest.param(f'x="$(rm {STATE}', id="unclosed-quoted-substitution"),
     pytest.param("x=" + '"$(echo ' * 10 + f"jq . {STATE}" + ')"' * 10, id="quoted-substitutions-nested-too-deep"),
@@ -575,6 +581,11 @@ def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
     pytest.param(f"jq . {STATE} # > {STATE}", id="redirect-inside-a-comment"),
     pytest.param(f"echo a#b > /tmp/x; jq . {STATE}", id="hash-inside-a-word-is-not-a-comment"),
     pytest.param("ls /eco/.claude/r5-active-*", id="glob-read"),
+    pytest.param("sed -i 's/r5-active-*//' docs/r5-gate.md", id="sed-script-naming-a-state-glob"),
+    pytest.param("sed -i 's|r5-active-[a-z]*|X|' docs/r5-gate.md", id="sed-script-with-a-bracket"),
+    pytest.param("perl -pi -e 's/r5-active-.*//' notes.md", id="perl-e-script-naming-a-state-glob"),
+    pytest.param("sed -i -e 's/a/b/' -e 's/r5-active-*//' notes.md", id="sed-two-e-scripts"),
+    pytest.param(f"sed -i {STATE}.sed notes.md", id="sed-script-operand-named-like-a-state"),
 ])
 def test_hook_allows_reads_and_the_guarded_tools(command: str) -> None:
     assert _hook(_bash(command)) == 0
