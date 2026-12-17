@@ -48,6 +48,8 @@ case "$sub" in
     *) key="$sub" ;;
 esac
 echo "$key" >> "$STUB_LOG"
+# Each call's argv too, one line per call, for the option checks.
+printf '%s\n' "$*" >> "$STUB_LOG.argv"
 # STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
 n="$(grep -cxF -- "$key" "$STUB_LOG")"
 for f in ${STUB_FAIL:-}; do
@@ -123,6 +125,7 @@ SH
 run_case() {
     local name="$1" want="$2"; shift 2
     : > "$WORK/stub.log"
+    : > "$WORK/stub.log.argv"
     local rc=0
     env STUB_LOG="$WORK/stub.log" "$@" bash "$WORK/harness.sh" >"$WORK/$name.out" 2>&1 || rc=$?
     ran="$(tr '\n' ' ' < "$WORK/stub.log")"
@@ -131,6 +134,26 @@ run_case() {
     else
         fail "$name: exit $rc, want $want (steps: $ran); output in the case log below"
         tail -n 15 "$WORK/$name.out" >&2
+    fi
+}
+
+# assert_argv <name> <subcommand> <option...>: some call of the bench
+# subcommand carried every option given, each as its own argv words.
+assert_argv() {
+    local name="$1" sub="$2"; shift 2
+    local line opt hit=no
+    while IFS= read -r line; do
+        [[ " $line " == *" $sub "* ]] || continue
+        hit=yes
+        for opt in "$@"; do
+            [[ " $line " == *" $opt "* ]] || { hit=no; break; }
+        done
+        [[ $hit == yes ]] && break
+    done < "$WORK/stub.log.argv"
+    if [[ $hit == yes ]]; then
+        pass "$name: $sub called with $*"
+    else
+        fail "$name: no $sub call with $* (calls: $(tr '\n' '|' < "$WORK/stub.log.argv"))"
     fi
 }
 
@@ -160,6 +183,11 @@ echo "=== Every step succeeds: exit 0 ==="
 run_case all-ok 0
 assert_ran all-ok gate yes
 assert_ran all-ok retrospective yes
+# Step 6 waits for the operator to resolve the case the triage opened, then
+# for the retrospective learn writes once the chain is quiet [opensrm-478h].
+assert_calls all-ok case 2
+assert_argv all-ok wait-case --where id=c-1 --where state=resolved
+assert_argv all-ok retrospective --where data.closed_by=quiet
 
 echo
 echo "=== A step later steps need fails: exit 1 at once ==="
@@ -178,9 +206,17 @@ run_case no-portfolio-baseline 1 "STUB_FAIL=portfolio_status#1"
 assert_ran no-portfolio-baseline gate yes
 run_case no-portfolio-post 1 "STUB_FAIL=portfolio_status#2"
 run_case no-case 1 STUB_FAIL=case
+assert_ran no-case retrospective no
 assert_ran no-case gate yes
-run_case no-learn 1 "STUB_FAIL=retrospective calibration_signal"
-assert_ran no-learn gate yes
+run_case case-not-resolved 1 "STUB_FAIL=case#2"
+assert_ran case-not-resolved retrospective no
+assert_ran case-not-resolved gate yes
+run_case bad-resolve-wait 1 CASE_RESOLVE_WAIT=10m
+assert_calls bad-resolve-wait case 1
+assert_ran bad-resolve-wait gate yes
+run_case no-retrospective 1 STUB_FAIL=retrospective
+assert_ran no-retrospective calibration_signal no
+assert_ran no-retrospective gate yes
 run_case no-slo-anchor 1 STUB_FAIL=slo_status
 assert_ran no-slo-anchor gate yes
 run_case no-gate-anchor 1 STUB_FAIL=deploy_gate
@@ -197,9 +233,7 @@ run_case gate-exit0-no-json 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=none
 run_case gate-exit-decision-disagree 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=BLOCKED
 
 echo
-echo "=== Designed fallbacks and gate verdicts are not failures: exit 0 ==="
-run_case learn-fallback 0 STUB_FAIL=retrospective
-assert_ran learn-fallback calibration_signal yes
+echo "=== Gate verdicts are not failures: exit 0 ==="
 run_case gate-approved 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=APPROVED
 run_case gate-warning 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=WARNING
 
