@@ -48,6 +48,8 @@ case "$sub" in
     *) key="$sub" ;;
 esac
 echo "$key" >> "$STUB_LOG"
+# render-portfolio's diagnostics go to stderr, which demo.sh keeps in a log.
+[[ "$sub" == render-portfolio ]] && echo "stub diagnostic" >&2
 # Each call's argv too, one line per call, for the option checks.
 printf '%s\n' "$*" >> "$STUB_LOG.argv"
 # STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
@@ -78,6 +80,8 @@ SH
 cat > "$STUBS/workers" <<'SH'
 #!/usr/bin/env bash
 # argv: nthlayer-workers gate ...   or   python <render_explanation.py> ...
+# Both write a diagnostic to stderr, which demo.sh keeps in a log.
+echo "stub diagnostic" >&2
 if [[ "$1" == "nthlayer-workers" && "$2" == "gate" ]]; then
     echo "gate" >> "$STUB_LOG"
     # STUB_GATE_DECISION=none prints nothing, as when uv cannot launch it.
@@ -185,7 +189,17 @@ assert_calls() {
 }
 
 echo "=== Every step succeeds: exit 0 ==="
+rm -rf "$WORK/out"
 run_case all-ok 0
+# The helpers' stderr is kept in demo-output, not thrown away: a failure
+# step_failed points at (gate.err) or an empty table must have its reason.
+for log in render-portfolio.log render-explanation.log gate.err; do
+    if [[ -s "$WORK/out/$log" ]]; then
+        pass "all-ok: helper stderr kept in $log"
+    else
+        fail "all-ok: no helper stderr in $WORK/out/$log"
+    fi
+done
 assert_ran all-ok gate yes
 assert_ran all-ok wait-retrospective yes
 # Step 6 waits for the operator to resolve the case the triage opened, then

@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import importlib.util
+import os
 import shlex
 import subprocess
 import sys
@@ -436,7 +437,9 @@ async def test_a_case_anchored_on_another_verdict_is_refused(core, shape, capsys
 # core lists assessments and verdicts newest first and cases by priority,
 # with nothing tying a row to the run that waits for it. Every wait after
 # step 2 now takes --created-after, the run's start. The rows' created_at
-# are the zoned ISO 8601 times core stores (store.py, datetime.isoformat()).
+# are zoned ISO 8601 times: core stores what the producer sent (store.py),
+# and the producers stamp datetime.now(UTC) (nthlayer-common verdicts/core.py,
+# workers correlate/worker.py).
 
 RUN_STARTED = "2026-11-27T10:03:00+00:00"
 
@@ -548,15 +551,25 @@ def test_a_run_start_without_a_zone_is_a_usage_error(command, value, capsys):
     assert exc.value.code == 2
 
 
-def test_the_demo_takes_the_run_start_in_a_form_the_option_reads():
-    """The format demo.sh stamps RUN_STARTED with, read from demo.sh and run."""
+RUN_START_ZONES = ["UTC", "Asia/Kolkata", "America/Los_Angeles"]
+
+
+@pytest.mark.parametrize("zone", RUN_START_ZONES)
+def test_the_demo_stamps_the_run_start_as_the_utc_time_it_is(zone):
+    """The command demo.sh stamps RUN_STARTED with, read from demo.sh and run
+    on a host in *zone*: the --created-after option reads it, and it is the
+    real time, not local time labelled +00:00, which would bind the waits to
+    the wrong window on any host off UTC."""
+    assert len(RUN_START_ZONES) == 3
     lines = [line.strip() for line in (HERE.parent / "demo" / "demo.sh").read_text().splitlines()
              if line.strip().startswith("RUN_STARTED=$(date ")]
     assert len(lines) == 1, lines
     argv = shlex.split(lines[0][len("RUN_STARTED=$("):-1])
-    stamp = subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
+    stamp = subprocess.run(argv, check=True, capture_output=True, text=True,
+                           env={**os.environ, "TZ": zone}).stdout.strip()
 
-    assert tta._aware_timestamp(stamp).utcoffset() == dt.timedelta(0)
+    started = tta._aware_timestamp(stamp)
+    assert abs(started - dt.datetime.now(dt.UTC)) < dt.timedelta(minutes=2), (zone, stamp)
 
 
 # --- finding 7: heartbeat health ---------------------------------------------
