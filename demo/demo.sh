@@ -35,8 +35,10 @@ RENDER_EXPLANATION="$DEMO_DIR/render_explanation.py"
 CORE_PORT="${CORE_PORT:-8000}"
 CORE_URL="http://localhost:${CORE_PORT}"
 PROMETHEUS_URL="http://localhost:9090"
-# The host port test/docker-compose.yml publishes for its grafana service.
-GRAFANA_PORT=3000
+# The host port test/docker-compose.yml publishes for its grafana service:
+# both read NTHLAYER_TEST_GRAFANA_PORT, so a shell that still exports it (a
+# test run beside the demo) moves them together, never apart.
+GRAFANA_PORT="${NTHLAYER_TEST_GRAFANA_PORT:-3000}"
 GRAFANA_URL="http://localhost:${GRAFANA_PORT}"
 # learn writes an incident's retrospective once no case is open on it and
 # nothing has joined its chain for this long (workers'

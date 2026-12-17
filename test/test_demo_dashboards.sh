@@ -22,6 +22,9 @@
 #      so test 3 passes only when compose and demo.sh share it.
 #   5. cmd_start stops when either step fails: a failed generate_dashboards
 #      before docker starts, a failed load before the fake services start.
+#   6. demo.sh's Grafana URL is the port compose publishes, with
+#      NTHLAYER_TEST_GRAFANA_PORT set and without it (docker compose config,
+#      so compose's own reading, not a copy of its port line).
 #
 # Needs: uv, docker, jq, curl, and ../nthlayer-generate with its
 # ../nthlayer-common path source. Runs Grafana under its own compose project
@@ -218,6 +221,26 @@ elif [[ -e "$WORK/fake-started" ]]; then
 else
     pass "cmd_start reached the load and did not start the fake services"
 fi
+
+echo "Test 6: demo.sh's Grafana URL follows the port compose publishes"
+for port in "" 13999; do
+    published="$(
+        if [[ -n "$port" ]]; then export NTHLAYER_TEST_GRAFANA_PORT="$port"; else unset NTHLAYER_TEST_GRAFANA_PORT; fi
+        docker compose -f "$FRONTDOOR/test/docker-compose.yml" config --format json 2>/dev/null \
+            | jq -r '.services.grafana.ports[] | select(.target == 3000) | .published'
+    )" || published=""
+    url="$(
+        if [[ -n "$port" ]]; then export NTHLAYER_TEST_GRAFANA_PORT="$port"; else unset NTHLAYER_TEST_GRAFANA_PORT; fi
+        # shellcheck disable=SC1091
+        source "$FRONTDOOR/demo/demo.sh"
+        echo "$GRAFANA_URL"
+    )"
+    if [[ -n "$published" && "$url" == "http://localhost:$published" ]]; then
+        pass "NTHLAYER_TEST_GRAFANA_PORT='$port': compose publishes $published, demo.sh uses $url"
+    else
+        fail "NTHLAYER_TEST_GRAFANA_PORT='$port': compose publishes '$published', demo.sh uses '$url'"
+    fi
+done
 
 echo
 echo "Passed: $passed  Failed: $failed"

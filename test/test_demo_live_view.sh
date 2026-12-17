@@ -43,6 +43,10 @@
 # an IPv6 loopback.
 
 set -euo pipefail
+# compose's Grafana port and demo.sh's both follow this variable; the
+# expectations below are the defaults, so a value left in the caller's shell
+# (from test_demo_dashboards.sh, say) must not reach either.
+unset NTHLAYER_TEST_GRAFANA_PORT
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FRONTDOOR="$(cd "$TEST_DIR/.." && pwd)"
@@ -96,8 +100,8 @@ PY
 )"
 # The host side of the grafana service's port mapping, "HOST:3000". HOST may
 # be compose interpolation, "${VAR:-DEFAULT}" (the variable lets tests run a
-# second Grafana beside the demo, opensrm-ama5); the demo sets no such
-# variable, so compose publishes DEFAULT, and that is the expectation.
+# second Grafana beside the demo, opensrm-ama5). This harness does not set
+# it, so compose publishes DEFAULT, and that is the expectation.
 GRAFANA_PORT="$(python3 - "$TEST_DIR/docker-compose.yml" <<'PY'
 import sys
 lines = open(sys.argv[1]).read().splitlines()
