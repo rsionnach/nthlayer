@@ -78,9 +78,10 @@ WORKERS_PID_FILE="$OUTPUT_DIR/workers.pid"
 # directory into Prometheus as /etc/prometheus/generated [opensrm-oj7a].
 GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
 # What cmd_start brings up: the compose services, and the fake services
-# ("name:type:port") on the host. test/prometheus.yml scrapes exactly these,
-# which test/test_demo_generate.sh checks against the real Prometheus: a job
-# for anything else would hold wait_scrape_targets_up down forever
+# ("name:type:port") on the host. Every target test/prometheus.yml scrapes is
+# one of these, and every fake service is scraped, which
+# test/test_demo_generate.sh checks against the real Prometheus: a job for
+# anything else would hold wait_scrape_targets_up down forever
 # [opensrm-adza].
 DEMO_STACK_SERVICES=(prometheus alertmanager otel-collector grafana)
 DEMO_FAKE_SERVICES=(
@@ -607,7 +608,7 @@ cmd_start() {
     header "Starting Docker Stack"
     info "Running: docker compose up -d ${DEMO_STACK_SERVICES[*]} (in $TEST_DIR)"
     start_docker_stack "${DEMO_STACK_SERVICES[@]}"
-    success "Prometheus + AlertManager + OTel Collector + Grafana started"
+    success "Started: ${DEMO_STACK_SERVICES[*]}"
 
     # 3. Wait for Prometheus
     header "Waiting for Prometheus"

@@ -270,7 +270,7 @@ The fake services, core and workers run on the host; Prometheus runs in a
 container on the compose network (`test_default`, its own `br-*` bridge) and
 scrapes them at `host.docker.internal`, which compose maps to the host
 gateway. A host firewall that allows Docker traffic only on `docker0` drops
-those scrapes: on kurama, ufw's Docker rules covered `docker0` alone, and
+those scrapes: on one Linux host, ufw's Docker rules covered `docker0` alone, and
 every fake-service target was down until the bridge was allowed. Allow the
 compose network's subnet to reach the host's ports 8001-8008:
 
