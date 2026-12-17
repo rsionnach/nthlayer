@@ -68,6 +68,12 @@ case "$sub" in
     wait-case)
         echo "CASE_ID=c-1"; echo "CASE_PRIORITY=P1"
         echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-triage" ;;
+    snapshot-of-verdict)
+        echo "SNAPSHOT_ID=csn-1"; echo "SNAPSHOT_SERVICE=fraud-detect"
+        echo "RESPOND_VERDICT_COUNT=2"; echo "RESPOND_LAST_VERDICT_ID=v-remediation"
+        echo "RESPOND_LAST_VERDICT_TYPE=remediation" ;;
+    wait-retrospective)
+        echo "RETRO_ID=retro-csn-1"; echo "RETRO_CLOSED_BY=quiet" ;;
 esac
 exit 0
 SH
@@ -182,12 +188,17 @@ assert_calls() {
 echo "=== Every step succeeds: exit 0 ==="
 run_case all-ok 0
 assert_ran all-ok gate yes
-assert_ran all-ok retrospective yes
+assert_ran all-ok wait-retrospective yes
 # Step 6 waits for the operator to resolve the case the triage opened, then
 # for the retrospective learn writes once the chain is quiet [opensrm-478h].
 assert_calls all-ok case 2
 assert_argv all-ok wait-case --where id=c-1 --where state=resolved
-assert_argv all-ok retrospective --where data.closed_by=quiet
+# Each wait is bound to this run: step 5 takes a pending case (an earlier
+# run's is resolved), and the retrospective is the one of the snapshot the
+# case's verdict descends from, not the newest in core.
+assert_argv all-ok wait-case --service fraud-detect --where state=pending
+assert_argv all-ok snapshot-of-verdict v-triage
+assert_argv all-ok wait-retrospective --snapshot-id csn-1 --closed-by quiet
 
 echo
 echo "=== A step later steps need fails: exit 1 at once ==="
@@ -206,15 +217,18 @@ run_case no-portfolio-baseline 1 "STUB_FAIL=portfolio_status#1"
 assert_ran no-portfolio-baseline gate yes
 run_case no-portfolio-post 1 "STUB_FAIL=portfolio_status#2"
 run_case no-case 1 STUB_FAIL=case
-assert_ran no-case retrospective no
+assert_ran no-case wait-retrospective no
 assert_ran no-case gate yes
 run_case case-not-resolved 1 "STUB_FAIL=case#2"
-assert_ran case-not-resolved retrospective no
+assert_ran case-not-resolved wait-retrospective no
 assert_ran case-not-resolved gate yes
 run_case bad-resolve-wait 1 CASE_RESOLVE_WAIT=10m
 assert_calls bad-resolve-wait case 1
 assert_ran bad-resolve-wait gate yes
-run_case no-retrospective 1 STUB_FAIL=retrospective
+run_case no-snapshot-of-case 1 STUB_FAIL=snapshot-of-verdict
+assert_ran no-snapshot-of-case wait-retrospective no
+assert_ran no-snapshot-of-case gate yes
+run_case no-retrospective 1 STUB_FAIL=wait-retrospective
 assert_ran no-retrospective calibration_signal no
 assert_ran no-retrospective gate yes
 run_case no-slo-anchor 1 STUB_FAIL=slo_status

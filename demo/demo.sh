@@ -839,8 +839,10 @@ cmd_scenario() {
 
     # Case (operator queue entry) — created eagerly by respond at incident open
     local case_out
+    # Pending only: a case an earlier scenario run left resolved in the same
+    # core is not this run's, and step 6 waits on this one [opensrm-478h].
     case_out=$($RUN_BENCH python "$ASSERTIONS" wait-case \
-        --service fraud-detect --core-url "$CORE_URL" \
+        --service fraud-detect --where state=pending --core-url "$CORE_URL" \
         --timeout 30 --interval 1) \
         || step_failed "step 6: no case visible in 30s"
     if [[ -n "$case_out" ]]; then
@@ -877,16 +879,25 @@ cmd_scenario() {
                     --core-url "$CORE_URL" --timeout "$((10#$resolve_wait))" --interval 2 \
                     >/dev/null 2>&1; then
                 clog "$C_LEARN" "learn" "case $CASE_ID resolved"
-                clog "$C_LEARN" "learn" "waiting for retrospective from learn worker..."
-                local retro_out
-                if retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind retrospective \
-                        --where data.closed_by=quiet \
-                        --core-url "$CORE_URL" \
-                        --timeout "$(( RETRO_QUIET_MINUTES * 60 + 60 ))" --interval 2 2>/dev/null); then
-                    eval "$retro_out"
-                    clog "$C_LEARN" "learn" "retrospective: $ASSESSMENT_ID"
+                # The retrospective of this case's incident: the snapshot its
+                # underlying verdict descends from, as learn finds it.
+                local snap_of_case
+                if snap_of_case=$($RUN_BENCH python "$ASSERTIONS" snapshot-of-verdict \
+                        "${CASE_UNDERLYING_VERDICT:-}" --core-url "$CORE_URL" 2>/dev/null); then
+                    eval "$snap_of_case"
+                    clog "$C_LEARN" "learn" "waiting for the retrospective of $SNAPSHOT_ID from learn worker..."
+                    local retro_out
+                    if retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-retrospective \
+                            --snapshot-id "$SNAPSHOT_ID" --closed-by quiet \
+                            --core-url "$CORE_URL" \
+                            --timeout "$(( RETRO_QUIET_MINUTES * 60 + 60 ))" --interval 2 2>/dev/null); then
+                        eval "$retro_out"
+                        clog "$C_LEARN" "learn" "retrospective: $RETRO_ID"
+                    else
+                        step_failed "step 6: no retrospective for $SNAPSHOT_ID $(( RETRO_QUIET_MINUTES * 60 + 60 ))s after the case was resolved"
+                    fi
                 else
-                    step_failed "step 6: no retrospective $(( RETRO_QUIET_MINUTES * 60 + 60 ))s after the case was resolved"
+                    step_failed "step 6: no snapshot holds case $CASE_ID's verdict ${CASE_UNDERLYING_VERDICT:-<none>}"
                 fi
             else
                 step_failed "step 6: case $CASE_ID not resolved in ${resolve_wait}s"
