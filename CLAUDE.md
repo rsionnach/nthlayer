@@ -273,8 +273,16 @@ examples, generator-specific scripts.
     held for that bead (or its epic, `--lock-target`) and the state names
     it; `init` never overwrites, `write` refuses a file naming another bead
     or an `audit_trail` that does not begin with the one on disk; `path`
-    prints the file. Standard library only. The workspace shim is
-    `.claude/bin/r5-state.sh`. Tests:
+    prints the file. `hook` is the workspace's PreToolUse hook
+    `.claude/hooks/r5-state-guard.sh` (opensrm-uhq8): it refuses a Write,
+    Edit, MultiEdit or NotebookEdit on an `r5-active-*.json` path, and a
+    Bash command in which a literal such path is a write target
+    (redirection, `tee`, `mv`, `rm`, `unlink`, `truncate`, `shred`,
+    `cp`/`install`/`ln` destination, `sed -i`, `perl -i`, `dd of=`; a
+    glob naming `r5-active-` counts); a computed path is not seen. Standard
+    library only; `hook` imports `without_heredocs` from
+    `r5_merge_check.py`, only for a payload naming a state file. The
+    workspace shim is `.claude/bin/r5-state.sh`. Tests:
     `test/test_r5_state.py`, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
     (R5 Gate v2 Phase A.5, opensrm-6kqs.5; R5-R1, R5-R33): over the test
