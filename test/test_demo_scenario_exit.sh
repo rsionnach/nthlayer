@@ -48,12 +48,13 @@ case "$sub" in
     *) key="$sub" ;;
 esac
 echo "$key" >> "$STUB_LOG"
-# render-portfolio's diagnostics go to stderr, which demo.sh keeps in a log.
-[[ "$sub" == render-portfolio ]] && echo "stub diagnostic" >&2
 # Each call's argv too, one line per call, for the option checks.
 printf '%s\n' "$*" >> "$STUB_LOG.argv"
 # STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
 n="$(grep -cxF -- "$key" "$STUB_LOG")"
+# render-portfolio's diagnostics go to stderr, which demo.sh keeps in a log:
+# each call writes its own number, so each call site's redirect is checked.
+[[ "$sub" == render-portfolio ]] && echo "$n" >&2
 for f in ${STUB_FAIL:-}; do
     if [[ "$f" == "$key" || "$f" == "$key#$n" ]]; then
         echo "$key: timed out after 1s" >&2
@@ -193,7 +194,14 @@ rm -rf "$WORK/out"
 run_case all-ok 0
 # The helpers' stderr is kept in demo-output, not thrown away: a failure
 # step_failed points at (gate.err) or an empty table must have its reason.
-for log in render-portfolio.log render-explanation.log gate.err; do
+portfolio_calls=()
+[[ -e "$WORK/out/render-portfolio.log" ]] && mapfile -t portfolio_calls < "$WORK/out/render-portfolio.log"
+if [[ "${portfolio_calls[*]-}" == "1 2" ]]; then
+    pass "all-ok: both render-portfolio calls (steps 1 and 8) keep their stderr"
+else
+    fail "all-ok: render-portfolio.log holds calls '${portfolio_calls[*]-}', want 1 and 2"
+fi
+for log in render-explanation.log gate.err; do
     if [[ -s "$WORK/out/$log" ]]; then
         pass "all-ok: helper stderr kept in $log"
     else
