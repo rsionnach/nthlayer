@@ -359,6 +359,9 @@ examples, generator-specific scripts.
     nthlayer-bench against the demo core plus Grafana and Prometheus's
     error-budget graph, with bench's script and flag read from a sparse
     checkout of bench and the series from common (opensrm-a5dh).
+    And `test/test_demo_frozen_locks.sh`: every `uv run` demo.sh points at
+    a sibling is `--frozen`, so a lock made stale by a common release is
+    never rewritten in a sibling's checkout (opensrm-rav4).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
   - `demo-generate.yml` — `test/test_demo_generate.sh`: `demo.sh start`

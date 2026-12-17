@@ -95,3 +95,10 @@ jobs:
       - name: Run demo live-view test
         working-directory: nthlayer
         run: bash test/test_demo_live_view.sh
+
+      # demo.sh's `uv run` against a sibling never rewrites its uv.lock: a
+      # throwaway workspace of synthetic siblings with stale locks
+      # [opensrm-rav4].
+      - name: Run demo frozen-locks test
+        working-directory: nthlayer
+        run: bash test/test_demo_frozen_locks.sh

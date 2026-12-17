@@ -46,16 +46,24 @@ RETRO_QUIET_MINUTES=1
 SPECS_DIR="$DEMO_DIR/specs"
 
 # Three-tier process directories (v1.5)
-RUN_CORE="uv run --directory $WORKSPACE_ROOT/nthlayer-core"
-RUN_WORKERS="uv run --directory $WORKSPACE_ROOT/nthlayer-workers"
-RUN_BENCH="uv run --directory $WORKSPACE_ROOT/nthlayer-bench"
+# Every `uv run` against a sibling is --frozen: it runs from the sibling's own
+# uv.lock and never rewrites it. Without it, uv relocks whenever the lock is
+# stale against the editable ../nthlayer-common (any common release), and the
+# sibling's main checkout is left with a modified uv.lock that leaks into other
+# lanes' gates [opensrm-rav4]. The editable common is still installed from its
+# checkout, so the demo runs the code on disk.
+RUN_CORE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-core"
+RUN_WORKERS="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-workers"
+RUN_BENCH="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-bench"
 # The demo's recording rules come from nthlayer-generate's own CLI, run over
 # demo/specs at start [opensrm-oj7a]: observe reads the error budgets they
 # record, and nothing else writes them.
-RUN_GENERATE="uv run --directory $WORKSPACE_ROOT/nthlayer-generate"
+RUN_GENERATE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-generate"
 # fake-service.py emits ai-gate events through nthlayer_common.telemetry,
 # which needs the otel extra; prometheus-client is its own exporter.
-RUN_FAKE="uv run --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
+RUN_FAKE="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-common --extra otel --with prometheus-client"
+# The R5 gate replay (cmd_reviewer) emits through the same telemetry.
+RUN_REVIEWER="uv run --frozen --directory $WORKSPACE_ROOT/nthlayer-common --extra otel"
 # scenario-runner.py declares its own dependencies (pyyaml) in a PEP 723 block;
 # the system python3 may not have them [opensrm-6qcb].
 RUN_SCENARIO="uv run --quiet --script"
@@ -1140,8 +1148,7 @@ cmd_reviewer() {
     before=${before:-0}
     info "Gate records: $records_dir"
     info "Replaying the reviewer's decisions at $rate a second ..."
-    uv run --directory "$WORKSPACE_ROOT/nthlayer-common" --extra otel \
-        python "$TEST_DIR/reviewer_adapter.py" \
+    $RUN_REVIEWER python "$TEST_DIR/reviewer_adapter.py" \
         --records "$records_dir" --rate "$rate" --summary "$summary"
     local want
     want=$(jq '[.decisions[]] | add // 0' "$summary")
