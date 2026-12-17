@@ -415,6 +415,8 @@ REFUSAL_CASES = {
         full_gate(), completed_passes=[{"name": "correctness", "fix_iterations": 2}]),
     # 6kqs.2 logged sha as a JSON number: unreadable, so the head is unknown.
     "bad_commit_event": lambda: _with_commit(sha=5859972),
+    "bad_batch_event": lambda: grouped_gate(extra=[BATCH_EVENT]),
+    "batch_fields_without_event": lambda: dict(full_gate(), members=["opensrm-fx.2"]),
     "bad_summary": lambda: dict(full_gate(), completed_passes=5),
     # opensrm-edix: a summary keyed "pass", as five archived gates wrote them.
     "summary_without_name": lambda: dict(full_gate(), completed_passes=[
@@ -2336,3 +2338,247 @@ def test_step_gives_the_tool_no_stdin():
                          input="leak", capture_output=True, text=True)
     s = json.loads(out.stdout)
     assert out.returncode == 0 and s["exit"] == 0 and s["output_tail"].strip() == "''"
+
+
+# ---------------------------------------------------------- grouped gate
+# opensrm-thm6.3. Shapes from the spec, section 6 v1.20 ("a gate over several
+# beads in one repository ... adds three optional top-level fields") and
+# grouped-gate.md items 1, 5 and 7, never from r5_record.py: members are the
+# member bead ids, batch_size is the spec's own example, dropped is
+# [{bead, reason, reverted_shas}], and the batch bead's id stays the target.
+
+BATCH = "opensrm-fx"
+MEMBERS = ["opensrm-fx.1", "opensrm-fx.2", "opensrm-fx.3"]
+SPEC_SIZE = {"members": 3, "changed_lines": 312, "excluded_paths": ["uv.lock"]}
+BATCH_EVENT = ev("00:00", "batch_declared", members=MEMBERS, batch_size=SPEC_SIZE)
+REVERT = "5" * 40
+
+
+def dropped_ev(bead="opensrm-fx.3", reason="a CRITICAL its own scope cannot fix",
+               shas=(REVERT,), ts="03:30") -> dict:
+    return ev(ts, "member_dropped", bead=bead, reason=reason, reverted_shas=list(shas))
+
+
+def grouped_gate(first=None, extra=(), diff_range=None) -> dict:
+    """full_gate() as a grouped gate: the batch bead is the target and
+    pre-flight's batch_declared comes first."""
+    g = full_gate()
+    g["target_bead"] = BATCH
+    g["audit_trail"] = [first or BATCH_EVENT] + g["audit_trail"] + list(extra)
+    if diff_range is not None:
+        g["diff_range"] = diff_range
+    return g
+
+
+def test_a_grouped_gate_records_its_members_and_size():
+    out = r5_record.build(grouped_gate())
+    assert (out["bead"], out["members"], out["batch_size"], out["dropped"]) == (
+        BATCH, MEMBERS, SPEC_SIZE, [])
+    assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
+
+
+def test_a_dropped_member_leaves_members_and_is_listed():
+    g = grouped_gate()
+    g["audit_trail"].insert(5, dropped_ev())
+    out = r5_record.build(g)
+    assert out["members"] == ["opensrm-fx.1", "opensrm-fx.2"]
+    assert out["dropped"] == [{"bead": "opensrm-fx.3",
+                               "reason": "a CRITICAL its own scope cannot fix",
+                               "reverted_shas": [REVERT]}]
+    assert out["batch_size"] == SPEC_SIZE  # as declared: three members
+    assert r5_record.validate(out)["valid"]
+
+
+def test_a_single_bead_gate_has_no_grouped_fields():
+    out = r5_record.build(full_gate())
+    assert not set(r5_record.GROUPED_KEYS) & set(out)
+    assert r5_record.validate(out)["valid"]
+
+
+def test_a_grouped_record_rebuilds_to_itself():
+    """sweep re-derives archives: a built record is a valid build input."""
+    g = grouped_gate()
+    g["audit_trail"].insert(5, dropped_ev())
+    once = r5_record.build(g)
+    assert r5_record.build(once) == once
+
+
+def test_hand_written_grouped_fields_are_replaced_by_the_events():
+    g = dict(grouped_gate(), members=["opensrm-zz.9"], dropped="nonsense")
+    out = r5_record.build(g)
+    assert (out["members"], out["dropped"]) == (MEMBERS, [])
+
+
+# Each is refused as bad_batch_event, and the detail names the rule that fired,
+# so one rule cannot pass for another.
+BAD_BATCHES = [
+    ("second batch_declared", lambda: grouped_gate(extra=[BATCH_EVENT]), "second batch_declared"),
+    ("declared after a dispatch",
+     lambda: dict(full_gate(), target_bead=BATCH, audit_trail=_declared_after_dispatch()),
+     "follows round 0 or a dispatch"),
+    ("dropped before declared", lambda: _drop_before_declared(), "before any batch_declared"),
+    ("dropped bead never declared", lambda: _with_drop(dropped_ev(bead="opensrm-zz.1")),
+     "names no declared member"),
+    ("every member dropped", lambda: _with_drop(*[dropped_ev(bead=m) for m in MEMBERS]),
+     "every member was dropped"),
+    ("the same bead dropped twice", lambda: _with_drop(dropped_ev(), dropped_ev()),
+     "dropped twice"),
+    ("duplicate member", lambda: _declared(MEMBERS + ["opensrm-fx.1"],
+                                           dict(SPEC_SIZE, members=4)), "duplicate id"),
+    ("the batch's own id", lambda: _declared(MEMBERS + [BATCH], dict(SPEC_SIZE, members=4)),
+     "holds the batch's own id"),
+    ("not a bead id", lambda: _declared(["fx.1", "opensrm-fx.2", "opensrm-fx.3"], SPEC_SIZE),
+     "not all opensrm bead ids"),
+    ("empty members", lambda: _declared([], dict(SPEC_SIZE, members=0)), "non-empty list"),
+    ("members not a list", lambda: _declared("opensrm-fx.1", SPEC_SIZE), "not a list"),
+    ("no batch_size", lambda: grouped_gate(first=ev("00:00", "batch_declared", members=MEMBERS)),
+     "batch_size: not an object"),
+    ("batch_size null", lambda: _declared(MEMBERS, None), "batch_size: not an object"),
+    ("a duplicate that is then dropped",
+     lambda: _with_drop(dropped_ev(bead="opensrm-fx.1"), gate=_declared(
+         ["opensrm-fx.1", "opensrm-fx.1", "opensrm-fx.2"], dict(SPEC_SIZE, members=2))),
+     "batch_declared.members: duplicate id"),
+    ("several repos", lambda: grouped_gate(diff_range={
+        "nthlayer": {"base": BASE, "head": HEAD0, "worktree": None},
+        "nthlayer-common": {"base": BASE, "head": HEAD0, "worktree": None}}),
+     "several repos"),
+    ("size count is not the declared count", lambda: _declared(MEMBERS, dict(SPEC_SIZE, members=2)),
+     "not the declared count"),
+    ("size missing a key", lambda: _declared(MEMBERS, {"members": 3, "changed_lines": 312}),
+     "batch_size: keys"),
+    ("negative changed_lines", lambda: _declared(MEMBERS, dict(SPEC_SIZE, changed_lines=-1)),
+     "changed_lines"),
+    ("changed_lines null", lambda: _declared(MEMBERS, dict(SPEC_SIZE, changed_lines=None)),
+     "changed_lines"),
+    ("excluded_paths not paths", lambda: _declared(MEMBERS, dict(SPEC_SIZE, excluded_paths="uv.lock")),
+     "excluded_paths"),
+    ("no reason", lambda: _with_drop(dropped_ev(reason=" ")), "reason"),
+    ("a revert that is no sha", lambda: _with_drop(dropped_ev(shas=["HEAD~1"])), "reverted_shas"),
+    ("declared after round 0", lambda: _after_round0([round0("00:00"), BATCH_EVENT]),
+     "follows round 0 or a dispatch"),
+    ("an empty excluded path", lambda: _declared(MEMBERS, dict(SPEC_SIZE, excluded_paths=[""])),
+     "excluded_paths"),
+    ("changed_lines a bool", lambda: _declared(MEMBERS, dict(SPEC_SIZE, changed_lines=True)),
+     "changed_lines"),
+]
+assert len(BAD_BATCHES) >= 25
+
+
+def _declared(members, size) -> dict:
+    return grouped_gate(first=ev("00:00", "batch_declared", members=members, batch_size=size))
+
+
+def _with_drop(*drops, gate=None) -> dict:
+    g = gate or grouped_gate()
+    for i, d in enumerate(drops):
+        g["audit_trail"].insert(5 + i, d)
+    return g
+
+
+def _drop_before_declared() -> dict:
+    g = full_gate()
+    g["target_bead"] = BATCH
+    g["audit_trail"].insert(0, dropped_ev(ts="00:00"))
+    return g
+
+
+def _after_round0(head: list) -> dict:
+    """A grouped gate whose trail opens with ``head`` and then full_gate's."""
+    return dict(full_gate(), target_bead=BATCH, audit_trail=head + full_gate()["audit_trail"])
+
+
+def test_batch_declared_before_round_0_builds():
+    out = r5_record.build(_after_round0([BATCH_EVENT, round0("00:00")]))
+    assert out["rounds"][0]["kind"] == "preflight" and out["members"] == MEMBERS
+
+
+def _declared_after_dispatch() -> list:
+    trail = full_gate()["audit_trail"]
+    return trail[:2] + [BATCH_EVENT] + trail[2:]
+
+
+@pytest.mark.parametrize("make, needle", [(m, n) for _, m, n in BAD_BATCHES],
+                         ids=[name for name, _, _ in BAD_BATCHES])
+def test_a_bad_batch_is_refused(make, needle):
+    with pytest.raises(r5_record.BuildRefused) as caught:
+        r5_record.build(make())
+    assert caught.value.reason == "bad_batch_event"
+    assert needle in str(caught.value)
+
+
+@pytest.mark.parametrize("late", [BATCH_EVENT, dropped_ev(ts="10:40")],
+                         ids=["batch_declared", "member_dropped"])
+def test_a_batch_event_after_the_verdict_is_refused(late):
+    g = grouped_gate(extra=[verdict_ev(), dict(late, ts="2026-11-13T10:40:00+00:00")])
+    with pytest.raises(r5_record.BuildRefused) as caught:
+        r5_record.build(g)
+    assert caught.value.reason == "round_after_verdict"
+
+
+def test_a_drop_before_the_verdict_is_kept():
+    g = grouped_gate(extra=[dropped_ev(ts="10:20"), verdict_ev()])
+    out = r5_record.build(g)
+    assert [d["bead"] for d in out["dropped"]] == ["opensrm-fx.3"]
+    assert out["verdict"]["state"] == "CLEAN"
+
+
+# validate over a record, the shape cúramóir or a hand edit could hand it.
+VALIDATE_CASES = [
+    ("members empty", lambda o: o.update(members=[]), "members: not a non-empty list"),
+    ("batch_size alone", lambda o: o.pop("members"), "members: missing"),
+    ("the batch inside members", lambda o: o["members"].append(BATCH), "batch's own id"),
+    ("a dropped bead still a member",
+     lambda o: o.update(dropped=[{"bead": "opensrm-fx.1", "reason": "r", "reverted_shas": []}],
+                        batch_size=dict(SPEC_SIZE, members=4)), "still a member"),
+    ("dropped with an extra key",
+     lambda o: o.update(dropped=[{"bead": "opensrm-fx.9", "reason": "r", "reverted_shas": [],
+                                  "why": "x"}]), "dropped[0]: keys"),
+    ("a duplicate member", lambda o: (o["members"].append("opensrm-fx.1"),
+                                    o["batch_size"].update(members=4)), "duplicate id"),
+    ("dropped not a list", lambda o: o.update(dropped="opensrm-fx.9"), "dropped: not a list"),
+    ("a dropped bead that is no id",
+     lambda o: o.update(dropped=[{"bead": "fx.9", "reason": "r", "reverted_shas": []}],
+                        batch_size=dict(SPEC_SIZE, members=4)), "not an opensrm bead id"),
+    ("the batch itself dropped",
+     lambda o: o.update(dropped=[{"bead": BATCH, "reason": "r", "reverted_shas": []}],
+                        batch_size=dict(SPEC_SIZE, members=4)), "or the batch itself"),
+    ("members on several repos",
+     lambda o: o["diff_range"].update({"nthlayer-common": {"base": BASE, "head": HEAD0}}),
+     "several repos"),
+]
+assert len(VALIDATE_CASES) >= 10
+
+
+@pytest.mark.parametrize("mutate, needle", [(m, n) for _, m, n in VALIDATE_CASES],
+                         ids=[name for name, _, _ in VALIDATE_CASES])
+def test_validate_holds_a_record_to_the_grouped_shape(mutate, needle):
+    out = r5_record.build(grouped_gate())
+    mutate(out)
+    report = r5_record.validate(out)
+    assert not report["valid"]
+    assert any(needle in e for e in report["errors"]), report["errors"]
+
+
+@pytest.mark.parametrize("members, lines, noted", [
+    (5, 400, False),   # at the cap: grouped-gate.md item 6, "at most"
+    (5, 401, True),
+    (6, 400, True),
+])
+def test_the_soft_cap_is_a_note_never_an_error(members, lines, noted):
+    ids = [f"opensrm-fx.{i}" for i in range(1, members + 1)]
+    out = r5_record.build(_declared(ids, {"members": members, "changed_lines": lines,
+                                          "excluded_paths": []}))
+    report = r5_record.validate(out)
+    assert report["valid"] and report["errors"] == []
+    assert any("soft cap" in n for n in report["notes"]) is noted
+
+
+def test_is_bead_id_follows_the_merge_check_s_form():
+    import r5_merge_check
+    for value in ("opensrm-thm6", "opensrm-thm6.3", "opensrm-6kqs.20", "opensrm-a.1.2"):
+        assert r5_record.is_bead_id(value)
+        assert r5_merge_check.BEAD.fullmatch(value)
+    for value in ("opensrm-", "opensrm-THM6", "OPENSRM-thm6", "xopensrm-thm6", "opensrm-x.", "opensrm-x.a", "thm6.3",
+                  "opensrm-x.1.", 7, None, "opensrm-x\u00b2"):
+        assert not r5_record.is_bead_id(value)
+        assert not (isinstance(value, str) and r5_merge_check.BEAD.fullmatch(value))

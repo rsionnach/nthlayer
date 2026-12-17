@@ -211,3 +211,47 @@ def test_a_step_r5_record_refuses_curamoir_refuses_too(curamoir_record, tmp_path
     breaks(round_["preflight"]["steps"][0])
     with pytest.raises(curamoir_record.RecordError):
         _store(curamoir_record, tmp_path, round_)
+
+
+# opensrm-thm6.3: a grouped gate's three top-level fields (spec section 6
+# v1.20; cúramóir section 11) are optional, and cúramóir has no writer for
+# them. Its record operations load the whole stored record and write it back,
+# so they must keep keys they do not know: shown here through cúramóir's own
+# append_round and set_verdict, never assumed.
+GROUPED_MEMBERS = ["opensrm-fx.21", "opensrm-fx.22", "opensrm-fx.23"]
+GROUPED_SIZE = {"members": 3, "changed_lines": 312, "excluded_paths": ["uv.lock"]}
+
+
+def _built_grouped() -> dict:
+    """A grouped gate's record as r5_record.build derives it: batch_declared,
+    then round 0, then one member reverted out."""
+    trail = [{"ts": "2026-12-17T10:00:00+00:00", "event": "batch_declared",
+              "members": GROUPED_MEMBERS, "batch_size": GROUPED_SIZE},
+             _steps_event(),
+             {"ts": "2026-12-17T10:05:00+00:00", "event": "member_dropped",
+              "bead": "opensrm-fx.23", "reason": "held the batch back",
+              "reverted_shas": ["3" * 40]}]
+    record = {"supervisor": "r5-supervise", "version": 2, "target_bead": BEAD,
+              "started_at": "2026-12-17T10:00:00+00:00", "completed_passes": [],
+              "diff_range": {"nthlayer": {"base": BASE, "head": HEAD, "worktree": None}},
+              "audit_trail": trail}
+    built = r5_record.build(record)
+    assert r5_record.validate(built)["valid"] is True
+    assert built["members"] == GROUPED_MEMBERS[:2]
+    return built
+
+
+def test_curamoir_keeps_a_grouped_gate_s_fields(curamoir_record, tmp_path):
+    built = _built_grouped()
+    grouped = {k: built[k] for k in r5_record.GROUPED_KEYS}
+    curamoir_record.start(tmp_path, BEAD, repo_name="nthlayer", branch="thm6-batch",
+                          base=BASE, head=HEAD)
+    path = curamoir_record.record_path(tmp_path, BEAD)
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**stored, **grouped}), encoding="utf-8")
+    curamoir_record.append_round(tmp_path, BEAD, copy.deepcopy(built["rounds"][0]))
+    curamoir_record.set_verdict(tmp_path, BEAD, "CLEAN", tree_sha="4" * 40, head_sha=HEAD,
+                                at="2026-12-17T10:30:00+00:00")
+    after = curamoir_record.load(tmp_path, BEAD)
+    assert {k: after.get(k) for k in r5_record.GROUPED_KEYS} == grouped
+    assert after["verdict"]["state"] == "CLEAN" and len(after["rounds"]) == 1

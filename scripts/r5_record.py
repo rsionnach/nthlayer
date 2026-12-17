@@ -199,6 +199,20 @@ passes; 2 refuses, with a reason from ``CHECK_REFUSALS`` naming the state or
 both trees; 1 means it could not run (git cannot name the tree, an unreadable
 file), which is never a pass.
 
+A grouped gate (opensrm-thm6.3; spec section 6 v1.20, decision
+``docs/superpowers/decisions/grouped-gate.md``) gates several beads in one
+repository under a batch bead, whose id stays ``bead``. Its pre-flight logs one
+``batch_declared`` event, ``{members, batch_size}``, before round 0, and a
+member reverted out of the batch logs ``member_dropped``, ``{bead, reason,
+reverted_shas}``, before the verdict. ``build`` derives three optional
+top-level fields from them: ``members`` (the declared members less the dropped
+ones), ``batch_size`` as declared, and ``dropped``. A record with no
+``batch_declared`` is a single-bead gate and gets none of the three; one that
+carries them with no event is refused (``batch_fields_without_event``), and a
+malformed, misplaced or contradictory batch event is refused
+(``bad_batch_event``). ``validate`` checks the same shape, and notes a batch over
+the soft cap (``SOFT_CAP``), which never refuses.
+
 Standard library only, Python 3.9 compatible, like the other gate scripts.
 """
 
@@ -325,7 +339,17 @@ COMMIT = "commit_made"
 # The gate's verdict (opensrm-6kqs.6, R5-R49), logged once, last: the state and
 # the tree it holds for. Nothing that changes the tree or reviews it may follow.
 VERDICT = "verdict_recorded"
-AFTER_VERDICT = (ROUND0, DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS, COMMIT)
+# Grouped gate (opensrm-thm6.3): logged by pre-flight, and when a member is
+# reverted out of the batch.
+BATCH_DECLARED = "batch_declared"
+MEMBER_DROPPED = "member_dropped"
+GROUPED_KEYS = ("members", "batch_size", "dropped")
+BATCH_SIZE_KEYS = ("members", "changed_lines", "excluded_paths")
+DROPPED_KEYS = ("bead", "reason", "reverted_shas")
+# grouped-gate.md item 6: a soft cap, noted and never refused.
+SOFT_CAP = {"members": 5, "changed_lines": 400}
+AFTER_VERDICT = (ROUND0, DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS, COMMIT,
+                 BATCH_DECLARED, MEMBER_DROPPED)
 
 # Why ``build`` refuses a record. A fixed set, so a test can hold the whole
 # archive to it: each record builds, or refuses for one of these.
@@ -363,8 +387,12 @@ REFUSALS = {
     "verdict_state_mismatch": "a verdict's state disagrees with round 0 (PREFLIGHT_FAILED "
                               "exactly when round 0 failed)",
     "verdict_head_mismatch": "a verdict's head_sha is not the commit the gate ended on",
-    "round_after_verdict": "a round 0, dispatch, receipt, fix or commit follows the "
-                           "verdict_recorded",
+    "round_after_verdict": "a round 0, dispatch, receipt, fix, commit or batch event "
+                           "follows the verdict_recorded",
+    "bad_batch_event": "a batch_declared or member_dropped event is malformed, out of "
+                       "order or contradicts the batch (opensrm-thm6.3)",
+    "batch_fields_without_event": "the record carries members, batch_size or dropped but "
+                                  "audit_trail holds no batch_declared",
 }
 
 
@@ -1013,6 +1041,133 @@ def check_against_summary(record: dict, rounds: list[dict]) -> None:
                                f"{summary['name']}: fix_iterations {want}, verify rounds {got['verify']}")
 
 
+def is_bead_id(value: Any) -> bool:
+    """``opensrm-<id>`` with optional ``.<n>`` children, the form the merge
+    check reads from commit subjects."""
+    if not (isinstance(value, str) and value.startswith("opensrm-")):
+        return False
+    head, *children = value[len("opensrm-"):].split(".")
+    return (bool(head) and all(c in _ALNUM for c in head)
+            and all(c and c.isascii() and c.isdigit() for c in children))
+
+
+_ALNUM = frozenset("0123456789abcdefghijklmnopqrstuvwxyz")
+
+
+def _count(v: Any) -> bool:
+    """A non-negative int, never None or a bool."""
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def grouped_problems(bead: Any, members: Any, batch_size: Any, dropped: Any,
+                     diff_range: Any) -> list[str]:
+    """What is wrong with a grouped gate's fields; None is an absent field.
+    The one rule set for ``build`` (over the events) and ``validate`` (over
+    the record)."""
+    problems: list[str] = []
+    if members is None:
+        if batch_size is not None or dropped is not None:
+            problems.append("members: missing, with batch_size or dropped present")
+        return problems
+    if not (isinstance(members, list) and members):
+        return problems + ["members: not a non-empty list"]
+    if not all(is_bead_id(m) for m in members):
+        problems.append("members: not all opensrm bead ids")
+    if len(set(map(str, members))) != len(members):
+        problems.append("members: duplicate id")
+    if bead in members:
+        problems.append("members: holds the batch's own id")
+    if isinstance(diff_range, dict) and len(diff_range) > 1:
+        problems.append(f"members: on a gate over several repos {sorted(diff_range)}")
+    gone: list = []
+    if dropped is not None:
+        if not isinstance(dropped, list):
+            problems.append("dropped: not a list")
+        else:
+            for i, d in enumerate(dropped):
+                where = f"dropped[{i}]"
+                if not (isinstance(d, dict) and set(d) == set(DROPPED_KEYS)):
+                    problems.append(f"{where}: keys are not {list(DROPPED_KEYS)}")
+                    continue
+                gone.append(d["bead"])
+                if not is_bead_id(d["bead"]):
+                    problems.append(f"{where}.bead: not an opensrm bead id")
+                elif d["bead"] in members or d["bead"] == bead:
+                    problems.append(f"{where}.bead: still a member, or the batch itself")
+                if not (isinstance(d["reason"], str) and d["reason"].strip()):
+                    problems.append(f"{where}.reason: not non-empty text")
+                shas = d["reverted_shas"]
+                if not (isinstance(shas, list) and all(_sha_or_none(s) for s in shas)):
+                    problems.append(f"{where}.reverted_shas: not a list of commit SHAs")
+            if len(set(map(str, gone))) != len(gone):
+                problems.append("dropped: a bead dropped twice")
+    if batch_size is not None:
+        if not (isinstance(batch_size, dict) and set(batch_size) == set(BATCH_SIZE_KEYS)):
+            problems.append(f"batch_size: keys are not {list(BATCH_SIZE_KEYS)}")
+        else:
+            n, lines, paths = (batch_size[k] for k in BATCH_SIZE_KEYS)
+            if not (_count(n) and n == len(members) + len(gone)):
+                problems.append(f"batch_size.members: not the declared count "
+                                f"{len(members) + len(gone)} (members plus dropped)")
+            if not _count(lines):
+                problems.append("batch_size.changed_lines: not a count")
+            if not (isinstance(paths, list) and all(isinstance(x, str) and x for x in paths)):
+                problems.append("batch_size.excluded_paths: not a list of paths")
+    return problems
+
+
+def derive_grouped(record: dict) -> dict:
+    """``members``, ``batch_size`` and ``dropped`` from the batch events, or {}
+    for a single-bead gate (opensrm-thm6.3)."""
+    trail = record["audit_trail"]
+    declared = None
+    dropped: list[dict] = []
+    started = False
+    for e in trail:
+        name = e.get("event")
+        if name == BATCH_DECLARED:
+            if declared is not None:
+                raise BuildRefused("bad_batch_event", f"second batch_declared at {e.get('ts')}")
+            if started:
+                raise BuildRefused("bad_batch_event",
+                                   f"batch_declared at {e.get('ts')} follows round 0 or a dispatch")
+            declared = e
+        elif name == MEMBER_DROPPED:
+            if declared is None:
+                raise BuildRefused("bad_batch_event",
+                                   f"member_dropped at {e.get('ts')} before any batch_declared")
+            dropped.append({k: copy.deepcopy(e.get(k)) for k in DROPPED_KEYS})
+        elif name in (ROUND0, DISPATCH):
+            started = True
+    if declared is None:
+        present = [k for k in GROUPED_KEYS if k in record]
+        if present:
+            raise BuildRefused("batch_fields_without_event", ", ".join(present))
+        return {}
+    listed = declared.get("members")
+    gone = [d["bead"] for d in dropped]
+    if not isinstance(listed, list):
+        raise BuildRefused("bad_batch_event", "batch_declared.members: not a list")
+    # Checked on the declared list: dropping a member removes every copy of it.
+    if len(set(map(str, listed))) != len(listed):
+        raise BuildRefused("bad_batch_event", "batch_declared.members: duplicate id")
+    # Pre-flight measures the size (grouped-gate.md item 6): a record keeps it.
+    if not isinstance(declared.get("batch_size"), dict):
+        raise BuildRefused("bad_batch_event", "batch_declared.batch_size: not an object")
+    strays = [b for b in gone if b not in listed]
+    if strays:
+        raise BuildRefused("bad_batch_event", f"member_dropped names no declared member: {strays}")
+    out = {"members": [m for m in listed if m not in gone],
+           "batch_size": copy.deepcopy(declared.get("batch_size")), "dropped": dropped}
+    if listed and not out["members"]:
+        raise BuildRefused("bad_batch_event", "every member was dropped")
+    problems = grouped_problems(record.get("target_bead"), out["members"], out["batch_size"],
+                                dropped, record.get("diff_range"))
+    if problems:
+        raise BuildRefused("bad_batch_event", "; ".join(problems))
+    return out
+
+
 def build(record: Any) -> dict:
     """The record with its derived keys replaced; the input is not touched."""
     if not isinstance(record, dict):
@@ -1020,7 +1175,10 @@ def build(record: Any) -> dict:
     _refuse_round_after_verdict(record)
     rounds, _, preflight_failed = _derive(record)
     check_against_summary(record, rounds)
-    out = {k: copy.deepcopy(v) for k, v in record.items() if k not in DERIVED_KEYS}
+    grouped = derive_grouped(record)
+    out = {k: copy.deepcopy(v) for k, v in record.items()
+           if k not in DERIVED_KEYS and k not in GROUPED_KEYS}
+    out.update(grouped)
     repo, base, head = _single_repo(record.get("diff_range"))
     if repo is not None:
         # The record's head is where the gate ended: its last round's head,
@@ -1169,6 +1327,14 @@ def validate(record: Any) -> dict:
                    for p in verdict_problems(verdict)]
         if isinstance(dr, dict) and len(dr) > 1:
             errors.append("verdict: set on a multi-repo gate (opensrm-6kqs.6: one tree per verdict)")
+    errors += grouped_problems(record.get("bead"), *(record.get(k) for k in GROUPED_KEYS), dr)
+    size = record.get("batch_size")
+    if isinstance(size, dict):
+        over = [f"{k} {size[k]} > {cap}" for k, cap in SOFT_CAP.items()
+                if _count(size.get(k)) and size[k] > cap]
+        if over:
+            notes.append(f"batch over the soft cap: {', '.join(over)} "
+                         "(grouped-gate.md item 6; a note, never a refusal)")
     return {"valid": not errors, "errors": errors, "notes": notes}
 
 
