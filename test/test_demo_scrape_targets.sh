@@ -195,6 +195,27 @@ else
 fi
 wait "$flip"
 
+echo "Test 5b: a SCRAPE_TARGETS_WAIT that is not whole seconds fails cleanly"
+# Every target up, so only the validation can fail the wait. "08" is the
+# octal trap: 10# reads it as eight seconds, so it must pass. An empty value
+# is the default (${SCRAPE_TARGETS_WAIT:-30}), as for GRAFANA_WAIT.
+serve "$(target fake-services 8001 up "")"
+for bad in 30s abc -3; do
+    rc=0
+    in_demo "SCRAPE_TARGETS_WAIT='$bad'; wait_scrape_targets_up || echo handled >'$WORK/handled'" 2>/dev/null || rc=$?
+    if [[ -f "$WORK/handled" && $rc -eq 0 ]]; then
+        pass "SCRAPE_TARGETS_WAIT='$bad' refused, returned to the caller"
+    else
+        fail "SCRAPE_TARGETS_WAIT='$bad' was not refused cleanly (rc=$rc)"
+    fi
+    rm -f "$WORK/handled"
+done
+if in_demo "SCRAPE_TARGETS_WAIT=08; wait_scrape_targets_up" 2>/dev/null; then
+    pass "SCRAPE_TARGETS_WAIT=08 is read as eight seconds"
+else
+    fail "SCRAPE_TARGETS_WAIT=08 failed with every target up"
+fi
+
 echo "Test 6: cmd_start stops before core while a target is down"
 serve "$(target fake-services 8001 down 'connection refused')"
 mkdir -p "$WORK/start-out" "$WORK/bin"

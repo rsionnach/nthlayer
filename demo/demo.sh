@@ -338,7 +338,10 @@ down_scrape_targets() {
 # error [opensrm-adza]. Fails naming each target still down.
 wait_scrape_targets_up() {
     local wait_s="${SCRAPE_TARGETS_WAIT:-30}"
-    local deadline=$(( $(date +%s) + wait_s )) down
+    case "$wait_s" in
+        ''|*[!0-9]*) error "SCRAPE_TARGETS_WAIT must be a whole number of seconds, got '$wait_s'"; return 1 ;;
+    esac
+    local deadline=$(( $(date +%s) + 10#$wait_s )) down
     while :; do
         if down="$(down_scrape_targets)"; then
             [[ -z "$down" ]] && return 0
