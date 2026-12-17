@@ -258,6 +258,23 @@ start_docker_stack() {
         docker compose -f "$TEST_DIR/docker-compose.yml" up -d "$@"
 }
 
+# The workers process cmd_start runs. A function so
+# test/test_demo_scenario_exit.sh can check the quiet period it passes
+# against the window step 6 waits for the retrospective [opensrm-478h].
+serve_workers() {
+    $RUN_WORKERS nthlayer-workers serve \
+        --core-url "$CORE_URL" \
+        --instance-id "demo" \
+        --prometheus-url "$PROMETHEUS_URL" \
+        --collect-interval 10 \
+        --measure-interval 10 \
+        --correlate-interval 10 \
+        --respond-interval 10 \
+        --retrospective-interval 15 \
+        --retrospective-quiet-minutes "$RETRO_QUIET_MINUTES" \
+        --outcome-interval 30
+}
+
 # Poll Grafana's /api/health for up to GRAFANA_WAIT seconds (default 30).
 # A function so test/test_demo_live_view.sh runs the check cmd_start runs
 # [opensrm-a5dh].
@@ -552,18 +569,7 @@ cmd_start() {
     else
         info "LLM model: ${NTHLAYER_MODEL:-default}"
     fi
-    $RUN_WORKERS nthlayer-workers serve \
-        --core-url "$CORE_URL" \
-        --instance-id "demo" \
-        --prometheus-url "$PROMETHEUS_URL" \
-        --collect-interval 10 \
-        --measure-interval 10 \
-        --correlate-interval 10 \
-        --respond-interval 10 \
-        --retrospective-interval 15 \
-        --retrospective-quiet-minutes "$RETRO_QUIET_MINUTES" \
-        --outcome-interval 30 \
-        >> "$OUTPUT_DIR/workers.log" 2>&1 &
+    serve_workers >> "$OUTPUT_DIR/workers.log" 2>&1 &
     echo $! > "$WORKERS_PID_FILE"
     success "workers PID $(cat "$WORKERS_PID_FILE")"
 

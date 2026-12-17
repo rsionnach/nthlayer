@@ -66,6 +66,8 @@ case "$sub" in
         echo "ASSESSMENT_ID=a-$key"; echo "ASSESSMENT_CREATED_AT=2026-12-08T00:00:00Z"
         echo "ASSESSMENT_SERVICE=" ;;
     wait-case)
+        # STUB_CASE_EMPTY: the wait succeeds but names no case.
+        [[ -n "${STUB_CASE_EMPTY:-}" ]] && exit 0
         echo "CASE_ID=c-1"; echo "CASE_PRIORITY=P1"
         echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-breach" ;;
     wait-retrospective)
@@ -131,6 +133,7 @@ run_case() {
     local rc=0
     env STUB_LOG="$WORK/stub.log" "$@" bash "$WORK/harness.sh" >"$WORK/$name.out" 2>&1 || rc=$?
     ran="$(tr '\n' ' ' < "$WORK/stub.log")"
+    cp "$WORK/stub.log.argv" "$WORK/$name.argv"
     if [[ $rc -eq $want ]]; then
         pass "$name: exit $rc"
     else
@@ -219,6 +222,10 @@ assert_ran no-case gate yes
 run_case case-not-resolved 1 "STUB_FAIL=case#2"
 assert_ran case-not-resolved wait-retrospective no
 assert_ran case-not-resolved gate yes
+run_case case-without-id 1 STUB_CASE_EMPTY=1
+assert_calls case-without-id case 1
+assert_ran case-without-id wait-retrospective no
+assert_ran case-without-id gate yes
 run_case bad-resolve-wait 1 CASE_RESOLVE_WAIT=10m
 assert_calls bad-resolve-wait case 1
 assert_ran bad-resolve-wait gate yes
@@ -247,6 +254,28 @@ echo
 echo "=== Gate verdicts are not failures: exit 0 ==="
 run_case gate-approved 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=APPROVED
 run_case gate-warning 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=WARNING
+
+echo
+echo "=== demo start gives learn a quiet period step 6 can wait out ==="
+# cmd_start runs serve_workers. Learn writes the retrospective once the
+# chain has been quiet for --retrospective-quiet-minutes (workers' default
+# is 10), so the value passed must be RETRO_QUIET_MINUTES, the one step 6's
+# retrospective wait is computed from, and that wait (the --timeout the
+# all-ok case passed) must outlast it [opensrm-478h].
+serve_argv="$(bash -c 'source "$1"; RUN_WORKERS="printf %s\n"; serve_workers' _ "$FRONTDOOR/demo/demo.sh" 2>/dev/null)"
+quiet="$(bash -c 'source "$1"; echo "$RETRO_QUIET_MINUTES"' _ "$FRONTDOOR/demo/demo.sh" 2>/dev/null)"
+passed="$(awk 'prev == "--retrospective-quiet-minutes" { print; exit } { prev = $0 }' <<<"$serve_argv")"
+if [[ -n "$quiet" && "$passed" == "$quiet" ]]; then
+    pass "serve_workers passes --retrospective-quiet-minutes $passed"
+else
+    fail "serve_workers passes --retrospective-quiet-minutes '${passed:-<absent>}', want RETRO_QUIET_MINUTES '${quiet:-<unset>}'"
+fi
+retro_timeout="$(awk '/ wait-retrospective / { for (i = 1; i < NF; i++) if ($i == "--timeout") print $(i + 1) }' "$WORK/all-ok.argv")"
+if [[ "$quiet" =~ ^[0-9]+$ && "$retro_timeout" =~ ^[0-9]+$ ]] && (( retro_timeout > quiet * 60 )); then
+    pass "step 6 waits ${retro_timeout}s for a retrospective after a ${quiet}-minute quiet period"
+else
+    fail "step 6 waits '${retro_timeout:-<none>}'s for a retrospective, not past the ${quiet:-?}-minute quiet period"
+fi
 
 echo
 echo "=== demo-output/ (logs, pids, three-tier.db) is not committed ==="
