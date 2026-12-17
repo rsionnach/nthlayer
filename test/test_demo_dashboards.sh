@@ -90,7 +90,14 @@ cat > "$WORK/bin/silent" <<'SH'
 #!/usr/bin/env bash
 exit 0
 SH
-chmod +x "$WORK/bin/refuse" "$WORK/bin/silent"
+cat > "$WORK/bin/obliging" <<'SH'
+#!/usr/bin/env bash
+# Writes a file and exits 0 for any path, even an unexpanded glob: only
+# generate_dashboards' own no-spec check can fail the step.
+echo '{}' > "$5"
+exit 0
+SH
+chmod +x "$WORK/bin/refuse" "$WORK/bin/silent" "$WORK/bin/obliging"
 if (RUN_GENERATE="$WORK/bin/refuse"; generate_dashboards 2>/dev/null); then
     fail "generate_dashboards returned 0 when generate exited 1"
 else
@@ -102,7 +109,7 @@ else
     pass "generate_dashboards fails when generate writes nothing"
 fi
 mkdir -p "$WORK/nospecs"
-if (SPECS_DIR="$WORK/nospecs"; generate_dashboards 2>/dev/null); then
+if (SPECS_DIR="$WORK/nospecs"; RUN_GENERATE="$WORK/bin/obliging"; generate_dashboards 2>/dev/null); then
     fail "generate_dashboards returned 0 with no spec"
 else
     pass "generate_dashboards fails with no spec"
