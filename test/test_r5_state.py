@@ -19,9 +19,11 @@ Run: uv run --no-project --with pytest pytest -q test/test_r5_state.py
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -63,9 +65,24 @@ def _path(root: Path) -> Path:
     return root / ".claude" / f"r5-active-{REPO}.json"
 
 
-def _run(root: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), *args],
-                          input=stdin, capture_output=True, text=True)
+class _Result:
+    def __init__(self, returncode: int, stdout: str, stderr: str) -> None:
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def _run(root: Path, *args: str, stdin: str = "") -> _Result:
+    """Run main in process. A traceback also exits 1, so a subprocess cannot
+    tell a handled error from a crash; here an uncaught exception fails the
+    test instead of reading as exit 1."""
+    out, err = io.StringIO(), io.StringIO()
+    old_stdin = sys.stdin
+    sys.stdin = io.StringIO(stdin)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = rs.main(["--root", str(root), *args])
+    finally:
+        sys.stdin = old_stdin
+    return _Result(code, out.getvalue(), err.getvalue())
 
 
 @pytest.fixture
@@ -344,9 +361,10 @@ def test_unusable_input_exits_1_and_writes_nothing(root: Path, cmd: str, stdin: 
 
 
 @pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
-def test_a_repo_that_is_not_a_name_exits_1(root: Path, repo: str) -> None:
+@pytest.mark.parametrize("cmd", ["init", "write"])
+def test_a_repo_that_is_not_a_name_exits_1(root: Path, cmd: str, repo: str) -> None:
     _lock(root)
-    r = _run(root, "init", "--repo", repo, "--target", MINE, stdin=json.dumps(_state()))
+    r = _run(root, cmd, "--repo", repo, "--target", MINE, stdin=json.dumps(_state()))
     assert r.returncode == 1
     assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
 
@@ -375,11 +393,43 @@ def test_a_new_state_that_is_not_an_object_is_unusable_not_a_crash(
     assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
 
 
-def test_no_root_exits_1(tmp_path: Path, monkeypatch) -> None:
+def test_no_root_exits_1(monkeypatch) -> None:
     monkeypatch.delenv("NTHLAYER_ECOSYSTEM_ROOT", raising=False)
-    r = subprocess.run([sys.executable, str(SCRIPT), "path", "--repo", REPO],
-                       capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
-    assert r.returncode == 1
+    assert rs.main(["path", "--repo", REPO]) == 1
+
+
+def test_the_script_runs_as_a_command(root: Path) -> None:
+    # The shim execs the file; every other test calls main in process.
+    _lock(root)
+    r = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "init", "--repo", REPO,
+                        "--target", MINE], input=json.dumps(_state()), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert Path(r.stdout.strip()) == _path(root)
+    r = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "init", "--repo", REPO,
+                        "--target", OTHER], input=json.dumps(_state(OTHER)), capture_output=True, text=True)
+    assert r.returncode == 2
+
+
+def test_write_replaces_the_file_in_one_rename(root: Path, monkeypatch) -> None:
+    # Readers must never see a half-written state: the new version is written
+    # beside it and renamed over it.
+    _lock(root)
+    _path(root).write_text(json.dumps(_state()))
+    calls = []
+    real_replace = os.replace
+
+    def recording_replace(src, dst):
+        calls.append((Path(src), Path(dst), json.loads(Path(src).read_text())))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    new = _state(events=2)
+    assert rs.write(root, REPO, MINE, json.dumps(new)) == _path(root)
+    assert len(calls) == 1
+    src, dst, content = calls[0]
+    assert dst == _path(root)
+    assert src.parent == _path(root).parent and src != dst
+    assert content == new
 
 
 def test_path_prints_the_state_file_beside_the_lock(root: Path) -> None:
