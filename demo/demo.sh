@@ -879,12 +879,15 @@ cmd_scenario() {
                     --core-url "$CORE_URL" --timeout "$((10#$resolve_wait))" --interval 2 \
                     >/dev/null 2>&1; then
                 clog "$C_LEARN" "learn" "case $CASE_ID resolved"
-                # The retrospective of this case's incident: the snapshot its
-                # underlying verdict descends from, as learn finds it.
+                # The retrospective of this case's incident: respond anchors
+                # the case on a trigger of the incident's snapshot (the first
+                # breach verdict), which is how learn ties them too.
                 local snap_of_case
-                if snap_of_case=$($RUN_BENCH python "$ASSERTIONS" snapshot-of-verdict \
-                        "${CASE_UNDERLYING_VERDICT:-}" --core-url "$CORE_URL" 2>/dev/null); then
+                if snap_of_case=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind correlation_snapshot \
+                        --contains "data.parent_ids=${CASE_UNDERLYING_VERDICT:-}" \
+                        --core-url "$CORE_URL" --timeout 10 --interval 1 2>/dev/null); then
                     eval "$snap_of_case"
+                    local SNAPSHOT_ID="$ASSESSMENT_ID"
                     clog "$C_LEARN" "learn" "waiting for the retrospective of $SNAPSHOT_ID from learn worker..."
                     local retro_out
                     if retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-retrospective \
@@ -897,7 +900,7 @@ cmd_scenario() {
                         step_failed "step 6: no retrospective for $SNAPSHOT_ID $(( RETRO_QUIET_MINUTES * 60 + 60 ))s after the case was resolved"
                     fi
                 else
-                    step_failed "step 6: no snapshot holds case $CASE_ID's verdict ${CASE_UNDERLYING_VERDICT:-<none>}"
+                    step_failed "step 6: no correlation_snapshot has case $CASE_ID's verdict ${CASE_UNDERLYING_VERDICT:-<none>} among its triggers"
                 fi
             else
                 step_failed "step 6: case $CASE_ID not resolved in ${resolve_wait}s"

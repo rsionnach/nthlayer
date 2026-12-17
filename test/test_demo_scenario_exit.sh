@@ -67,11 +67,7 @@ case "$sub" in
         echo "ASSESSMENT_SERVICE=" ;;
     wait-case)
         echo "CASE_ID=c-1"; echo "CASE_PRIORITY=P1"
-        echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-triage" ;;
-    snapshot-of-verdict)
-        echo "SNAPSHOT_ID=csn-1"; echo "SNAPSHOT_SERVICE=fraud-detect"
-        echo "RESPOND_VERDICT_COUNT=2"; echo "RESPOND_LAST_VERDICT_ID=v-remediation"
-        echo "RESPOND_LAST_VERDICT_TYPE=remediation" ;;
+        echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-breach" ;;
     wait-retrospective)
         echo "RETRO_ID=retro-csn-1"; echo "RETRO_CLOSED_BY=quiet" ;;
 esac
@@ -195,10 +191,11 @@ assert_calls all-ok case 2
 assert_argv all-ok wait-case --where id=c-1 --where state=resolved
 # Each wait is bound to this run: step 5 takes a pending case (an earlier
 # run's is resolved), and the retrospective is the one of the snapshot the
-# case's verdict descends from, not the newest in core.
+# case is anchored on (a trigger: respond anchors it on the first breach
+# verdict), not the newest in core.
 assert_argv all-ok wait-case --service fraud-detect --where state=pending
-assert_argv all-ok snapshot-of-verdict v-triage
-assert_argv all-ok wait-retrospective --snapshot-id csn-1 --closed-by quiet
+assert_argv all-ok correlation_snapshot --contains data.parent_ids=v-breach
+assert_argv all-ok wait-retrospective --snapshot-id a-correlation_snapshot --closed-by quiet
 
 echo
 echo "=== A step later steps need fails: exit 1 at once ==="
@@ -225,7 +222,7 @@ assert_ran case-not-resolved gate yes
 run_case bad-resolve-wait 1 CASE_RESOLVE_WAIT=10m
 assert_calls bad-resolve-wait case 1
 assert_ran bad-resolve-wait gate yes
-run_case no-snapshot-of-case 1 STUB_FAIL=snapshot-of-verdict
+run_case no-snapshot-of-case 1 "STUB_FAIL=correlation_snapshot#2"
 assert_ran no-snapshot-of-case wait-retrospective no
 assert_ran no-snapshot-of-case gate yes
 run_case no-retrospective 1 STUB_FAIL=wait-retrospective
