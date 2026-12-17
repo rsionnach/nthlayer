@@ -17,6 +17,14 @@ them is wrong and should be fixed, not silently preferred.
 > 0 in the pre-flight, and the tree key. "Sequential, not parallel" waits for
 > Phase B or D.
 
+> **Pending change: grouped gates.** Decided 2026-12-17
+> ([`superpowers/decisions/grouped-gate.md`](superpowers/decisions/grouped-gate.md),
+> opensrm-thm6): several beads in one repo may be gated as one unit under a
+> batch bead. Not live until the merge check and the record take it
+> (opensrm-thm6.2 to .4) and `r5-supervise --batch` exists (opensrm-thm6.5);
+> until then every bead is gated on its own, as described below. See
+> "Grouped gates" at the end.
+
 ## The roster (revised 2026-11-12)
 
 | # | Pass | Kind | Asks |
@@ -358,3 +366,28 @@ against it, and closes the bead. The same verdict is what the merge check
 reads, so a clean gate means clean for exactly that tree and no other; a
 commit after it needs the bead gated again. A bead with further checkpoints
 stays open instead, and the gate record names the checkpoint.
+
+## Grouped gates (decided 2026-12-17, not yet live)
+
+From [`superpowers/decisions/grouped-gate.md`](superpowers/decisions/grouped-gate.md)
+(opensrm-thm6). A batch of related beads in **one repo** can share one
+branch, one gate, one verdict, one PR and one release. Gate before merge does
+not change, and neither does anything above about what a gate runs.
+
+- **The batch is a bead**: an epic whose children are the members. Its id is
+  the gate's target everywhere a bead id is today: the lock's `--target`, the
+  state file's `target_bead`, the report directory, the r5 fix commits and
+  the archive name.
+- **Range**: `merge-base(branch, main)..tip`. Every commit subject in it
+  names a member or the batch, or the gate stops before round 0.
+- **Record**: optional `members`, `batch_size` and `dropped` (spec section 6,
+  v1.20). A record without them is a single-bead gate.
+- **Size**: at most five members and about 400 changed lines, not counting
+  goldens and lockfiles. Logged, not refused.
+- **A member that holds the batch back** is reverted out before the verdict
+  (`member_dropped`) and returns to ready.
+- **Close and merge**: every member and the batch bead close together on the
+  batch's verdict. The merge check allows the PR only when one CLEAN archive
+  for its head tree covers every bead id in its commit subjects.
+- **A shared library and its consumer** are never in one batch: the shared
+  side's batch is gated and released first.
