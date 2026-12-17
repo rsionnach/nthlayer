@@ -8,10 +8,10 @@ root's ``.claude/``:
     <root>/.claude/r5-active-<repo>.json       the gate's state
 
 Supervisors used to write the state with jq, and nothing checked the lock
-or whose gate the file held. On 2026-12-17 a session gating one bead
-created the nthlayer state file over another bead's gate in flight, whose
-lock it did not hold, and the first gate's later appends landed in the
-second's file. This tool is the only writer the supervisors use, and it
+or whose gate the file held. On 2026-12-17 an intruding session, gating
+another bead, created the nthlayer state file over the in-flight gate whose
+lock it did not hold, and the in-flight gate's later appends landed in the
+intruder's file. This tool is the only writer the supervisors use, and it
 refuses both:
 
     init  --repo R --target B [--lock-target L] < state.json   create it
@@ -55,7 +55,9 @@ class Refused(Exception):
 
 
 class Unusable(Exception):
-    """Input the tool cannot read; exit 1."""
+    """A usage error or input the tool cannot read (stdin, or a state file
+    on disk that is not a state); exit 1. An unreadable lock is a refusal
+    instead, exit 2: without a readable lock, no write is allowed."""
 
 
 def state_path(root: Path, repo: str) -> Path:
@@ -136,9 +138,9 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
     _check_repo(repo)
     check_lock(root, repo, lock_target or target)
     path = state_path(root, repo)
-    # Before stdin is read: after an archive removes the file, the usual
-    # `jq ... "$(path)" | write` pipeline feeds an empty stdin, and that must
-    # read as this refusal, not as unreadable input.
+    # Before the new state is parsed: after an archive removes the file, the
+    # usual `jq ... "$(path)" | write` pipeline feeds an empty stdin, and that
+    # must read as this refusal, not as unreadable input.
     try:
         before = path.read_text()
     except FileNotFoundError:

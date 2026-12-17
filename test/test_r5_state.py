@@ -10,9 +10,10 @@ Sources for every input and expected value, never the script:
 - the state file's schema, from r5-supervise's "State file schema":
   ``target_bead``, ``status`` and an append-only ``audit_trail`` of
   ``{ts, event, ...}``;
-- the incident opensrm-flni records (2026-12-17): a session gating one bead
-  created the nthlayer state file while the lock was held for another bead,
-  and the first gate's appends then landed in the second gate's file.
+- the incident opensrm-flni records (2026-12-17): an intruding session,
+  gating another bead, created the nthlayer state file while the lock was
+  held for the in-flight gate, whose appends then landed in the intruder's
+  file.
 
 Run: uv run --no-project --with pytest pytest -q test/test_r5_state.py
 """
@@ -353,7 +354,7 @@ def test_a_late_write_after_the_archive_is_refused_not_unreadable(root: Path, st
 def test_unusable_input_exits_1_and_writes_nothing(root: Path, cmd: str, stdin: str) -> None:
     _lock(root)
     before = json.dumps(_state())
-    if cmd == "write":  # with no file, write refuses before it reads stdin
+    if cmd == "write":  # with no file, write refuses before it parses the new state
         _path(root).write_text(before)
     r = _run(root, cmd, "--repo", REPO, "--target", MINE, stdin=stdin)
     assert r.returncode == 1
@@ -370,7 +371,7 @@ def test_a_repo_that_is_not_a_name_exits_1(root: Path, cmd: str, repo: str) -> N
 
 
 @pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
-def test_path_refuses_a_repo_that_is_not_a_name(root: Path, repo: str) -> None:
+def test_path_with_a_repo_that_is_not_a_name_exits_1(root: Path, repo: str) -> None:
     # path's output is where a caller writes; it must never point outside .claude/.
     r = _run(root, "path", "--repo", repo)
     assert r.returncode == 1
