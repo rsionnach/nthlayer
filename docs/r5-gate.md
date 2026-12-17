@@ -352,9 +352,22 @@ that is the provenance pass's kill check.
   to `.claude/r5-state-<bead>-completed.json`, or
   `r5-state-<bead>-<repo>-completed.json` for a bead's second gate in another
   repo; an archive is never overwritten.
+- **State writes.** Every write goes through `scripts/r5_state.py` (shim
+  `.claude/bin/r5-state.sh`): `init` creates the file, `write` replaces it
+  with a new version, both reading the new state on stdin; `path` prints the
+  file, as `r5-lock.sh state-path` does. Each write refuses unless the
+  repo's lock is held for the bead being written (or for its epic, with
+  `--lock-target`, under epic-executor) and the state names that bead;
+  `init` never overwrites, and `write` refuses a file that names another
+  bead or an `audit_trail` that does not begin with the one on disk.
+  Supervisors used to write it with jq, and on 2026-12-17 an intruding
+  session, gating another bead, created the file over the in-flight gate
+  whose lock it did not hold; the in-flight gate's appends then landed in
+  the intruder's file (opensrm-flni).
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
-  touches nothing live.
+  touches nothing live; the state writer by `test/test_r5_state.py`, in the
+  front door's CI.
 
 ### What a clean gate means
 
