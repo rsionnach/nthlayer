@@ -351,6 +351,30 @@ def test_a_repo_that_is_not_a_name_exits_1(root: Path, repo: str) -> None:
     assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
 
 
+@pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
+def test_path_refuses_a_repo_that_is_not_a_name(root: Path, repo: str) -> None:
+    # path's output is where a caller writes; it must never point outside .claude/.
+    r = _run(root, "path", "--repo", repo)
+    assert r.returncode == 1
+    assert r.stdout == ""
+
+
+@pytest.mark.parametrize("stdin", ["[]", "3", '"s"', "null"])
+@pytest.mark.parametrize("cmd", ["init", "write"])
+def test_a_new_state_that_is_not_an_object_is_unusable_not_a_crash(
+    root: Path, monkeypatch, cmd: str, stdin: str
+) -> None:
+    # In process: an uncaught traceback also exits 1, so only main's return
+    # value without an exception tells the handled path from a crash.
+    _lock(root)
+    before = json.dumps(_state())
+    if cmd == "write":
+        _path(root).write_text(before)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    assert rs.main(["--root", str(root), cmd, "--repo", REPO, "--target", MINE]) == 1
+    assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
+
+
 def test_no_root_exits_1(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("NTHLAYER_ECOSYSTEM_ROOT", raising=False)
     r = subprocess.run([sys.executable, str(SCRIPT), "path", "--repo", REPO],
