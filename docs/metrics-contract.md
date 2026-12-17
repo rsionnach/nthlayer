@@ -58,8 +58,10 @@ reader treats a missing series as no data and a wrong one as an answer:
 
 - the objective is not a success percentage in `[50, 100)` (srm/v1 keeps a
   latency bound or an error_rate maximum in `target`, opensrm-t13c);
-- a latency SLO declares no `threshold_ms` and has no queries of its own
-  (v2 reads the bound from the objective, opensrm-8jpp).
+- a latency SLO declares no `threshold_ms` and has no queries of its own.
+  A v2 OpenSLO SLO declares its bound with the
+  `opensrm.nthlayer.io/latency-threshold` annotation, read since
+  nthlayer-common 5.23.0 and nthlayer-generate 5.0.4 (opensrm-8jpp).
 
 A legacy `indicators[].threshold_ms` counts as a declared bound since
 nthlayer-common 5.12.1 (opensrm-s7b1), so those latency SLOs get a budget.
