@@ -79,7 +79,31 @@ for node in tree.body:
         break
 PY
 )"
-GRAFANA_PORT="$(awk '/^  grafana:/{g=1; next} g && /^  [a-z]/{exit} g && /- "[0-9]+:[0-9]+"/{gsub(/[" -]/, ""); split($0, a, ":"); print a[1]; exit}' "$TEST_DIR/docker-compose.yml")"
+# The host side of the grafana service's port mapping, "HOST:3000". HOST may
+# be compose interpolation, "${VAR:-DEFAULT}" (the variable lets tests run a
+# second Grafana beside the demo, opensrm-ama5); the demo sets no such
+# variable, so compose publishes DEFAULT, and that is the expectation.
+GRAFANA_PORT="$(python3 - "$TEST_DIR/docker-compose.yml" <<'PY'
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+start = lines.index("  grafana:")
+in_ports = False
+for line in lines[start + 1:]:
+    if line.startswith("  ") and not line.startswith("   "):
+        break  # the next service
+    stripped = line.strip()
+    if stripped == "ports:":
+        in_ports = True
+        continue
+    if in_ports and stripped.startswith("- "):
+        host = stripped[2:].strip().strip('"').rsplit(":", 1)[0]
+        if host.startswith("${") and host.endswith("}") and ":-" in host:
+            host = host[2:-1].split(":-", 1)[1]
+        if host.isdigit():
+            print(host)
+        break
+PY
+)"
 [[ -n "$BENCH_SCRIPT" && -n "$BUDGET_SERIES" && -n "$GRAFANA_PORT" ]] \
     || { echo "FAIL: could not read an expectation (bench='$BENCH_SCRIPT' series='$BUDGET_SERIES' port='$GRAFANA_PORT')" >&2; exit 1; }
 
