@@ -48,6 +48,8 @@ case "$sub" in
     *) key="$sub" ;;
 esac
 echo "$key" >> "$STUB_LOG"
+# Each call's argv too, one line per call, for the option checks.
+printf '%s\n' "$*" >> "$STUB_LOG.argv"
 # STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
 n="$(grep -cxF -- "$key" "$STUB_LOG")"
 for f in ${STUB_FAIL:-}; do
@@ -64,8 +66,12 @@ case "$sub" in
         echo "ASSESSMENT_ID=a-$key"; echo "ASSESSMENT_CREATED_AT=2026-12-08T00:00:00Z"
         echo "ASSESSMENT_SERVICE=" ;;
     wait-case)
+        # STUB_CASE_EMPTY: the wait succeeds but names no case.
+        [[ -n "${STUB_CASE_EMPTY:-}" ]] && exit 0
         echo "CASE_ID=c-1"; echo "CASE_PRIORITY=P1"
-        echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-triage" ;;
+        echo "CASE_CREATED_AT=2026-12-08T00:00:00Z"; echo "CASE_UNDERLYING_VERDICT=v-breach" ;;
+    wait-retrospective)
+        echo "RETRO_ID=retro-csn-1"; echo "RETRO_CLOSED_BY=quiet" ;;
 esac
 exit 0
 SH
@@ -123,14 +129,36 @@ SH
 run_case() {
     local name="$1" want="$2"; shift 2
     : > "$WORK/stub.log"
+    : > "$WORK/stub.log.argv"
     local rc=0
     env STUB_LOG="$WORK/stub.log" "$@" bash "$WORK/harness.sh" >"$WORK/$name.out" 2>&1 || rc=$?
     ran="$(tr '\n' ' ' < "$WORK/stub.log")"
+    cp "$WORK/stub.log.argv" "$WORK/$name.argv"
     if [[ $rc -eq $want ]]; then
         pass "$name: exit $rc"
     else
         fail "$name: exit $rc, want $want (steps: $ran); output in the case log below"
         tail -n 15 "$WORK/$name.out" >&2
+    fi
+}
+
+# assert_argv <name> <subcommand> <option...>: some call of the bench
+# subcommand carried every option given, each as its own argv words.
+assert_argv() {
+    local name="$1" sub="$2"; shift 2
+    local line opt hit=no
+    while IFS= read -r line; do
+        [[ " $line " == *" $sub "* ]] || continue
+        hit=yes
+        for opt in "$@"; do
+            [[ " $line " == *" $opt "* ]] || { hit=no; break; }
+        done
+        [[ $hit == yes ]] && break
+    done < "$WORK/stub.log.argv"
+    if [[ $hit == yes ]]; then
+        pass "$name: $sub called with $*"
+    else
+        fail "$name: no $sub call with $* (calls: $(tr '\n' '|' < "$WORK/stub.log.argv"))"
     fi
 }
 
@@ -159,7 +187,18 @@ assert_calls() {
 echo "=== Every step succeeds: exit 0 ==="
 run_case all-ok 0
 assert_ran all-ok gate yes
-assert_ran all-ok retrospective yes
+assert_ran all-ok wait-retrospective yes
+# Step 6 waits for the operator to resolve the case the triage opened, then
+# for the retrospective learn writes once the chain is quiet [opensrm-478h].
+assert_calls all-ok case 2
+assert_argv all-ok wait-case --where id=c-1 --where state=resolved
+# Each wait is bound to this run: step 5 takes a pending case (an earlier
+# run's is resolved), and the retrospective is the one of the snapshot the
+# case is anchored on (a trigger: respond anchors it on the first breach
+# verdict), not the newest in core.
+assert_argv all-ok wait-case --service fraud-detect --where state=pending
+assert_argv all-ok correlation_snapshot --contains data.parent_ids=v-breach
+assert_argv all-ok wait-retrospective --snapshot-id a-correlation_snapshot --closed-by quiet
 
 echo
 echo "=== A step later steps need fails: exit 1 at once ==="
@@ -178,9 +217,24 @@ run_case no-portfolio-baseline 1 "STUB_FAIL=portfolio_status#1"
 assert_ran no-portfolio-baseline gate yes
 run_case no-portfolio-post 1 "STUB_FAIL=portfolio_status#2"
 run_case no-case 1 STUB_FAIL=case
+assert_ran no-case wait-retrospective no
 assert_ran no-case gate yes
-run_case no-learn 1 "STUB_FAIL=retrospective calibration_signal"
-assert_ran no-learn gate yes
+run_case case-not-resolved 1 "STUB_FAIL=case#2"
+assert_ran case-not-resolved wait-retrospective no
+assert_ran case-not-resolved gate yes
+run_case case-without-id 1 STUB_CASE_EMPTY=1
+assert_calls case-without-id case 1
+assert_ran case-without-id wait-retrospective no
+assert_ran case-without-id gate yes
+run_case bad-resolve-wait 1 CASE_RESOLVE_WAIT=10m
+assert_calls bad-resolve-wait case 1
+assert_ran bad-resolve-wait gate yes
+run_case no-snapshot-of-case 1 "STUB_FAIL=correlation_snapshot#2"
+assert_ran no-snapshot-of-case wait-retrospective no
+assert_ran no-snapshot-of-case gate yes
+run_case no-retrospective 1 STUB_FAIL=wait-retrospective
+assert_ran no-retrospective calibration_signal no
+assert_ran no-retrospective gate yes
 run_case no-slo-anchor 1 STUB_FAIL=slo_status
 assert_ran no-slo-anchor gate yes
 run_case no-gate-anchor 1 STUB_FAIL=deploy_gate
@@ -197,11 +251,31 @@ run_case gate-exit0-no-json 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=none
 run_case gate-exit-decision-disagree 1 STUB_GATE_EXIT=0 STUB_GATE_DECISION=BLOCKED
 
 echo
-echo "=== Designed fallbacks and gate verdicts are not failures: exit 0 ==="
-run_case learn-fallback 0 STUB_FAIL=retrospective
-assert_ran learn-fallback calibration_signal yes
+echo "=== Gate verdicts are not failures: exit 0 ==="
 run_case gate-approved 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=APPROVED
 run_case gate-warning 0 STUB_GATE_EXIT=0 STUB_GATE_DECISION=WARNING
+
+echo
+echo "=== demo start gives learn a quiet period step 6 can wait out ==="
+# cmd_start runs serve_workers. Learn writes the retrospective once the
+# chain has been quiet for --retrospective-quiet-minutes (workers' default
+# is 10), so the value passed must be RETRO_QUIET_MINUTES, the one step 6's
+# retrospective wait is computed from, and that wait (the --timeout the
+# all-ok case passed) must outlast it [opensrm-478h].
+serve_argv="$(bash -c 'source "$1"; RUN_WORKERS="printf %s\n"; serve_workers' _ "$FRONTDOOR/demo/demo.sh" 2>/dev/null)"
+quiet="$(bash -c 'source "$1"; echo "$RETRO_QUIET_MINUTES"' _ "$FRONTDOOR/demo/demo.sh" 2>/dev/null)"
+passed="$(awk 'prev == "--retrospective-quiet-minutes" { print; exit } { prev = $0 }' <<<"$serve_argv")"
+if [[ -n "$quiet" && "$passed" == "$quiet" ]]; then
+    pass "serve_workers passes --retrospective-quiet-minutes $passed"
+else
+    fail "serve_workers passes --retrospective-quiet-minutes '${passed:-<absent>}', want RETRO_QUIET_MINUTES '${quiet:-<unset>}'"
+fi
+retro_timeout="$(awk '/ wait-retrospective / { for (i = 1; i < NF; i++) if ($i == "--timeout") print $(i + 1) }' "$WORK/all-ok.argv")"
+if [[ "$quiet" =~ ^[0-9]+$ && "$retro_timeout" =~ ^[0-9]+$ ]] && (( retro_timeout > quiet * 60 )); then
+    pass "step 6 waits ${retro_timeout}s for a retrospective after a ${quiet}-minute quiet period"
+else
+    fail "step 6 waits '${retro_timeout:-<none>}'s for a retrospective, not past the ${quiet:-?}-minute quiet period"
+fi
 
 echo
 echo "=== demo-output/ (logs, pids, three-tier.db) is not committed ==="

@@ -38,6 +38,11 @@ PROMETHEUS_URL="http://localhost:9090"
 # The host port test/docker-compose.yml publishes for its grafana service.
 GRAFANA_PORT=3000
 GRAFANA_URL="http://localhost:${GRAFANA_PORT}"
+# learn writes an incident's retrospective once no case is open on it and
+# nothing has joined its chain for this long (workers'
+# --retrospective-quiet-minutes, default 10). Short, so it lands during the
+# scenario after the presenter resolves the case [opensrm-478h].
+RETRO_QUIET_MINUTES=1
 SPECS_DIR="$DEMO_DIR/specs"
 
 # Three-tier process directories (v1.5)
@@ -251,6 +256,23 @@ wait_generated_rules_loaded() {
 start_docker_stack() {
     NTHLAYER_GENERATED_RULES_DIR="$GENERATED_RULES_DIR" \
         docker compose -f "$TEST_DIR/docker-compose.yml" up -d "$@"
+}
+
+# The workers process cmd_start runs. A function so
+# test/test_demo_scenario_exit.sh can check the quiet period it passes
+# against the window step 6 waits for the retrospective [opensrm-478h].
+serve_workers() {
+    $RUN_WORKERS nthlayer-workers serve \
+        --core-url "$CORE_URL" \
+        --instance-id "demo" \
+        --prometheus-url "$PROMETHEUS_URL" \
+        --collect-interval 10 \
+        --measure-interval 10 \
+        --correlate-interval 10 \
+        --respond-interval 10 \
+        --retrospective-interval 15 \
+        --retrospective-quiet-minutes "$RETRO_QUIET_MINUTES" \
+        --outcome-interval 30
 }
 
 # Poll Grafana's /api/health for up to GRAFANA_WAIT seconds (default 30).
@@ -547,17 +569,7 @@ cmd_start() {
     else
         info "LLM model: ${NTHLAYER_MODEL:-default}"
     fi
-    $RUN_WORKERS nthlayer-workers serve \
-        --core-url "$CORE_URL" \
-        --instance-id "demo" \
-        --prometheus-url "$PROMETHEUS_URL" \
-        --collect-interval 10 \
-        --measure-interval 10 \
-        --correlate-interval 10 \
-        --respond-interval 10 \
-        --retrospective-interval 15 \
-        --outcome-interval 30 \
-        >> "$OUTPUT_DIR/workers.log" 2>&1 &
+    serve_workers >> "$OUTPUT_DIR/workers.log" 2>&1 &
     echo $! > "$WORKERS_PID_FILE"
     success "workers PID $(cat "$WORKERS_PID_FILE")"
 
@@ -833,8 +845,10 @@ cmd_scenario() {
 
     # Case (operator queue entry) — created eagerly by respond at incident open
     local case_out
+    # Pending only: a case an earlier scenario run left resolved in the same
+    # core is not this run's, and step 6 waits on this one [opensrm-478h].
     case_out=$($RUN_BENCH python "$ASSERTIONS" wait-case \
-        --service fraud-detect --core-url "$CORE_URL" \
+        --service fraud-detect --where state=pending --core-url "$CORE_URL" \
         --timeout 30 --interval 1) \
         || step_failed "step 6: no case visible in 30s"
     if [[ -n "$case_out" ]]; then
@@ -843,30 +857,63 @@ cmd_scenario() {
     fi
 
     # Wait for scenario-runner to finish — its Recovery phase resets the
-    # fake-services so learn's retrospective lands while the breach has
-    # closed (matches the legacy demo's narrative). A non-zero exit means a
-    # phase did not run as scripted: the demo continues, but fails at the end.
+    # fake-services. A non-zero exit means a phase did not run as scripted:
+    # the demo continues, but fails at the end.
     clog "$C_LEARN" "learn" "waiting for scenario recovery phase..."
     local runner_rc=0
     wait $SCENARIO_PID 2>/dev/null || runner_rc=$?
     [[ $runner_rc -eq 0 ]] \
         || step_failed "step 6: scenario-runner exited $runner_rc; see $OUTPUT_DIR/scenario-runner.log"
 
-    clog "$C_LEARN" "learn" "waiting for retrospective from learn worker..."
-    local retro_out
-    if retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind retrospective \
-        --core-url "$CORE_URL" --timeout 60 --interval 2 2>/dev/null); then
-        eval "$retro_out"
-        clog "$C_LEARN" "learn" "retrospective: $ASSESSMENT_ID — loop closed"
-    else
-        clog "$C_LEARN" "learn" "no retrospective in 60s — falling back to calibration_signal"
-        retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind calibration_signal \
-            --core-url "$CORE_URL" --timeout 30 --interval 2 2>/dev/null) \
-            || step_failed "step 6: no retrospective in 60s nor calibration_signal in 30s"
-        if [[ -n "$retro_out" ]]; then
-            eval "$retro_out"
-            clog "$C_LEARN" "learn" "calibration_signal: $ASSESSMENT_ID"
+    # learn writes the retrospective only once no case is open on the
+    # incident and its chain has gone quiet (workers' retrospective_closure),
+    # so the operator closes the loop: in nthlayer-bench (`demo.sh demo`),
+    # the case's x rejects respond's proposal, recording an override, and
+    # resolves the case (opensrm-5rjv). Nothing here resolves it for them
+    # [opensrm-478h, Rob 2026-12-17].
+    if [[ -n "${CASE_ID:-}" ]]; then
+        local resolve_wait="${CASE_RESOLVE_WAIT:-600}"
+        case "$resolve_wait" in
+            ''|*[!0-9]*)
+                step_failed "step 6: CASE_RESOLVE_WAIT must be a whole number of seconds, got '$resolve_wait'"
+                resolve_wait="" ;;
+        esac
+        if [[ -n "$resolve_wait" ]]; then
+            clog "$C_LEARN" "learn" "operator: in nthlayer-bench, open case $CASE_ID and press x to reject the proposal and resolve the case"
+            if $RUN_BENCH python "$ASSERTIONS" wait-case \
+                    --where "id=$CASE_ID" --where state=resolved \
+                    --core-url "$CORE_URL" --timeout "$((10#$resolve_wait))" --interval 2 \
+                    >/dev/null 2>&1; then
+                clog "$C_LEARN" "learn" "case $CASE_ID resolved"
+                # The retrospective of this case's incident: respond anchors
+                # the case on a trigger of the incident's snapshot (the first
+                # breach verdict), which is how learn ties them too.
+                local snap_of_case
+                if snap_of_case=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind correlation_snapshot \
+                        --contains "data.parent_ids=${CASE_UNDERLYING_VERDICT:-}" \
+                        --core-url "$CORE_URL" --timeout 10 --interval 1 2>/dev/null); then
+                    eval "$snap_of_case"
+                    local SNAPSHOT_ID="$ASSESSMENT_ID"
+                    clog "$C_LEARN" "learn" "waiting for the retrospective of $SNAPSHOT_ID from learn worker..."
+                    local retro_out
+                    if retro_out=$($RUN_BENCH python "$ASSERTIONS" wait-retrospective \
+                            --snapshot-id "$SNAPSHOT_ID" --closed-by quiet \
+                            --core-url "$CORE_URL" \
+                            --timeout "$(( RETRO_QUIET_MINUTES * 60 + 60 ))" --interval 2 2>/dev/null); then
+                        eval "$retro_out"
+                        clog "$C_LEARN" "learn" "retrospective: $RETRO_ID"
+                    else
+                        step_failed "step 6: no retrospective for $SNAPSHOT_ID $(( RETRO_QUIET_MINUTES * 60 + 60 ))s after the case was resolved"
+                    fi
+                else
+                    step_failed "step 6: no correlation_snapshot has case $CASE_ID's verdict ${CASE_UNDERLYING_VERDICT:-<none>} among its triggers"
+                fi
+            else
+                step_failed "step 6: case $CASE_ID not resolved in ${resolve_wait}s"
+            fi
         fi
+    else
+        step_failed "step 6: no case to resolve, so no retrospective"
     fi
 
     # ── Step 7: Deployment Gate ─────────────────────────────
