@@ -6,8 +6,8 @@
 # generate-dashboard writes one dashboard per spec in the body of Grafana's
 # dashboard API (POST /api/dashboards/db: {dashboard, message, overwrite}),
 # which file provisioning cannot read, so start POSTs each file as written.
-# The real generate CLI (../nthlayer-generate) over the real demo/specs, and
-# a real Grafana at the image test/docker-compose.yml pins.
+# It runs the real generate CLI (../nthlayer-generate) over the real
+# demo/specs, and a real Grafana at the image test/docker-compose.yml pins.
 #
 #   1. generate_dashboards writes one non-empty file per demo spec, each a
 #      dashboard API body: a .dashboard object with a uid, and .overwrite.

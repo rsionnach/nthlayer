@@ -217,6 +217,7 @@ echo "Test 6b: the scrape-target check reads the real Prometheus's targets"
 # Polled: just after Test 6's /-/reload, Prometheus briefly reports no
 # active target at all (which the check rightly reads as not ready).
 otel_url="http://otel-collector:8889/metrics"
+# Sets down, which the failure message below reports.
 listed_otel() {
     down="$(down_scrape_targets)" \
         && grep -qxF "otel-collector $otel_url" <<<"$(awk '{print $1, $2}' <<<"$down")"

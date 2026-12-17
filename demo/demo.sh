@@ -83,8 +83,8 @@ GENERATED_RULES_DIR="$OUTPUT_DIR/rules"
 # ("name:type:port") on the host. Every target test/prometheus.yml scrapes is
 # one of these, and every fake service is scraped, which
 # test/test_demo_generate.sh checks against the real Prometheus: a job for
-# anything else would hold wait_scrape_targets_up down forever
-# [opensrm-adza].
+# anything else would never come up, and wait_scrape_targets_up would fail
+# every start [opensrm-adza].
 DEMO_STACK_SERVICES=(prometheus alertmanager otel-collector grafana)
 DEMO_FAKE_SERVICES=(
     "fraud-detect:ai-gate:8001"
@@ -603,7 +603,7 @@ cmd_start() {
 
     # 2. Recording rules from nthlayer-generate, written before Prometheus
     #    starts so its bind mount finds them [opensrm-oj7a].
-    header "Generating Recording Rules (nthlayer-generate)"
+    header "Generating Recording Rules and Dashboards (nthlayer-generate)"
     generate_rules || exit 1
     success "nthlayer-generate wrote rules for $(ls "$GENERATED_RULES_DIR" | wc -l | tr -d ' ') spec(s) to $GENERATED_RULES_DIR"
     generate_dashboards || exit 1
