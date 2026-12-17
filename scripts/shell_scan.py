@@ -25,7 +25,7 @@ What it reads, from bash(1):
   names and paths, never to decoded control characters.
 - COMMENTS: an unquoted ``#`` at the start of a word runs to the line's end.
 - REDIRECTION: an operator is a run of ``<``, ``>``, ``&`` and ``|`` that
-  starts with ``<`` or ``>``, an ``Op``, followed by its target word. A file
+  starts with ``<``, ``>`` or ``&>``, an ``Op``, followed by its target word. A file
   descriptor number or ``{name}`` written against it belongs to it.
 - Command Substitution: the body of ``$(...)`` or ``...`` (backquotes),
   quoted or not, is a command line of its own (``scan``'s second result),
@@ -292,13 +292,15 @@ def scan(text: str, strict: bool = True) -> tuple[list[list[str]], list[str]]:
                 j = n
             subs.append(text[i + 1:j])
             in_word, quoted_word, i = True, True, j + 1
-        elif c in "<>":
-            # &> and |& need no case of their own: the & or | before them
-            # ends the command, and the redirection starts the next one.
-            # A file-descriptor number or {name} written against the
-            # operator (2>, {fd}>) belongs to it, not to the arguments.
+        elif c in "<>" or text.startswith("&>", i):
+            # &> and &>> redirect both streams (bash(1), REDIRECTION): one
+            # operator, and the words after its target are still this
+            # command's. Any other & ends the command; |& is a pipe.
+            # A file-descriptor number or {name} written against < or >
+            # (2>, {fd}>) belongs to the operator, not to the arguments;
+            # before &> it is a word (2&>x runs 2 with &>x).
             fd = "".join(word)
-            if in_word and not quoted_word and (
+            if c != "&" and in_word and not quoted_word and (
                     fd.isdigit() or (fd.startswith("{") and fd.endswith("}"))):
                 word, in_word = [], False
             end_word()

@@ -82,6 +82,13 @@ def test_redirection_operators_are_ops_with_their_fd_dropped():
     assert [type(w) is ss.Op for w in cmd] == [False] + [True, False] * 6
 
 
+def test_a_both_streams_redirection_is_one_operator_inside_the_command():
+    assert words("c a &>x b &>>y d") == \
+        [["c", "a", ss.Op("&>"), "x", "b", ss.Op("&>>"), "y", "d"]]
+    assert words("c 2&>x") == [["c", "2", ss.Op("&>"), "x"]]
+    assert words("a & b && c |& d") == [["a"], ["b"], ["c"], ["d"]]
+
+
 def test_a_quoted_or_spaced_number_is_a_word_not_an_fd():
     assert words('c "2">x 3 >y') == [["c", "2", ss.Op(">"), "x", "3", ss.Op(">"), "y"]]
     assert type(words('c "2">x')[0][1]) is str

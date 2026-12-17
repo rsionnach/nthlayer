@@ -689,3 +689,12 @@ def test_the_guard_reads_commands_with_the_shared_scanner() -> None:
 
     assert _hook(_bash("cat .claude/r5-active-nthlayer.json")) == 0
     assert sys.modules["shell_scan"] is shell_scan is merge_checks_scanner
+
+
+@pytest.mark.parametrize("command", ["cp x &>/dev/null .claude/r5-active-nthlayer.json",
+                                     "cp x &>>log .claude/r5-active-nthlayer.json"],
+                         ids=["both", "both-append"])
+def test_a_destination_after_a_both_streams_redirection_is_still_seen(command: str) -> None:
+    """bash(1), REDIRECTION: cp's destination after &>/dev/null is still cp's
+    last argument (correctness, opensrm-o930)."""
+    assert _hook(_bash(command)) == 2

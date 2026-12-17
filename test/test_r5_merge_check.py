@@ -863,6 +863,17 @@ def test_a_merge_in_a_quoted_substitution_is_seen(command):
     assert mc.merges_in(command) == [["5", "-R", "o/r"]]
 
 
+@pytest.mark.parametrize("operator", ["&>", "&>>", "&> ", "&>> "],
+                         ids=["both", "both-append", "both-spaced", "both-append-spaced"])
+def test_arguments_after_a_both_streams_redirection_are_still_the_merges(operator):
+    """bash(1), REDIRECTION: &>word and &>>word redirect stdout and stderr;
+    the words after the target are still gh's (correctness, opensrm-o930).
+    Read as a command separator, the --auto after it went unseen."""
+    args = mc.merges_in(f"gh pr merge 5 -R o/r --match-head-commit abc {operator}log --auto")
+    assert args == [["5", "-R", "o/r", "--match-head-commit", "abc", "--auto"]]
+    assert mc.binding_of(args[0]) == (True, "abc")
+
+
 def test_a_trailing_comment_is_not_arguments():
     """bash(1), COMMENTS: # at a word's start runs to the line's end."""
     assert mc.merges_in("gh pr merge 5 -R o/r # then tidy up") == [["5", "-R", "o/r"]]
