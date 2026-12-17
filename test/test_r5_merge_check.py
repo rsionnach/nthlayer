@@ -58,8 +58,11 @@ def view(files=("scripts/x.py",), subjects=("chore: fix it [opensrm-fx.1]",),
 
 
 def archive(root: Path, name: str, *, repo="nthlayer", state="CLEAN", tree=TREE,
-            bead="opensrm-fx.1") -> Path:
-    """An r5-state archive whose audit trail ends in verdict_recorded."""
+            bead="opensrm-fx.1", members=None, dropped=()) -> Path:
+    """An r5-state archive whose audit trail ends in verdict_recorded. With
+    ``members``, a grouped gate's (opensrm-thm6.3: batch_declared at
+    pre-flight, member_dropped per ``dropped`` bead, both before the verdict;
+    grouped-gate.md items 5 and 7)."""
     rec = {
         "supervisor": "r5-supervise", "version": 2, "target_bead": bead,
         "started_at": "2026-11-14T10:00:00+00:00", "passes": [], "advisory_passes": [],
@@ -68,6 +71,13 @@ def archive(root: Path, name: str, *, repo="nthlayer", state="CLEAN", tree=TREE,
         "audit_trail": [{"ts": "2026-11-14T10:30:00+00:00", "event": "verdict_recorded",
                          "state": state, "tree_sha": tree, "head_sha": HEAD}],
     }
+    if members is not None:
+        size = {"members": len(members), "changed_lines": 120, "excluded_paths": []}
+        rec["audit_trail"][:0] = [
+            {"ts": "2026-11-14T10:00:00+00:00", "event": "batch_declared",
+             "members": list(members), "batch_size": size},
+            *({"ts": "2026-11-14T10:20:00+00:00", "event": "member_dropped", "bead": b,
+               "reason": "held the batch back", "reverted_shas": ["e" * 40]} for b in dropped)]
     (root / ".claude").mkdir(exist_ok=True)
     path = root / ".claude" / name
     path.write_text(json.dumps(rec))
@@ -961,3 +971,151 @@ def test_the_bootstrap_still_exits_2_through_the_hook(tmp_path, stub, capsys):
     stub["view"] = view(files=(READER,))
     assert mc.hook(tmp_path, payload(f"gh pr merge 7 -R {REPO} --match-head-commit {HEAD}")) == 2
     assert "opensrm-pu5l" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------ grouped gate
+# opensrm-thm6.4, grouped-gate.md item 8: "one CLEAN archive for its head tree,
+# in its repository, covers every bead id in its commit subjects (members,
+# dropped members and the batch itself)". The batch archive is named for the
+# batch bead (item 1), and its record carries members and dropped (thm6.3).
+
+BATCH = "opensrm-fx"
+GROUPED = ("feat: first change [opensrm-fx.1]", "fix: second change [opensrm-fx.2]",
+           "r5(correctness): 1 finding \u00b7 opensrm-fx")
+
+
+def batch(root, name="r5-state-fx-completed.json", members=("opensrm-fx.1", "opensrm-fx.2"),
+          **kw) -> Path:
+    return archive(root, name, bead=BATCH, members=list(members), **kw)
+
+
+def test_one_batch_archive_covers_its_members_and_itself(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED)
+    batch(tmp_path)
+    out = mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "from batch opensrm-fx (r5-state-fx-completed.json)" in out
+    assert "opensrm-fx.1, opensrm-fx.2, opensrm-fx" in out
+
+
+def test_a_batch_is_found_when_no_subject_names_it(tmp_path, stub):
+    """A gate with no findings makes no r5 commit naming the batch: found by
+    scan, not by name."""
+    stub["view"] = view(subjects=GROUPED[:2])
+    batch(tmp_path, name="r5-state-anything-completed.json")
+    assert "from batch opensrm-fx" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_bead_outside_the_batch_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED + ("fix: stray [opensrm-zz.9]",))
+    batch(tmp_path)
+    with pytest.raises(mc.Refused, match=r"not gated for this tree: .*opensrm-zz\.9") as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "batch opensrm-fx does not cover opensrm-zz.9" in str(e.value)
+
+
+def test_a_dropped_member_s_revert_is_covered(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED + ('Revert "feat: third [opensrm-fx.3]"',))
+    batch(tmp_path, members=("opensrm-fx.1", "opensrm-fx.2", "opensrm-fx.3"),
+          dropped=("opensrm-fx.3",))
+    assert "from batch opensrm-fx" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_of_two_batch_archives_the_clean_one_covers(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED)
+    batch(tmp_path, name="r5-state-fx-completed.json", state="ESCALATED")
+    batch(tmp_path, name="r5-state-fx-nthlayer-completed.json")
+    assert "(r5-state-fx-nthlayer-completed.json)" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_two_batch_archives_neither_clean_for_the_tree_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED)
+    batch(tmp_path, name="r5-state-fx-completed.json", state="ESCALATED")
+    batch(tmp_path, name="r5-state-fx-nthlayer-completed.json", tree="cd" * 20)
+    with pytest.raises(mc.Refused) as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    msg = str(e.value)
+    assert "r5-state-fx-completed.json: batch opensrm-fx: not_clean" in msg
+    assert "r5-state-fx-nthlayer-completed.json: batch opensrm-fx: tree_mismatch" in msg
+
+
+def test_a_batch_gated_in_another_repo_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED[:2])
+    batch(tmp_path, repo="nthlayer-common")
+    with pytest.raises(mc.Refused, match="batch opensrm-fx gated repo nthlayer-common, not nthlayer"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_batch_never_tops_up_per_bead_verdicts(tmp_path, stub):
+    """fx.1 gated alone, fx.2 in a batch without fx.1: neither covers the PR."""
+    stub["view"] = view(subjects=GROUPED[:2])
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    batch(tmp_path, members=("opensrm-fx.2", "opensrm-fx.3"))
+    with pytest.raises(mc.Refused, match=r"not gated for this tree: opensrm-fx\.2 "
+                                         r"\(gated: opensrm-fx\.1\)") as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "batch opensrm-fx does not cover opensrm-fx.1" in str(e.value)
+
+
+def test_a_batch_naming_none_of_the_beads_is_not_a_reason(tmp_path, stub):
+    archive(tmp_path, "r5-state-fx.1-completed.json", state="ESCALATED")
+    archive(tmp_path, "r5-state-yy-completed.json", bead="opensrm-yy",
+            members=["opensrm-yy.1", "opensrm-yy.2"])
+    with pytest.raises(mc.Refused) as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "opensrm-yy" not in str(e.value)
+
+
+def test_a_batch_main_refuses_names_the_bootstrap(tmp_path, stub):
+    """A batch record main's builder refuses (here a duplicate member) is
+    unreadable, so a PR changing the readers gets the hand-merge note."""
+    stub["view"] = view(files=("scripts/r5_record.py",), subjects=GROUPED[:2])
+    batch(tmp_path, members=("opensrm-fx.1", "opensrm-fx.1", "opensrm-fx.2"))
+    with pytest.raises(mc.Refused) as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "r5-state-fx-completed.json: batch record_refused: bad_batch_event" in str(e.value)
+    assert e.value.bootstrap == "changes"
+
+
+def test_an_unreadable_archive_does_not_stop_the_scan(tmp_path, stub):
+    """One corrupt archive anywhere in .claude/ must not crash the check for
+    every PR: the batch that covers this one still allows it."""
+    stub["view"] = view(subjects=GROUPED)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "r5-state-zz-completed.json").write_text("{not json")
+    batch(tmp_path)
+    assert "from batch opensrm-fx" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_refused_batch_naming_none_of_the_beads_is_ignored(tmp_path, stub):
+    """An unrelated broken batch adds no reason and no hand-merge note."""
+    stub["view"] = view(files=("scripts/r5_record.py",))
+    archive(tmp_path, "r5-state-yy-completed.json", bead="opensrm-yy",
+            members=["opensrm-yy.1", "opensrm-yy.1"])
+    with pytest.raises(mc.Refused) as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "opensrm-yy" not in str(e.value) and e.value.bootstrap is None
+
+
+def test_a_refused_batch_with_a_malformed_target_is_a_reason_not_a_crash(tmp_path, stub):
+    stub["view"] = view(subjects=GROUPED[:2])
+    path = batch(tmp_path, members=("opensrm-fx.1", "opensrm-fx.1"))
+    rec = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(rec, target_bead=[BATCH])))
+    with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("members", ["opensrm-fx.1", 5, {"opensrm-fx.1": 1}])
+def test_a_refused_batch_named_only_by_its_batch_bead_is_a_reason(tmp_path, stub, members):
+    """A PR whose subjects name only the batch (an r5 fix commit) still hears
+    why its batch's record was refused, and gets the hand-merge note, whatever
+    malformed value the declared members hold (a string, a non-iterable, a
+    mapping: thm6.3's builder refuses each)."""
+    stub["view"] = view(files=("scripts/r5_record.py",), subjects=GROUPED[2:])
+    path = batch(tmp_path)
+    rec = json.loads(path.read_text())
+    rec["audit_trail"][0]["members"] = members
+    path.write_text(json.dumps(rec))
+    with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused") as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert e.value.bootstrap == "changes"
