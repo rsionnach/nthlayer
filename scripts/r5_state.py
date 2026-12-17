@@ -146,7 +146,11 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(_dump(new))
-        if path.read_text() != before:
+        try:
+            now = path.read_text()
+        except FileNotFoundError:
+            raise Refused(f"{path} was removed while this write was checked") from None
+        if now != before:
             raise Refused(f"{path} changed while this write was checked; read it again")
         os.replace(tmp, path)
     except BaseException:

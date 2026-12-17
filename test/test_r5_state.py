@@ -20,6 +20,7 @@ Run: uv run --no-project --with pytest pytest -q test/test_r5_state.py
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -281,6 +282,24 @@ def test_a_wrong_lock_target_refuses(root: Path) -> None:
              stdin=json.dumps(_state(TASK)))
     assert r.returncode == 2
     assert not _path(root).exists()
+
+
+def test_write_refuses_when_the_file_is_removed_while_it_is_checked(root: Path, monkeypatch) -> None:
+    # Another session archives (removes) the state between validation and rename.
+    _lock(root)
+    _path(root).write_text(json.dumps(_state()))
+    real_dump = rs._dump
+
+    def dump_then_remove(state: dict) -> str:
+        _path(root).unlink()
+        return real_dump(state)
+
+    monkeypatch.setattr(rs, "_dump", dump_then_remove)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_state(events=2))))
+    code = rs.main(["--root", str(root), "write", "--repo", REPO, "--target", MINE])
+    assert code == 2
+    assert not _path(root).exists()
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
 
 
 # ---------------------------------------------------------- input errors
