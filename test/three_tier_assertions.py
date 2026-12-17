@@ -425,7 +425,10 @@ async def cmd_wait_assessment_kind(args: argparse.Namespace) -> None:
 async def cmd_wait_case(args: argparse.Namespace) -> None:
     async with CoreAPIClient(base_url=args.core_url) as client:
         async def fetch(c):
-            return await c.get_cases(service=args.service, limit=50)
+            # Core serves cases oldest first within a priority, so a page of
+            # 50 could end before this run's case once earlier runs' cases
+            # pile up; ask for core's cap (server.py LIMIT_CAP) [opensrm-gtdg].
+            return await c.get_cases(service=args.service, limit=1000)
 
         case = await _poll_rows(
             client,

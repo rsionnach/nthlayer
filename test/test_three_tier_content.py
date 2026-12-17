@@ -501,6 +501,26 @@ async def test_an_open_case_of_an_earlier_run_is_refused_and_this_runs_leased_ca
     assert _kv(capsys)["CASE_ID"] == "case-this-run"
 
 
+async def test_this_runs_case_is_found_behind_more_than_a_page_of_earlier_cases(core, shape, capsys):
+    """Core serves cases by priority, then oldest first (store.py), so with
+    earlier runs' cases piling up this run's comes last: the wait must still
+    reach it, past the 50 the case wait once asked for."""
+    for i in range(60):
+        await _post(core.create_case({
+            "id": f"case-earlier-{i:02d}", "kind": "incident",
+            "created_at": f"2026-11-27T09:{i:02d}:00+00:00",
+            "underlying_verdict": BREACH, "service": "fraud-detect", "priority": "P1",
+        }))
+    await _post(core.create_case({
+        "id": "case-this-run", "kind": "incident", "created_at": "2026-11-27T10:06:00+00:00",
+        "underlying_verdict": BREACH, "service": "fraud-detect", "priority": "P1",
+    }))
+
+    await tta.cmd_wait_case(_after(service="fraud-detect"))
+
+    assert _kv(capsys)["CASE_ID"] == "case-this-run"
+
+
 CREATED_AT_NOT_SHOWN = [None, 42, "", "not a time", "2026-11-27T10:05:00"]
 
 

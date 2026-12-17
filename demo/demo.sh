@@ -660,9 +660,9 @@ cmd_demo() {
 # baseline between runs: ./demo/demo.sh teardown && ./demo/demo.sh start
 # (no Prometheus volume is mounted, so docker compose down wipes the
 # TSDB).
-# Core's rows are not the problem: from step 2 on, every wait takes only
-# rows created since that run began (RUN_STARTED), so a second run never
-# reads the first run's breach, snapshot, triage or case [opensrm-gtdg].
+# Core's rows are not the problem: the waits for a run's own rows (breach,
+# snapshot, triage, case, deploy_gate) take only rows created since it began
+# (RUN_STARTED), so a second run never reads the first run's [opensrm-gtdg].
 
 cmd_scenario() {
     header "NthLayer Demo — Running Scenario"
@@ -772,9 +772,11 @@ cmd_scenario() {
 
     # ── Step 2: Trigger Incident ───────────────────────────
     header "Step 2: Triggering Incident"
-    # Every wait from here on takes only rows created since this run began,
-    # so a second run against one start never reads the first run's
-    # breach, snapshot, triage or case [opensrm-gtdg].
+    # The waits for this run's own rows (the breach, snapshot, triage, case
+    # and deploy_gate) take only rows created since it began, so a second run
+    # against one start never reads the first run's [opensrm-gtdg]. Steps 4
+    # and 8 read the latest periodic slo_status and portfolio_status, which
+    # are not any one run's.
     local RUN_STARTED
     RUN_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
     clog "$C_GENERATE" "generate" "scenario-runner driving fake-services through cascading-failure scenario"
@@ -986,7 +988,7 @@ cmd_scenario() {
     # store keeps the change demo-side without modifying workers.
     local gate_anchor
     gate_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind deploy_gate \
-        --service payment-api --core-url "$CORE_URL" \
+        --service payment-api --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 15 --interval 1 2>/dev/null) \
         || step_failed "step 7: the gate's deploy_gate assessment not in core after 15s"
     if [[ -n "$gate_anchor" ]]; then
