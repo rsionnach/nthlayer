@@ -47,13 +47,14 @@ BOUND = ["--match-head-commit", HEAD]
 
 
 def view(files=("scripts/x.py",), subjects=("chore: fix it [opensrm-fx.1]",),
-         branch="fx-branch", changed=None, head=HEAD) -> dict:
+         branch="fx-branch", changed=None, head=HEAD, bodies=None) -> dict:
     """gh pr view's JSON for the fields the script asks for."""
+    bodies = bodies or [""] * len(subjects)
     return {"headRefOid": head, "headRefName": branch,
             "files": [{"path": f, "additions": 1, "deletions": 0} for f in files],
             "changedFiles": len(files) if changed is None else changed,
-            "commits": [{"oid": "d" * 40, "messageHeadline": s, "messageBody": ""}
-                        for s in subjects]}
+            "commits": [{"oid": "d" * 40, "messageHeadline": s, "messageBody": bodies[i]}
+                        for i, s in enumerate(subjects)]}
 
 
 def archive(root: Path, name: str, *, repo="nthlayer", state="CLEAN", tree=TREE,
@@ -217,6 +218,49 @@ def test_a_second_bead_gated_for_another_tree_refuses(tmp_path, stub):
     message = str(caught.value)
     assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
     assert "r5-state-fx.2-completed.json: tree_mismatch" in message
+
+
+# GitHub's own split of a long subject, as gh pr view returned it for
+# nthlayer#204: the headline ends in "\u2026" and the body starts with "\u2026"
+# and the rest of the subject.
+CUT = ("b: a long subject that GitHub cut before its bead [opensrm-f\u2026",
+       "\u2026x.2]\n\nThe body proper.")
+
+
+def test_a_bead_in_a_cut_subject_is_still_required(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]), bodies=("", CUT[1]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    with pytest.raises(mc.Refused, match=r"not gated for this tree: opensrm-fx\.2"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_bead_in_a_cut_subject_is_covered_by_its_own_verdict(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]), bodies=("", CUT[1]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2")
+    assert "opensrm-fx.2 (r5-state-fx.2-completed.json)" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_cut_subject_with_no_continuation_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    with pytest.raises(mc.Refused, match="cut by GitHub with no continuation"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_subject_of_rejoins_github_s_split_exactly():
+    """nthlayer#204's three cut commits, as gh returned them."""
+    pairs = [
+        ("chore: round 0's provenance mechanical checks, scripts/r5_provenance_\u2026",
+         "\u2026checks.py [opensrm-6kqs.5]",
+         "chore: round 0's provenance mechanical checks, scripts/r5_provenance_checks.py "
+         "[opensrm-6kqs.5]"),
+        ("chore: r5_record derives a preflight round from round0_completed [ope\u2026",
+         "\u2026nsrm-6kqs.5]\r\nbody",
+         "chore: r5_record derives a preflight round from round0_completed [opensrm-6kqs.5]"),
+    ]
+    for headline, body, whole in pairs:
+        assert mc.subject_of({"messageHeadline": headline, "messageBody": body}) == whole
 
 
 def test_a_covered_bead_s_other_archives_are_not_reasons(tmp_path, stub):

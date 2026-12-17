@@ -37,7 +37,9 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    - a release-please PR (head branch ``release-please--``) or a dependabot
      PR (``dependabot/``): neither carries a bead, and neither is gated.
 3. Otherwise the beads are the ``opensrm-<id>`` names in the commit subjects
-   (bodies cite other beads freely). None: refused.
+   (bodies cite other beads freely). A subject GitHub cut with "\u2026" is
+   rejoined with the rest it puts at the start of the body (``subject_of``).
+   None: refused.
 4. Each bead's archive is ``<root>/.claude/r5-state-<id>-completed.json`` or
    ``r5-state-<id>-<name>-completed.json`` (r5-supervise's Final step 3a;
    ``<id>`` with or without its dots as hyphens). An archive counts only if
@@ -405,9 +407,24 @@ def pr_facts(repo: str, number: str) -> dict:
         return {"head": data["headRefOid"], "branch": data["headRefName"],
                 "files": [f["path"] for f in data["files"]],
                 "changed": int(data["changedFiles"]),
-                "subjects": [c["messageHeadline"] for c in data["commits"]]}
+                "subjects": [subject_of(c) for c in data["commits"]]}
     except (ValueError, KeyError, TypeError) as exc:
         raise GhError(f"gh pr view {number}: unreadable output ({exc})") from exc
+
+
+def subject_of(commit: dict) -> str:
+    """A commit's whole subject. GitHub cuts a long ``messageHeadline`` with
+    "\u2026" and starts ``messageBody`` with "\u2026" and the rest of the
+    subject; the two are joined, or a bead id at the end of a long subject
+    would never be required (opensrm-thm6.2, edge-cases). A cut headline whose
+    rest is not in the body cannot be read, and is an error, never a guess."""
+    headline = commit["messageHeadline"]
+    if not headline.endswith("\u2026"):
+        return headline
+    rest = (commit.get("messageBody") or "").split("\n", 1)[0]
+    if not rest.startswith("\u2026"):
+        raise ValueError(f"commit subject cut by GitHub with no continuation: {headline!r}")
+    return headline[:-1] + rest[1:].rstrip("\r")
 
 
 def exemption(facts: dict) -> str | None:
