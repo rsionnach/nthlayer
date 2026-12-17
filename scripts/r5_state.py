@@ -54,8 +54,9 @@ not seen: the hook stops the literal mistake, not a determined writer. A
 command that names a state file and cannot be parsed is refused. The owner
 removes a stale or foreign state by hand. ``hook`` exits 2 to refuse and 0
 otherwise, an unreadable payload included unless it names a state file; it
-imports ``without_heredocs`` from the sibling ``r5_merge_check.py``, only
-when a payload names a state file, so ``init`` and ``write`` never load it.
+reads the command with the shared scanner, the sibling ``shell_scan.py``
+(opensrm-o930), which the merge hook reads with too. It imports it only when
+a payload names a state file, so ``init`` and ``write`` never load it.
 """
 from __future__ import annotations
 
@@ -196,13 +197,9 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
 STATE_GLOB = "r5-active-*.json"
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
                "NotebookEdit": "notebook_path"}
-# A command line is scanned into words, redirection operators and command
-# boundaries (bash(1), SHELL GRAMMAR and REDIRECTION). Quoted text is a word,
-# never an operator. The bodies of "$(...)" and `...` substitutions are
-# scanned as command lines of their own; an unquoted $( ... ) needs no case,
-# since its parentheses are command boundaries already.
-_SEPARATOR_CHARS = frozenset(";&|()")
-_REDIRECT_CHARS = frozenset("<>&|")
+# A command line is read by the shared scanner, shell_scan.py (opensrm-o930):
+# simple commands of words and redirection operators, substitution bodies
+# included.
 _ANY_ARG = frozenset({"rm", "unlink", "truncate", "shred", "tee", "mv"})
 _LAST_ARG = frozenset({"cp", "install", "ln"})
 # Commands that run the command after them, each with the options that take
@@ -223,11 +220,6 @@ _WRAPPERS = {
 _VALUE_LETTERS = {"sed": "efl", "perl": "eEMmIxdDCF"}
 # The value letters whose value is the script (sed -e -f; perl -e -E).
 _SCRIPT_LETTERS = {"sed": "ef", "perl": "eE"}
-_MAX_DEPTH = 8
-
-
-class _Op(str):
-    """A redirection operator, kept apart from a word that spells the same."""
 
 
 def _is_state(word: str) -> bool:
@@ -236,135 +228,6 @@ def _is_state(word: str) -> bool:
     name = Path(word).name  # Path drops a trailing "/"
     return fnmatch.fnmatch(name, STATE_GLOB) or (
         "r5-active-" in name and any(ch in name for ch in "*?["))
-
-
-def _closing(text: str, i: int) -> int:
-    """The index just past the ")" closing the "$(" whose "(" is at i - 1,
-    or past the end when it never closes: the double quote around it is then
-    unclosed too, and _scan refuses that."""
-    depth, quote = 1, None
-    while i < len(text):
-        c = text[i]
-        if quote:
-            if c == "\\" and quote == '"':
-                i += 1
-            elif c == quote:
-                quote = None
-        elif c in "'\"":
-            quote = c
-        elif c == "\\":
-            i += 1
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        i += 1
-    return len(text) + 1
-
-
-def _scan(text: str) -> tuple[list[list[str]], list[str]]:
-    """The simple commands of a command line, each a list of words and
-    redirection operators (_Op), and the bodies of its substitutions.
-    Raises ValueError for an unclosed quote or substitution."""
-    commands, current, subs = [], [], []
-    word, in_word, i, n = [], False, 0, len(text)
-    quoted_word = False  # the word holds quoted, escaped or substituted text
-
-    def end_word():
-        nonlocal word, in_word, quoted_word
-        if in_word:
-            current.append("".join(word))
-        word, in_word, quoted_word = [], False, False
-
-    def end_command():
-        nonlocal current
-        end_word()
-        if current:
-            commands.append(current)
-        current = []
-
-    while i < n:
-        c = text[i]
-        if c in " \t":
-            end_word()
-            i += 1
-        elif c == "\n":
-            end_command()
-            i += 1
-        elif c == "#" and not in_word:
-            # A comment runs to the end of the line (bash(1), COMMENTS).
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif c == "\\":
-            if i + 1 < n and text[i + 1] == "\n":
-                pass  # a line continuation: bash(1) removes it, joining the word
-            elif i + 1 < n:
-                word.append(text[i + 1])
-                in_word = quoted_word = True
-            i += 2
-        elif c == "'":
-            j = text.find("'", i + 1)
-            if j < 0:
-                raise ValueError("unclosed single quote")
-            word.append(text[i + 1:j])
-            in_word, quoted_word, i = True, True, j + 1
-        elif c == '"':
-            in_word, quoted_word, i = True, True, i + 1
-            while True:
-                if i >= n:
-                    raise ValueError("unclosed double quote")
-                d = text[i]
-                if d == '"':
-                    i += 1
-                    break
-                if d == "\\" and i + 1 < n:
-                    word.append(text[i + 1])
-                    i += 2
-                elif d == "$" and text.startswith("$(", i):
-                    j = _closing(text, i + 2)
-                    subs.append(text[i + 2:j - 1])
-                    i = j
-                elif d == "`":
-                    j = text.find("`", i + 1)
-                    if j < 0:
-                        raise ValueError("unclosed backquote")
-                    subs.append(text[i + 1:j])
-                    i = j + 1
-                else:
-                    word.append(d)
-                    i += 1
-        elif c == "`":
-            j = text.find("`", i + 1)
-            if j < 0:
-                raise ValueError("unclosed backquote")
-            subs.append(text[i + 1:j])
-            in_word, quoted_word, i = True, True, j + 1
-        elif c in "<>":
-            # &> and |& need no case of their own: the & or | before them
-            # ends the command, and the redirection starts the next one.
-            # A file-descriptor number or {name} written against the
-            # operator (2>, {fd}>) belongs to it, not to the arguments.
-            fd = "".join(word)
-            if in_word and not quoted_word and (
-                    fd.isdigit() or (fd.startswith("{") and fd.endswith("}"))):
-                word, in_word = [], False
-            end_word()
-            j = i
-            while j < n and text[j] in _REDIRECT_CHARS:
-                j += 1
-            current.append(_Op(text[i:j]))
-            i = j
-        elif c in _SEPARATOR_CHARS:
-            end_command()
-            while i < n and text[i] in _SEPARATOR_CHARS:
-                i += 1
-        else:
-            word.append(c)
-            in_word, i = True, i + 1
-    end_command()
-    return commands, subs
 
 
 def _edits_in_place(name: str, args: list[str]) -> bool:
@@ -408,11 +271,13 @@ def _edited_files(name: str, args: list[str]) -> list[str]:
 
 
 def _write_in(words: list[str]) -> str | None:
-    """Why this simple command writes a state file, or None."""
+    """Why this simple command (shell_scan's words and operators) writes a
+    state file, or None."""
+    from shell_scan import Op  # sibling script, on the path guard set
     args, i = [], 0
     while i < len(words):
         w = words[i]
-        if isinstance(w, _Op):
+        if isinstance(w, Op):
             target = words[i + 1] if i + 1 < len(words) else ""
             if ">" in w and _is_state(target):
                 return f"redirects to {target}"
@@ -449,23 +314,6 @@ def _write_in(words: list[str]) -> str | None:
     return None
 
 
-def _write_in_line(text: str, depth: int = 0) -> str | None:
-    """Why this command line writes a state file, or None. Raises ValueError
-    when it cannot be scanned."""
-    if depth > _MAX_DEPTH:
-        raise ValueError("substitutions nested too deep")
-    commands, subs = _scan(text)
-    for words in commands:
-        why = _write_in(words)
-        if why:
-            return why
-    for body in subs:
-        why = _write_in_line(body, depth + 1)
-        if why:
-            return why
-    return None
-
-
 def guard(payload: str) -> str | None:
     """Why this PreToolUse payload would write a state file, or None."""
     try:
@@ -487,9 +335,9 @@ def guard(payload: str) -> str | None:
         return None
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from r5_merge_check import without_heredocs  # sibling script
+        import shell_scan  # sibling script
 
-        why = _write_in_line(without_heredocs(command))
+        why = next((w for w in map(_write_in, shell_scan.commands_in(command)) if w), None)
     except ValueError as exc:
         return f"the command names a state file and cannot be parsed ({exc})"
     return f"the command {why}" if why else None

@@ -839,13 +839,46 @@ def test_an_escaped_or_quoted_angle_is_text_not_a_redirection(command, expected)
     assert mc.merges_in(command) == [expected]
 
 
-def test_an_angle_inside_ansi_c_quotes_is_text_and_the_merge_is_refused():
-    """$'a\\' > b' is one string in bash: its > is no redirection, so nothing
-    is stripped; shlex cannot read $'...', so the merge fails closed."""
+def test_an_angle_inside_ansi_c_quotes_is_text_and_the_merge_is_read():
+    """$'a\\' > b' is one string in bash (QUOTING, ANSI-C): its \\' is a quote
+    and its > is text. shlex could not read $'...', so the merge used to fail
+    closed; the shared scanner reads it (opensrm-o930)."""
     cmd = "gh pr merge 5 -R o/r --body $'a\\' > b'"
-    assert mc.without_redirections(cmd) == cmd
+    assert mc.merges_in(cmd) == [["5", "-R", "o/r", "--body", "a' > b"]]
+
+
+# ------------------------------------------------ shared scanner [o930]
+#
+# Each command below was read differently by the merge check's old shlex
+# tokenizer and r5_state's scanner; the shell_scan reading is bash(1)'s.
+
+
+@pytest.mark.parametrize("command", ['echo "$(gh pr merge 5 -R o/r)"',
+                                     'echo "`gh pr merge 5 -R o/r`"',
+                                     'x="a $(echo "$(gh pr merge 5 -R o/r)")"'],
+                         ids=["dollar-paren-in-quotes", "backticks-in-quotes", "nested"])
+def test_a_merge_in_a_quoted_substitution_is_seen(command):
+    """bash(1), Command Substitution: a quoted $(...) still runs its body.
+    shlex kept the quoted word whole, so this merge went unjudged."""
+    assert mc.merges_in(command) == [["5", "-R", "o/r"]]
+
+
+def test_a_trailing_comment_is_not_arguments():
+    """bash(1), COMMENTS: # at a word's start runs to the line's end."""
+    assert mc.merges_in("gh pr merge 5 -R o/r # then tidy up") == [["5", "-R", "o/r"]]
+    assert mc.merges_in("# gh pr merge 5 -R o/r") == []
+
+
+def test_a_hash_inside_a_word_is_an_argument():
+    assert mc.merges_in("gh pr merge 5 -R o/r --body a#b") == \
+        [["5", "-R", "o/r", "--body", "a#b"]]
+
+
+def test_an_unclosed_quote_holding_the_merge_words_is_still_refused():
+    """The text as written: an unclosed string that holds gh pr merge in a
+    row may be one the shell reads otherwise, so it is not judged allowed."""
     with pytest.raises(mc.Refused, match="cannot parse"):
-        mc.merges_in(cmd)
+        mc.merges_in('echo "gh pr merge 5 -R o/r')
 
 
 
