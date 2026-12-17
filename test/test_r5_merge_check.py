@@ -182,10 +182,54 @@ def test_an_epic_verdict_that_is_not_clean_refuses(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
-def test_any_bead_in_the_subjects_with_a_matching_verdict_allows(tmp_path, stub):
-    stub["view"] = view(subjects=("test: first [opensrm-fx.2]", "chore: then [opensrm-fx.1]"))
+# opensrm-thm6.2: until then the check allowed a PR on the FIRST bead with a
+# CLEAN verdict, so nthlayer#240 merged opensrm-xfxx's commit on opensrm-n2xc's
+# gate. Every bead in the subjects now needs its own verdict for the tree.
+TWO_BEADS = ("test: first [opensrm-fx.2]", "chore: then [opensrm-fx.1]")
+
+
+def test_one_gated_bead_does_not_vouch_for_another(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
     archive(tmp_path, "r5-state-fx.1-completed.json")
-    assert "opensrm-fx.1 verdict CLEAN" in mc.judge(tmp_path, REPO, "7", BOUND)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "opensrm-fx.2: no archive" in message
+
+
+def test_every_bead_gated_for_the_tree_allows(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2")
+    allowed = mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "for every bead in its commit subjects" in allowed
+    assert "opensrm-fx.2 (r5-state-fx.2-completed.json)" in allowed
+    assert "opensrm-fx.1 (r5-state-fx.1-completed.json)" in allowed
+
+
+def test_a_second_bead_gated_for_another_tree_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2", tree=OTHER_TREE)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "r5-state-fx.2-completed.json: tree_mismatch" in message
+
+
+def test_a_covered_bead_s_other_archives_are_not_reasons(tmp_path, stub):
+    """fx.1's plain archive is another repo's, its second is CLEAN here: fx.1 is
+    covered, so only fx.2's reason is named."""
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json", repo="nthlayer-common")
+    archive(tmp_path, "r5-state-fx.1-frontdoor-completed.json")
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "nthlayer-common" not in message
 
 
 def test_beads_come_from_subjects_only():
@@ -786,6 +830,20 @@ def test_a_pr_changing_the_reader_whose_record_main_refuses_names_the_bootstrap(
         mc.judge(tmp_path, REPO, "7", BOUND)
     assert caught.value.bootstrap == "changes"
     assert "record_refused" in str(caught.value) and "opensrm-pu5l" in str(caught.value)
+
+
+def test_a_covered_bead_s_unreadable_record_is_not_the_bootstrap(tmp_path, stub):
+    """fx.1's plain record is in a future format main refuses, but its second
+    archive is CLEAN for the tree: the refusal is fx.2's, which has no archive,
+    and the bootstrap note must not blame a record format."""
+    future_format_archive(tmp_path)
+    archive(tmp_path, "r5-state-fx.1-frontdoor-completed.json")
+    stub["view"] = view(files=(READER,), subjects=TWO_BEADS)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap is None
+    assert "opensrm-fx.2: no archive" in str(caught.value)
+    assert "record_refused" not in str(caught.value)
 
 
 def test_a_truncated_file_list_may_hide_the_reader(tmp_path, stub):

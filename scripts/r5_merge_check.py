@@ -56,9 +56,11 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    <head>`` with exactly that SHA, and no ``--auto`` (which merges whatever
    head the PR has later, unseen). Otherwise a push between this check and
    the merge would merge an unjudged tree.
-7. Allowed when one of the bead's archives (whose record names this bead)
-   passes ``r5_record.check`` for that tree. Otherwise refused, naming each
-   archive's reason.
+7. Allowed only when EVERY bead in the subjects has an archive (whose record
+   names that bead) that passes ``r5_record.check`` for that tree: one gated
+   bead never vouches for another's commits (opensrm-thm6.2). Otherwise
+   refused, naming the beads not gated for this tree and each of their
+   archives' reasons.
 8. ``r5_record`` here is main's, never the PR's. When main's builder refuses
    a record (``record_refused``) and the PR changes ``READERS`` (or may: its
    file list is truncated), the record
@@ -517,38 +519,54 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
                       f"--match-head-commit {head}"
                       + ("" if match is None else f" (got {match})"))
     name = repo.split("/", 1)[1]
+    # Every bead named in a subject must be covered by its own CLEAN verdict
+    # for this tree. One gated bead never vouches for another (opensrm-thm6.2:
+    # nthlayer#240 merged opensrm-xfxx's commit on opensrm-n2xc's verdict).
+    covered: dict[str, str] = {}
     reasons = []
-    unreadable = False  # main's builder refused a record of this bead
+    unreadable = False  # main's builder refused a record of a bead left uncovered
     for bead in beads:
         paths = archives_for(root, bead, name)
+        bead_reasons = []
+        bead_unreadable = False  # main's builder refused one of this bead's records
         if not paths:
-            reasons.append(f"{bead}: no archive (.claude/r5-state-{bead[8:]}-completed.json); "
-                           "gate it first")
+            bead_reasons.append(f"{bead}: no archive (.claude/r5-state-{bead[8:]}-completed.json); "
+                                "gate it first")
         for path in paths:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                reasons.append(f"{path.name}: unreadable ({exc})")
+                bead_reasons.append(f"{path.name}: unreadable ({exc})")
                 continue
             if isinstance(data, dict) and "audit_trail" in data and \
                     data.get("target_bead") != bead:
-                reasons.append(f"{path.name}: record of {data.get('target_bead')}, not {bead}")
+                bead_reasons.append(f"{path.name}: record of {data.get('target_bead')}, not {bead}")
                 continue
             try:
                 record_repo = r5_record.build(data).get("repo") if isinstance(data, dict) else None
             except r5_record.BuildRefused:
                 record_repo = None  # check() names the refusal below
             if record_repo is not None and record_repo != name:
-                reasons.append(f"{path.name}: gated repo {record_repo}, not {name}")
+                bead_reasons.append(f"{path.name}: gated repo {record_repo}, not {name}")
                 continue
             result = r5_record.check(data, tree)
             if result["ok"]:
-                return (f"{repo}#{number}: {bead} verdict CLEAN for tree {tree} "
-                        f"({path.name})")
-            reasons.append(f"{path.name}: {result['reason']}: {result['detail']}")
-            unreadable = unreadable or result["reason"] == "record_refused"
+                covered[bead] = path.name
+                break
+            bead_reasons.append(f"{path.name}: {result['reason']}: {result['detail']}")
+            bead_unreadable = bead_unreadable or result["reason"] == "record_refused"
+        if bead not in covered:
+            reasons += bead_reasons
+            unreadable = unreadable or bead_unreadable
+    if len(covered) == len(beads):
+        return (f"{repo}#{number}: verdict CLEAN for tree {tree} for every bead in its "
+                "commit subjects: "
+                + ", ".join(f"{bead} ({archive})" for bead, archive in covered.items()))
+    missing = [bead for bead in beads if bead not in covered]
     message = (f"{repo}#{number} (head {facts['head'][:12]}, tree {tree[:12]}): "
-               + "; ".join(reasons))
+               f"not gated for this tree: {', '.join(missing)}"
+               + (f" (gated: {', '.join(covered)})" if covered else "")
+               + ". " + "; ".join(reasons))
     change = reader_change(facts, name) if unreadable else None
     if change:
         # Still refused: a PR's own reader never judges it (Rob, 2026-12-01).
