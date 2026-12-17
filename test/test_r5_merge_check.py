@@ -874,6 +874,25 @@ def test_arguments_after_a_both_streams_redirection_are_still_the_merges(operato
     assert mc.binding_of(args[0]) == (True, "abc")
 
 
+@pytest.mark.parametrize("substitution", ["$(echo x)", "<(echo x)", ">(cat)", "$((1+2))",
+                                          "a$(echo x)b"],
+                         ids=["command", "process-in", "process-out", "arithmetic", "mid-word"])
+def test_arguments_after_an_unquoted_substitution_are_still_the_merges(substitution):
+    """bash(1), Command and Process Substitution: the substitution is part of
+    its word, and the words after it are still gh's (edge cases, opensrm-o930):
+    f --body $(echo x) --auto runs f with [--body][x][--auto]."""
+    cmd = f"gh pr merge 5 -R o/r --match-head-commit abc --body {substitution} --auto"
+    (args,) = mc.merges_in(cmd)
+    assert args[-1] == "--auto"
+    assert mc.binding_of(args) == (True, "abc")
+
+
+def test_a_hash_right_after_a_substitution_is_no_comment():
+    """bash(1): $(true)# is one word, '#'; the next command still runs."""
+    assert mc.merges_in("echo $(true)#; gh pr merge 5 -R o/r --auto") == \
+        [["5", "-R", "o/r", "--auto"]]
+
+
 def test_a_trailing_comment_is_not_arguments():
     """bash(1), COMMENTS: # at a word's start runs to the line's end."""
     assert mc.merges_in("gh pr merge 5 -R o/r # then tidy up") == [["5", "-R", "o/r"]]

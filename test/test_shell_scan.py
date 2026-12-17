@@ -107,6 +107,17 @@ def test_substitution_bodies_are_commands_after_the_line_s_own():
     assert words('a "$(b c)" `d`; e') == [["a", "", ""], ["e"], ["b", "c"], ["d"]]
 
 
+def test_an_unquoted_substitution_stays_inside_its_word():
+    assert words("a $(b c) d$(e)f <(g) >(h)# i") == \
+        [["a", "", "df", "", "#", "i"], ["b", "c"], ["e"], ["g"], ["h"]]
+
+
+def test_an_unclosed_unquoted_substitution_is_refused():
+    with pytest.raises(ValueError, match="unclosed substitution"):
+        words("a $(b c")
+    assert ss.commands_in("a $(b c", strict=False) == [["a", ""], ["b", "c"]]
+
+
 def test_a_close_paren_inside_ansi_c_quotes_does_not_end_a_substitution():
     assert words("echo \"$(printf $'\\')')\"") == [["echo", ""], ["printf", "')"]]
 

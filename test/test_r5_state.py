@@ -698,3 +698,12 @@ def test_a_destination_after_a_both_streams_redirection_is_still_seen(command: s
     """bash(1), REDIRECTION: cp's destination after &>/dev/null is still cp's
     last argument (correctness, opensrm-o930)."""
     assert _hook(_bash(command)) == 2
+
+
+@pytest.mark.parametrize("command", ["tee $(echo x) .claude/r5-active-nthlayer.json",
+                                     "cp <(echo x) .claude/r5-active-nthlayer.json"],
+                         ids=["command-substitution", "process-substitution"])
+def test_a_target_after_an_unquoted_substitution_is_still_seen(command: str) -> None:
+    """bash(1): the substitution is one argument; the state file after it is
+    still tee's or cp's (edge cases, opensrm-o930)."""
+    assert _hook(_bash(command)) == 2

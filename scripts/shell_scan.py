@@ -27,10 +27,11 @@ What it reads, from bash(1):
 - REDIRECTION: an operator is a run of ``<``, ``>``, ``&`` and ``|`` that
   starts with ``<``, ``>`` or ``&>``, an ``Op``, followed by its target word. A file
   descriptor number or ``{name}`` written against it belongs to it.
-- Command Substitution: the body of ``$(...)`` or ``...`` (backquotes),
-  quoted or not, is a command line of its own (``scan``'s second result),
-  read to ``MAX_DEPTH`` levels. An unquoted ``$(`` needs no case: its
-  parentheses already end commands.
+- Command and Process Substitution: the body of ``$(...)``, ``...``
+  (backquotes), ``<(...)`` or ``>(...)``, quoted or not, is a command line
+  of its own (``scan``'s second result), read to ``MAX_DEPTH`` levels. The
+  substitution stands inside its word, adding no text to it: the words after
+  it are still the command's, and a ``#`` right after it is no comment.
 - Here Documents: a body is data, not commands, up to a line that is
   exactly its delimiter (``without_heredocs``).
 
@@ -251,6 +252,17 @@ def scan(text: str, strict: bool = True) -> tuple[list[list[str]], list[str]]:
             body, i = _ansi_c(text, i + 2, strict)
             word.append(body)
             in_word = quoted_word = True
+        elif c in "$<>" and text.startswith("(", i + 1):
+            # $(...) (and arithmetic $((...))), <(...) and >(...) are part of
+            # the word they stand in, quoted or not: its body is a command
+            # line of its own, and the word goes on after the ")" (bash(1),
+            # Command Substitution, Process Substitution).
+            j = _closing(text, i + 2)
+            if j > n:
+                unclosed("substitution")
+            subs.append(text[i + 2:j - 1])
+            in_word = quoted_word = True
+            i = min(j, n)
         elif c == "'":
             j = text.find("'", i + 1)
             if j < 0:
