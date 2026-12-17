@@ -20,9 +20,9 @@ them is wrong and should be fixed, not silently preferred.
 > **Pending change: grouped gates.** Decided 2026-12-17
 > ([`superpowers/decisions/grouped-gate.md`](superpowers/decisions/grouped-gate.md),
 > opensrm-thm6): several beads in one repo may be gated as one unit under a
-> batch bead. Not live until the merge check and the record take it
-> (opensrm-thm6.2 to .4) and `r5-supervise --batch` exists (opensrm-thm6.5);
-> until then every bead is gated on its own, as described below. See
+> batch bead. The merge check and the record take it (opensrm-thm6.2 to
+> .4); it is not live until `r5-supervise --batch` exists (opensrm-thm6.5),
+> and until then every bead is gated on its own, as described below. See
 > "Grouped gates" at the end.
 
 ## The roster (revised 2026-11-12)
@@ -220,7 +220,8 @@ named in the PR's commit subjects, each gated in the same repo, or against the
 must carry `--match-head-commit <the head judged>` and no `--auto`, so a push
 between the check and the merge cannot merge an unjudged tree. One gated
 bead never vouches for another: a PR whose subjects name two beads needs a
-CLEAN verdict for the head tree from each (opensrm-thm6.2). Doc-only PRs
+CLEAN verdict for the head tree from each (opensrm-thm6.2), or one grouped
+gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only PRs
 (`.md`, `.rst`, `.txt`), which skip R5, and release-please and dependabot PRs
 are exempt. A gate over several repos records no verdict: gate each repo on
 its own.
@@ -390,6 +391,9 @@ not change, and neither does anything above about what a gate runs.
   (`member_dropped`) and returns to ready.
 - **Close and merge**: every member and the batch bead close together on the
   batch's verdict. The merge check allows the PR only when one CLEAN archive
-  for its head tree covers every bead id in its commit subjects.
+  for its head tree covers every bead id in its commit subjects: each is the
+  batch bead, a member or a dropped member (opensrm-thm6.4). It finds batch
+  archives by their `batch_declared` event, not by name, and never combines a
+  batch verdict with per-bead ones.
 - **A shared library and its consumer** are never in one batch: the shared
   side's batch is gated and released first.

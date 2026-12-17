@@ -60,9 +60,17 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    the merge would merge an unjudged tree.
 7. Allowed only when EVERY bead in the subjects has an archive (whose record
    names that bead) that passes ``r5_record.check`` for that tree: one gated
-   bead never vouches for another's commits (opensrm-thm6.2). Otherwise
-   refused, naming the beads not gated for this tree and each of their
-   archives' reasons.
+   bead never vouches for another's commits (opensrm-thm6.2). Or, for a
+   grouped gate (opensrm-thm6.4; ``docs/superpowers/decisions/grouped-gate.md``
+   item 8), when ONE archive whose record lists ``members`` covers them all:
+   every bead in the subjects is the batch bead, a member or a dropped member,
+   the record names this repo, and it passes the check for that tree. Batch
+   archives are found by scanning every ``r5-state-*-completed.json`` for a
+   ``batch_declared`` event, since a gate with no findings makes no commit
+   that names its batch. A per-bead verdict and a batch verdict never combine.
+   Otherwise refused, naming the beads not gated for this tree, each of their
+   archives' reasons, and why each batch that names one of them does not
+   cover the PR.
 8. ``r5_record`` here is main's, never the PR's. When main's builder refuses
    a record (``record_refused``) and the PR changes ``READERS`` (or may: its
    file list is truncated), the record
@@ -479,6 +487,63 @@ def archives_for(root: Path, bead: str, repo_name: str) -> list[Path]:
     return out
 
 
+def batch_archives(root: Path) -> list[Path]:
+    """Every archive of a grouped gate: one whose audit trail holds a
+    ``batch_declared`` event (opensrm-thm6.3), whatever its name says."""
+    out = []
+    for path in sorted((root / ".claude").glob("r5-state-*-completed.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # not a batch anyone can read; a per-bead archive reports it
+        trail = data.get("audit_trail") if isinstance(data, dict) else None
+        if isinstance(trail, list) and any(
+                isinstance(e, dict) and e.get("event") == r5_record.BATCH_DECLARED for e in trail):
+            out.append(path)
+    return out
+
+
+def batch_cover(root: Path, beads: list, name: str, tree: str) -> tuple:
+    """(archive, batch bead) of the one grouped gate whose CLEAN verdict for
+    ``tree`` in repo ``name`` covers every bead, else (None, reasons,
+    unreadable) for the batches that name one of them (opensrm-thm6.4)."""
+    wanted = set(beads)
+    reasons: list[str] = []
+    unreadable = False
+    for path in batch_archives(root):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            built = r5_record.build(data)
+        except r5_record.BuildRefused as exc:
+            declared = [e for e in data["audit_trail"] if isinstance(e, dict)
+                        and e.get("event") == r5_record.BATCH_DECLARED]
+            listed = declared[0].get("members") if declared else None
+            named = {data.get("target_bead"),
+                     *(m for m in (listed if isinstance(listed, list) else ())
+                       if isinstance(m, str))}
+            if wanted & named:
+                reasons.append(f"{path.name}: batch record_refused: {exc}")
+                unreadable = True
+            continue
+        cover = {built["bead"], *(built.get("members") or ()),
+                 *(d["bead"] for d in built.get("dropped") or ())}
+        if not wanted & cover:
+            continue
+        batch = built["bead"]
+        if built["repo"] != name:
+            reasons.append(f"{path.name}: batch {batch} gated repo {built['repo']}, not {name}")
+            continue
+        outside = [b for b in beads if b not in cover]
+        if outside:
+            reasons.append(f"{path.name}: batch {batch} does not cover {', '.join(outside)}")
+            continue
+        result = r5_record.check(built, tree)
+        if result["ok"]:
+            return path, batch
+        reasons.append(f"{path.name}: batch {batch}: {result['reason']}: {result['detail']}")
+    return None, reasons, unreadable
+
+
 def reader_change(facts: dict, repo_name: str) -> str | None:
     """Whether the PR "changes" or "may change" (its file list is truncated)
     the front door's record readers, or None (opensrm-pu5l)."""
@@ -579,6 +644,16 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
         return (f"{repo}#{number}: verdict CLEAN for tree {tree} for every bead in its "
                 "commit subjects: "
                 + ", ".join(f"{bead} ({archive})" for bead, archive in covered.items()))
+    # A grouped gate: one batch verdict covers every bead or none of them
+    # (grouped-gate.md item 8); it never tops up per-bead verdicts.
+    found = batch_cover(root, beads, name, tree)
+    if found[0] is not None:
+        path, batch = found
+        return (f"{repo}#{number}: verdict CLEAN for tree {tree} from batch {batch} "
+                f"({path.name}), which covers every bead in its commit subjects: "
+                + ", ".join(beads))
+    reasons += found[1]
+    unreadable = unreadable or found[2]
     missing = [bead for bead in beads if bead not in covered]
     message = (f"{repo}#{number} (head {facts['head'][:12]}, tree {tree[:12]}): "
                f"not gated for this tree: {', '.join(missing)}"

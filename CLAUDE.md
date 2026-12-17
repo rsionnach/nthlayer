@@ -258,7 +258,9 @@ examples, generator-specific scripts.
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when
     every bead in its commit subjects has an archive for this repo (or an
     epic-executor run's `verdict.json`) whose verdict is CLEAN for the PR
-    head's tree (from `gh api`), and the merge is bound to that head
+    head's tree (from `gh api`), or one grouped gate's archive covers them all
+    as its batch bead, members and dropped members (opensrm-thm6.4), and the
+    merge is bound to that head
     (`--match-head-commit`, no `--auto`). Doc-only (`.md`, `.rst`,
     `.txt`), release-please and dependabot PRs are exempt. A merge it cannot
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
