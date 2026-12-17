@@ -93,8 +93,19 @@ Exit codes: 0 corpus written · 2 any one of these: a usage error, a record
 r5_baseline refuses (RecordError), or an input it cannot turn into an entry
 without guessing (CorpusError): a record with no diff_range, a reviewer report
 whose sha256 differs from its index, a KNOWN_ESCAPES key matching no corpus
-entry or whose lines are not in the tree the entry carries, or a git command
-that fails.
+entry or whose lines are not in the tree the entry carries, two KNOWN_ESCAPES
+keys matching one entry, a grouped gate in a build for corpus-v1, or a git
+command that fails.
+
+Grouped gates (opensrm-thm6.7; spec section 6 v1.20). A grouped record's target
+bead is its batch bead and its ``members`` are the beads gated together. Its
+entry is one entry, like any record's, and carries none of ``members``,
+``batch_size`` or ``dropped``: a reader takes them from the entry's
+``record``. An escape is traced to the bead whose change missed it, which in a
+grouped gate is a member, so KNOWN_ESCAPES is looked up under each member's key
+first, then the batch's. corpus-v1 is published and frozen, and holds no
+grouped gate: a build under ``--release-tag corpus-v1`` that would include one
+is refused, so grouped records enter corpus-v2 and later only.
 """
 
 from __future__ import annotations
@@ -145,7 +156,8 @@ SYNTHETIC_ENV = {
 }
 
 # The two beads whose gates missed a finding found later (spec section 6). The
-# missed finding is known data, keyed (bead, repo), its text taken from
+# missed finding is known data, keyed (bead, repo), the bead a member's id when
+# its gate was grouped (escape_for), its text taken from
 # docs/r5-gate.md and its location from the gated tree named here. A key that
 # matches no entry is refused (exit 2), since a mistyped one would drop an
 # escape silently.
@@ -167,6 +179,10 @@ KNOWN_ESCAPES = {
                  " tests nothing.",
     },
 }
+
+# The first corpus version that may hold a grouped gate: corpus-v1 was
+# published before the first one ran (opensrm-thm6.7).
+FIRST_GROUPED_CORPUS = 2
 
 DEFAULT_WORKSPACE = Path(__file__).resolve().parents[2]
 SEVERITY_WORDS = ("CRITICAL", "IMPORTANT", "MINOR")
@@ -515,13 +531,14 @@ def record_part(stem: str, bead: str) -> str | None:
 
 def build_entry(stem: str, record_file: str, record: dict, row: dict, revs: list[dict], bead_steps: int,
                 repo_name: str, repo_state: dict, ranges: dict, classified: Classified,
-                workspace: Path, private: PrivateArchive, use_bd: bool) -> dict:
+                workspace: Path, private: PrivateArchive, use_bd: bool,
+                escape: dict | None = None) -> dict:
     """One entry's light files, as data, plus the trees its bundle needs.
-    ``classified`` is the record's, decided once for all its repos."""
+    ``classified`` is the record's, decided once for all its repos; ``escape``
+    is escape_for's entry for this repo."""
     multi = len(ranges) > 1
     repo, base, head, record_head = (repo_state[k] for k in ("path", "base", "head", "record_head"))
     bead = record["target_bead"]
-    escape = KNOWN_ESCAPES.get((bead, repo_name))
     fidelity, record_rounds, blocking = classified
     rounds = [dict(r, findings=None if r["findings"] is None else
                    [_published(f) for f in r["findings"] if f["_repo"] == repo_name])
@@ -570,7 +587,9 @@ def build_entry(stem: str, record_file: str, record: dict, row: dict, revs: list
     }
     diff = git(repo, "diff", base, head) if base and head else ""
     return {"meta": meta, "recorded": recorded,
-            "brief": mask_workspace(brief, workspace) if brief_source != "none" else None, "diff": diff}
+            "brief": mask_workspace(brief, workspace) if brief_source != "none" else None, "diff": diff,
+            # Not written: main's corpus-v1 check reads it (opensrm-thm6.7).
+            "grouped": row["grouped"]}
 
 
 def _published(f: dict) -> dict:
@@ -582,6 +601,22 @@ def _round(review: dict, findings: list | None) -> dict:
     return {"lens": schema_lens(review["lens"]), "iteration": review["iteration"],
             "recorded_iteration": review["recorded_iteration"],
             "counts": dict(review["counts"]), "findings": findings}
+
+
+def escape_for(record: dict, repo_name: str) -> tuple[tuple[str, str], dict] | None:
+    """The KNOWN_ESCAPES key and entry for a record's gate in one repo, or None.
+    A grouped gate's members are tried before its batch bead (opensrm-thm6.7);
+    a record whose members and batch both match, or two of whose members do,
+    is refused, since one entry carries one escape and picking one would drop
+    the other silently. The record's grouped fields were already checked by
+    r5_baseline.analyse_record."""
+    beads = list(record.get("members") or []) + [record["target_bead"]]
+    hits = [((bead, repo_name), KNOWN_ESCAPES[(bead, repo_name)])
+            for bead in beads if (bead, repo_name) in KNOWN_ESCAPES]
+    if len(hits) > 1:
+        raise CorpusError(f"KNOWN_ESCAPES entries {sorted(k for k, _ in hits)} all match one"
+                          f" gate's {repo_name} entry; an entry carries one escape")
+    return hits[0] if hits else None
 
 
 def check_escape(repo: Path, head: str | None, escape: dict) -> None:
@@ -1124,6 +1159,7 @@ def build(archive_dir: Path, workspace: Path, private: PrivateArchive, use_bd: b
     beads = r5_baseline.bead_steps(list(rows.values()))
     counted = {r["file"] for r in r5_baseline.baseline_rows(list(rows.values()))}
     entries = []
+    matched: set[tuple[str, str]] = set()  # KNOWN_ESCAPES keys an entry took
     for name, record in records:
         if name not in counted:
             continue
@@ -1131,14 +1167,17 @@ def build(archive_dir: Path, workspace: Path, private: PrivateArchive, use_bd: b
         ranges = record.get("diff_range")
         if not isinstance(ranges, dict) or not ranges:
             raise CorpusError(f"{name}: no diff_range")
-        repos = {repo_name: repo_state(workspace / repo_name, rng, KNOWN_ESCAPES.get((record["target_bead"], repo_name)))
+        escapes = {repo_name: escape_for(record, repo_name) for repo_name in ranges}
+        matched.update(hit[0] for hit in escapes.values() if hit)
+        repos = {repo_name: repo_state(workspace / repo_name, rng, escapes[repo_name] and escapes[repo_name][1])
                  for repo_name, rng in ranges.items()}
         revs = reviews(record)
         classified = classify_record(name, revs, rows[name], private, repos, workspace)
         bead_total = beads[record["target_bead"]]["sequential_steps"]
         for repo_name in ranges:
             entries.append(build_entry(stem, name, record, rows[name], revs, bead_total, repo_name,
-                                       repos[repo_name], ranges, classified, workspace, private, use_bd))
+                                       repos[repo_name], ranges, classified, workspace, private, use_bd,
+                                       escapes[repo_name] and escapes[repo_name][1]))
     names = Counter(e["meta"]["entry"] for e in entries)
     clashes = sorted(n for n, k in names.items() if k > 1)
     if clashes:
@@ -1146,8 +1185,7 @@ def build(archive_dir: Path, workspace: Path, private: PrivateArchive, use_bd: b
         # record whose stem ends in that repo's name; one would overwrite
         # the other's files and bundle refs.
         raise CorpusError(f"entry names {clashes[:3]} come from more than one record")
-    found = {(e["meta"]["bead"], e["meta"]["repo"]) for e in entries}
-    missing = sorted(set(KNOWN_ESCAPES) - found)
+    missing = sorted(set(KNOWN_ESCAPES) - matched)
     if missing:
         raise CorpusError(f"KNOWN_ESCAPES entries {missing} match no corpus entry")
     return entries
@@ -1284,9 +1322,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.bundles:
             if args.release_tag is None:  # check_release_tag would refuse too; this says why
                 raise CorpusError("--bundles needs --release-tag corpus-v<N>, the release the bundles go to")
-            check_release_tag(args.release_tag)
+            corpus_version = check_release_tag(args.release_tag)
         entries = build(args.archive_dir, args.workspace,
                         PrivateArchive(private_dir if private_dir.is_dir() else None), not args.no_bd)
+        grouped = sorted(e["meta"]["entry"] for e in entries if e["grouped"])
+        if args.bundles and grouped and corpus_version < FIRST_GROUPED_CORPUS:
+            raise CorpusError(f"{args.release_tag} is frozen and holds no grouped gate, but {grouped[:3]}"
+                              f" would enter it; build {TAG_PREFIX}{FIRST_GROUPED_CORPUS} or later")
         # Every refusal main can make comes before the first write; SAME_DIRECTORY
         # names the one it cannot.
         leaking = local_path_leak_forms(entries)

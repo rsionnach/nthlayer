@@ -184,7 +184,10 @@ examples, generator-specific scripts.
     `rounds[]` (opensrm-6kqs.14). Its hook-refused dispatches are
     `r5_record.py`'s `KNOWN_REFUSED`, read by import, not a copy
     (opensrm-6kqs.16). It names every archive it refuses, then exits 2
-    (opensrm-edix). Standard library
+    (opensrm-edix). A grouped gate is one row, the batch bead's, with its
+    `members`, `changed_lines` and `steps_per_member`; a single-bead gate is
+    one member, and the summary reports steps per member beside steps per
+    gate (opensrm-thm6.6). Standard library
     only. Tests: `test/test_r5_baseline.py`, run by `ci.yml` on the runner's
     Python and on 3.9 (as the shim runs), over synthetic fixtures, one per
     archive pattern (opensrm-6kqs.8). The
@@ -199,7 +202,10 @@ examples, generator-specific scripts.
     beside the entries, in cúramóir's `fixtures/r5-replay/`. The one
     publishing command, `gh release create corpus-v<N> <DIR>/*.bundle
     --latest=false ...`, is written out in its module docstring
-    (opensrm-6kqs.9). Reads reviewer
+    (opensrm-6kqs.9). A grouped gate's entry is one entry, with none of its
+    grouped fields; `KNOWN_ESCAPES` is looked up under each member's id, then
+    the batch's, and a build for corpus-v1 (frozen) that would include a
+    grouped gate is refused (opensrm-thm6.7). Reads reviewer
     reports and their extractions from the private archive
     `.claude/r5-handbacks/`; only findings and briefs leave it. Standard
     library and git only. Tests: `test/test_r5_corpus.py`, on the runner's

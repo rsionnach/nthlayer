@@ -422,3 +422,9 @@ not change, and neither does anything above about what a gate runs.
   batch verdict with per-bead ones.
 - **A shared library and its consumer** are never in one batch: the shared
   side's batch is gated and released first.
+- **Measured**: `scripts/r5_baseline.py` counts a grouped gate as one row, the
+  batch's, with its `members` and `changed_lines`, and reports steps per
+  member beside steps per gate; a single-bead gate is one member
+  (opensrm-thm6.6). `scripts/r5_corpus.py` looks up an escape under each
+  member's id, then the batch's, and refuses a grouped gate in corpus-v1,
+  which is frozen (opensrm-thm6.7).
