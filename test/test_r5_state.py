@@ -500,6 +500,26 @@ def _hook(payload: str) -> int:
     pytest.param("(cd /eco && rm .claude/r5-active-nthlayer.json)", id="in-subshell-relative"),
     pytest.param(f"sudo rm {STATE}", id="wrapped"),
     pytest.param(f"echo 'unbalanced {STATE}", id="unparseable-naming-a-state"),
+    pytest.param(f"x=$(rm {STATE}", id="unclosed-substitution"),
+    pytest.param(f"(jq . a.json)>{STATE}", id="redirect-after-subshell"),
+    pytest.param(f"true;>{STATE}", id="redirect-after-semicolon"),
+    pytest.param(f"(>{STATE})", id="redirect-inside-subshell"),
+    pytest.param(f"jq . x 2>{STATE}", id="stderr-redirect"),
+    pytest.param(f'jq . x > "{STATE}"', id="redirect-double-quoted"),
+    pytest.param(f'x="$(rm {STATE})"', id="substitution-in-double-quotes"),
+    pytest.param(f"echo `rm {STATE}`", id="backquote-substitution"),
+    pytest.param(f'echo "`rm {STATE}`"', id="backquote-in-double-quotes"),
+    pytest.param(f"a && rm {STATE}", id="after-and"),
+    pytest.param(f"a || rm {STATE}", id="after-or"),
+    pytest.param(f"a |& tee {STATE}", id="after-pipe-stderr"),
+    pytest.param(f"env -i rm {STATE}", id="wrapper-with-flag"),
+    pytest.param(f"sudo -u me rm {STATE}", id="wrapper-flag-with-value"),
+    pytest.param(f"perl -i.bak -pe 1 {STATE}", id="perl-i-with-suffix"),
+    pytest.param(f"sed -n -i 's/a/b/' {STATE}", id="sed-i-separate-flag"),
+    pytest.param(f"rm -f\\\n{STATE}", id="backslash-newline-continues"),
+    pytest.param(f'x="$(cat $(ls) > {STATE})"', id="redirect-after-nested-substitution"),
+    pytest.param(f'x="$(rm {STATE}', id="unclosed-quoted-substitution"),
+    pytest.param("x=" + '"$(echo ' * 10 + f"jq . {STATE}" + ')"' * 10, id="quoted-substitutions-nested-too-deep"),
 ])
 def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
     assert _hook(_bash(command)) == 2
@@ -520,6 +540,16 @@ def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
                  id="the-guarded-writer"),
     pytest.param("rm -f /eco/.claude/r5-state-flni-completed.json", id="an-archive-is-not-a-state"),
     pytest.param("echo nothing to see", id="no-state-named"),
+    pytest.param(f'grep -c ">" {STATE}', id="quoted-greater-than-is-text"),
+    pytest.param(f'grep "|" {STATE} | head', id="quoted-pipe-is-text"),
+    pytest.param(f"echo '$(rm {STATE})'", id="single-quoted-substitution-is-text"),
+    pytest.param(f"echo 'x > {STATE}'", id="single-quoted-redirect-is-text"),
+    pytest.param(f"perl -Mstrict -ne 'print' {STATE}", id="perl-value-flag-before-i"),
+    pytest.param(f"sed -ne p {STATE}", id="sed-e-value-not-i"),
+    pytest.param(f"/eco/.claude/bin/r5-record.sh build {STATE} > /eco/record.json", id="record-build"),
+    pytest.param(f'x="$(echo ")")"; jq . {STATE}', id="quoted-paren-inside-substitution"),
+    pytest.param(f'x="$(cat $(ls))"; jq . {STATE}', id="nested-substitution"),
+    pytest.param("echo 'unbalanced", id="unparseable-naming-nothing"),
 ])
 def test_hook_allows_reads_and_the_guarded_tools(command: str) -> None:
     assert _hook(_bash(command)) == 0
