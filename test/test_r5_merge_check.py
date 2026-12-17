@@ -47,13 +47,14 @@ BOUND = ["--match-head-commit", HEAD]
 
 
 def view(files=("scripts/x.py",), subjects=("chore: fix it [opensrm-fx.1]",),
-         branch="fx-branch", changed=None, head=HEAD) -> dict:
+         branch="fx-branch", changed=None, head=HEAD, bodies=None) -> dict:
     """gh pr view's JSON for the fields the script asks for."""
+    bodies = bodies or [""] * len(subjects)
     return {"headRefOid": head, "headRefName": branch,
             "files": [{"path": f, "additions": 1, "deletions": 0} for f in files],
             "changedFiles": len(files) if changed is None else changed,
-            "commits": [{"oid": "d" * 40, "messageHeadline": s, "messageBody": ""}
-                        for s in subjects]}
+            "commits": [{"oid": "d" * 40, "messageHeadline": s, "messageBody": bodies[i]}
+                        for i, s in enumerate(subjects)]}
 
 
 def archive(root: Path, name: str, *, repo="nthlayer", state="CLEAN", tree=TREE,
@@ -182,10 +183,110 @@ def test_an_epic_verdict_that_is_not_clean_refuses(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
-def test_any_bead_in_the_subjects_with_a_matching_verdict_allows(tmp_path, stub):
-    stub["view"] = view(subjects=("test: first [opensrm-fx.2]", "chore: then [opensrm-fx.1]"))
+# opensrm-thm6.2: until then the check allowed a PR on the FIRST bead with a
+# CLEAN verdict, so nthlayer#240 merged opensrm-xfxx's commit on opensrm-n2xc's
+# gate. Every bead in the subjects now needs its own verdict for the tree.
+TWO_BEADS = ("test: first [opensrm-fx.2]", "chore: then [opensrm-fx.1]")
+
+
+def test_one_gated_bead_does_not_vouch_for_another(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
     archive(tmp_path, "r5-state-fx.1-completed.json")
-    assert "opensrm-fx.1 verdict CLEAN" in mc.judge(tmp_path, REPO, "7", BOUND)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "opensrm-fx.2: no archive" in message
+
+
+def test_every_bead_gated_for_the_tree_allows(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2")
+    allowed = mc.judge(tmp_path, REPO, "7", BOUND)
+    assert "for every bead in its commit subjects" in allowed
+    assert "opensrm-fx.2 (r5-state-fx.2-completed.json)" in allowed
+    assert "opensrm-fx.1 (r5-state-fx.1-completed.json)" in allowed
+
+
+def test_a_second_bead_gated_for_another_tree_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2", tree=OTHER_TREE)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "r5-state-fx.2-completed.json: tree_mismatch" in message
+
+
+# Synthetic, in the shape of GitHub's own split of a long subject (PR204_CUT
+# below is the real thing): the headline ends in "\u2026" and the body starts
+# with "\u2026" and the rest of the subject, then a blank line.
+CUT = ("b: a long subject that GitHub cut before its bead [opensrm-f\u2026",
+       "\u2026x.2]\n\nThe body proper.")
+
+
+def test_a_bead_in_a_cut_subject_is_still_required(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]), bodies=("", CUT[1]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    with pytest.raises(mc.Refused, match=r"not gated for this tree: opensrm-fx\.2"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_bead_in_a_cut_subject_is_covered_by_its_own_verdict(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]), bodies=("", CUT[1]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    archive(tmp_path, "r5-state-fx.2-completed.json", bead="opensrm-fx.2")
+    assert "opensrm-fx.2 (r5-state-fx.2-completed.json)" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_cut_subject_with_no_continuation_refuses(tmp_path, stub):
+    stub["view"] = view(subjects=("a: first [opensrm-fx.1]", CUT[0]))
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    with pytest.raises(mc.Refused, match="cut by GitHub with no continuation"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+# nthlayer#204's five cut commits: headline and body exactly as `gh pr view 204
+# --json commits` returned them, and the whole subject from the REST commits API
+# (`commit.message`), an independent source (opensrm-thm6.2 provenance).
+PR204_CUT = [
+    ("chore: round 0's provenance mechanical checks, scripts/r5_provenance_…",
+     "…checks.py [opensrm-6kqs.5]\n\nR5-R33 over the test files changed in BASE..HEAD: module-level skip,\nlayout-relative path, early return in a test body, swallowing except and\ncollection-time parametrise without a minimum (static, ast at HEAD), and\nzero-collecting modules and changed tests SKIPPED or deselected (runtime,\nin the repo's own environment through a probe plugin). Each hit is a\nblocking section 6 provenance finding; a check that cannot run exits 1.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+     "chore: round 0's provenance mechanical checks, scripts/r5_provenance_checks.py [opensrm-6kqs.5]"),
+    ('chore: r5_record derives a preflight round from round0_completed [ope…',
+     '…nsrm-6kqs.5]\n\nRound 0 (R5-R1) is round 1, kind preflight, lenses {} and a preflight\nobject with results, findings and verdict. A PREFLIGHT_FAILED round 0 is a\ncomplete record; a contradicting verdict, a late or repeated round 0 and\nany round after a failed one are refused. Archives without the event\nderive unchanged (sweep: 61 built, 37 refused).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     'chore: r5_record derives a preflight round from round0_completed [opensrm-6kqs.5]'),
+    ('test: R5-R33 fixtures per clause and the preflight round [opensrm-6kq…',
+     '…s.5]\n\nSynthetic git repos in tmp_path, one fixture per R5-R33 clause, the\narchetypes shape rebuilt (module skip, parents[2], empty-able parametrise)\nwith all three hits, negatives for each check, and runtime checks over a\ntiny pytest project run with the current interpreter.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     'test: R5-R33 fixtures per clause and the preflight round [opensrm-6kqs.5]'),
+    ("ci: run test_r5_provenance_checks.py on the runner's Python and 3.9 […",
+     '…opensrm-6kqs.5]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     "ci: run test_r5_provenance_checks.py on the runner's Python and 3.9 [opensrm-6kqs.5]"),
+    ("docs: R5 Gate v2 spec v1.12, preflight round and bead 5's split closi…",
+     '…ng condition [opensrm-6kqs.5]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+     "docs: R5 Gate v2 spec v1.12, preflight round and bead 5's split closing condition [opensrm-6kqs.5]"),
+]
+
+
+def test_subject_of_rejoins_github_s_split_exactly():
+    for headline, body, whole in PR204_CUT:
+        assert mc.subject_of({"messageHeadline": headline, "messageBody": body}) == whole
+    assert {mc.beads_in([whole])[0] for _, _, whole in PR204_CUT} == {"opensrm-6kqs.5"}
+
+
+def test_a_covered_bead_s_other_archives_are_not_reasons(tmp_path, stub):
+    """fx.1's plain archive is another repo's, its second is CLEAN here: fx.1 is
+    covered, so only fx.2's reason is named."""
+    stub["view"] = view(subjects=TWO_BEADS)
+    archive(tmp_path, "r5-state-fx.1-completed.json", repo="nthlayer-common")
+    archive(tmp_path, "r5-state-fx.1-frontdoor-completed.json")
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    message = str(caught.value)
+    assert "not gated for this tree: opensrm-fx.2 (gated: opensrm-fx.1)" in message
+    assert "nthlayer-common" not in message
 
 
 def test_beads_come_from_subjects_only():
@@ -786,6 +887,20 @@ def test_a_pr_changing_the_reader_whose_record_main_refuses_names_the_bootstrap(
         mc.judge(tmp_path, REPO, "7", BOUND)
     assert caught.value.bootstrap == "changes"
     assert "record_refused" in str(caught.value) and "opensrm-pu5l" in str(caught.value)
+
+
+def test_a_covered_bead_s_unreadable_record_is_not_the_bootstrap(tmp_path, stub):
+    """fx.1's plain record is in a future format main refuses, but its second
+    archive is CLEAN for the tree: the refusal is fx.2's, which has no archive,
+    and the bootstrap note must not blame a record format."""
+    future_format_archive(tmp_path)
+    archive(tmp_path, "r5-state-fx.1-frontdoor-completed.json")
+    stub["view"] = view(files=(READER,), subjects=TWO_BEADS)
+    with pytest.raises(mc.Refused) as caught:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert caught.value.bootstrap is None
+    assert "opensrm-fx.2: no archive" in str(caught.value)
+    assert "record_refused" not in str(caught.value)
 
 
 def test_a_truncated_file_list_may_hide_the_reader(tmp_path, stub):
