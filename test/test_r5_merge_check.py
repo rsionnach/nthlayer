@@ -1103,3 +1103,16 @@ def test_a_refused_batch_with_a_malformed_target_is_a_reason_not_a_crash(tmp_pat
     path.write_text(json.dumps(dict(rec, target_bead=[BATCH])))
     with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused"):
         mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_refused_batch_named_only_by_its_batch_bead_is_a_reason(tmp_path, stub):
+    """A PR whose subjects name only the batch (an r5 fix commit) still hears
+    why its batch's record was refused, and gets the hand-merge note."""
+    stub["view"] = view(files=("scripts/r5_record.py",), subjects=GROUPED[2:])
+    path = batch(tmp_path)
+    rec = json.loads(path.read_text())
+    rec["audit_trail"][0]["members"] = "opensrm-fx.1"
+    path.write_text(json.dumps(rec))
+    with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused") as e:
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert e.value.bootstrap == "changes"
