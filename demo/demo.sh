@@ -651,6 +651,9 @@ cmd_demo() {
 # baseline between runs: ./demo/demo.sh teardown && ./demo/demo.sh start
 # (no Prometheus volume is mounted, so docker compose down wipes the
 # TSDB).
+# Core's rows are not the problem: from step 2 on, every wait takes only
+# rows created since that run began (RUN_STARTED), so a second run never
+# reads the first run's breach, snapshot, triage or case [opensrm-gtdg].
 
 cmd_scenario() {
     header "NthLayer Demo — Running Scenario"
@@ -760,6 +763,11 @@ cmd_scenario() {
 
     # ── Step 2: Trigger Incident ───────────────────────────
     header "Step 2: Triggering Incident"
+    # Every wait from here on takes only rows created since this run began,
+    # so a second run against one start never reads the first run's
+    # breach, snapshot, triage or case [opensrm-gtdg].
+    local RUN_STARTED
+    RUN_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
     clog "$C_GENERATE" "generate" "scenario-runner driving fake-services through cascading-failure scenario"
     $RUN_SCENARIO "$SCENARIO_RUNNER" \
         --scenario "$SCENARIO_FILE" \
@@ -777,7 +785,7 @@ cmd_scenario() {
     clog "$C_MEASURE" "measure" "waiting for measure worker to emit quality_breach for fraud-detect..."
     local breach_out
     breach_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type quality_breach \
-        --service fraud-detect --core-url "$CORE_URL" \
+        --service fraud-detect --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 180 --interval 2) \
         || { clog "$C_MEASURE" "measure" "no quality_breach after 180s — services may have recovered"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
@@ -824,7 +832,7 @@ cmd_scenario() {
     clog "$C_CORRELATE" "correlate" "waiting for correlation_snapshot from correlate worker..."
     local snap_out
     snap_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind correlation_snapshot \
-        --core-url "$CORE_URL" --timeout 60 --interval 2) \
+        --created-after "$RUN_STARTED" --core-url "$CORE_URL" --timeout 60 --interval 2) \
         || { clog "$C_CORRELATE" "correlate" "no correlation_snapshot in 60s"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$snap_out"
@@ -836,7 +844,7 @@ cmd_scenario() {
     clog "$C_RESPOND" "respond" "waiting for triage verdict from respond worker..."
     local triage_out
     triage_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type triage \
-        --core-url "$CORE_URL" --timeout 60 --interval 1) \
+        --created-after "$RUN_STARTED" --core-url "$CORE_URL" --timeout 60 --interval 1) \
         || { clog "$C_RESPOND" "respond" "no triage verdict in 60s"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$triage_out"
@@ -845,10 +853,12 @@ cmd_scenario() {
 
     # Case (operator queue entry) — created eagerly by respond at incident open
     local case_out
-    # Pending only: a case an earlier scenario run left resolved in the same
-    # core is not this run's, and step 6 waits on this one [opensrm-478h].
+    # This run's case, in any state: one an earlier run left open or resolved
+    # in the same core is older than RUN_STARTED [opensrm-478h, opensrm-gtdg],
+    # and one the presenter has already claimed in Bench is leased, not
+    # pending.
     case_out=$($RUN_BENCH python "$ASSERTIONS" wait-case \
-        --service fraud-detect --where state=pending --core-url "$CORE_URL" \
+        --service fraud-detect --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 30 --interval 1) \
         || step_failed "step 6: no case visible in 30s"
     if [[ -n "$case_out" ]]; then

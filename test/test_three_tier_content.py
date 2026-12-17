@@ -48,7 +48,10 @@ hand, from the ecosystem root:
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import importlib.util
+import shlex
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -425,6 +428,115 @@ async def test_a_case_anchored_on_another_verdict_is_refused(core, shape, capsys
         )
 
     assert capsys.readouterr().out == ""
+
+
+# --- one run's rows: --created-after (opensrm-gtdg) --------------------------
+#
+# demo.sh scenario run twice against one start read the first run's rows:
+# core lists assessments and verdicts newest first and cases by priority,
+# with nothing tying a row to the run that waits for it. Every wait after
+# step 2 now takes --created-after, the run's start. The rows' created_at
+# are the zoned ISO 8601 times core stores (store.py, datetime.isoformat()).
+
+RUN_STARTED = "2026-11-27T10:03:00+00:00"
+
+
+def _after(**kwargs) -> argparse.Namespace:
+    return _args(created_after=tta._aware_timestamp(RUN_STARTED), **kwargs)
+
+
+async def test_a_breach_of_an_earlier_run_is_refused_and_this_runs_is_taken(core, shape, capsys):
+    await _breach(core, shape, minute=0)
+    with pytest.raises(TimeoutError):
+        await tta.cmd_wait_verdict_type(_after(**BREACH_ARGS))
+    assert capsys.readouterr().out == ""
+
+    await _breach(core, shape, breach_id="vrd-breach-this-run", minute=5)
+    await tta.cmd_wait_verdict_type(_after(**BREACH_ARGS))
+
+    assert _kv(capsys)["VERDICT_ID"] == "vrd-breach-this-run"
+
+
+async def test_a_row_created_at_the_run_start_is_this_runs(core, shape, capsys):
+    await _breach(core, shape, minute=3)
+
+    await tta.cmd_wait_verdict_type(_after(**BREACH_ARGS))
+
+    assert _kv(capsys)["VERDICT_ID"] == BREACH
+
+
+async def test_a_snapshot_of_an_earlier_run_is_refused_and_this_runs_is_taken(core, capsys):
+    await _snapshot(core)  # 10:01, before the run
+    with pytest.raises(TimeoutError):
+        await tta.cmd_wait_assessment_kind(_after(kind="correlation_snapshot"))
+    assert capsys.readouterr().out == ""
+
+    await _post(core.submit_assessment({
+        "id": "csn-this-run", "kind": "correlation_snapshot", "service": "fraud-detect",
+        "created_at": "2026-11-27T10:04:00+00:00",
+        "data": {"domain": {"service": "fraud-detect"}, "event_count": 1, "parent_ids": []},
+    }))
+    await tta.cmd_wait_assessment_kind(_after(kind="correlation_snapshot"))
+
+    assert _kv(capsys)["ASSESSMENT_ID"] == "csn-this-run"
+
+
+async def test_an_open_case_of_an_earlier_run_is_refused_and_this_runs_leased_case_is_taken(
+        core, store, shape, capsys):
+    """The 478h minors: core lists open cases oldest first, so an earlier
+    run's pending case came first; and a case the presenter has claimed in
+    Bench is leased, which state=pending missed."""
+    await _case(core, shape)  # case-1, pending, 10:02
+    with pytest.raises(TimeoutError):
+        await tta.cmd_wait_case(_after(service="fraud-detect"))
+    assert capsys.readouterr().out == ""
+
+    await _post(core.create_case({
+        "id": "case-this-run", "kind": "incident", "created_at": "2026-11-27T10:06:00+00:00",
+        "underlying_verdict": BREACH, "service": "fraud-detect", "priority": "P1",
+    }))
+    assert store.acquire_lease("case-this-run", "presenter", "2999-01-01T00:00:00+00:00")
+    await tta.cmd_wait_case(_after(service="fraud-detect"))
+
+    assert _kv(capsys)["CASE_ID"] == "case-this-run"
+
+
+CREATED_AT_NOT_SHOWN = [None, 42, "", "not a time", "2026-11-27T10:05:00"]
+
+
+@pytest.mark.parametrize("created_at", CREATED_AT_NOT_SHOWN)
+def test_a_row_whose_time_cannot_be_read_with_a_zone_is_refused(created_at):
+    assert len(CREATED_AT_NOT_SHOWN) == 5
+    row = {"id": "r"} if created_at is None else {"id": "r", "created_at": created_at}
+
+    assert tta._created_before(row, tta._aware_timestamp(RUN_STARTED)) is not None
+
+
+ARGS_REFUSED = ["2026-11-27T10:03:00", "yesterday", ""]
+
+
+@pytest.mark.parametrize("value", ARGS_REFUSED)
+@pytest.mark.parametrize("command", ["wait-verdict-type", "wait-assessment-kind", "wait-case"])
+def test_a_run_start_without_a_zone_is_a_usage_error(command, value, capsys):
+    assert len(ARGS_REFUSED) == 3
+    positional = {"wait-verdict-type": ["triage"], "wait-assessment-kind": ["correlation_snapshot"],
+                  "wait-case": []}[command]
+
+    with pytest.raises(SystemExit) as exc:
+        tta.main([command, *positional, "--created-after", value])
+
+    assert exc.value.code == 2
+
+
+def test_the_demo_takes_the_run_start_in_a_form_the_option_reads():
+    """The format demo.sh stamps RUN_STARTED with, read from demo.sh and run."""
+    lines = [line.strip() for line in (HERE.parent / "demo" / "demo.sh").read_text().splitlines()
+             if line.strip().startswith("RUN_STARTED=$(date ")]
+    assert len(lines) == 1, lines
+    argv = shlex.split(lines[0][len("RUN_STARTED=$("):-1])
+    stamp = subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert tta._aware_timestamp(stamp).utcoffset() == dt.timedelta(0)
 
 
 # --- finding 7: heartbeat health ---------------------------------------------
