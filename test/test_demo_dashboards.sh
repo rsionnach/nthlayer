@@ -42,10 +42,12 @@ cleanup() {
     docker compose -p "$PROJECT" -f "$TEST_DIR/docker-compose.yml" down -v >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
-trap cleanup EXIT
 
 # shellcheck disable=SC1091
 source "$FRONTDOOR/demo/demo.sh"
+# demo.sh owns the EXIT trap (_start_lock.sh's cleanup registry): a trap set
+# here before the source would be replaced, and Grafana left running.
+_demo_register_cleanup cleanup
 OUTPUT_DIR="$WORK/out"
 GENERATED_DASHBOARDS_DIR="$OUTPUT_DIR/dashboards"
 mkdir -p "$OUTPUT_DIR"
