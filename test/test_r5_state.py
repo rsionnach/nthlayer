@@ -555,6 +555,8 @@ def _hook(payload: str) -> int:
     pytest.param(f"sed --in-place=.bak 's/a/b/' {STATE}", id="sed-in-place-with-suffix"),
     pytest.param(f"sed -i --file=s.sed {STATE}", id="sed-long-file-then-state"),
     pytest.param(f"perl -pi -E 's/a/b/' {STATE}", id="perl-E-script-then-state"),
+    # perlrun(1): "-" as the program name reads the program from stdin.
+    pytest.param(f"printf 's/a/b/' | perl -pi - {STATE}", id="perl-program-from-stdin"),
     # cp(1) (GNU) permutes options, so the destination is the last operand:
     pytest.param(f"cp new.json {STATE} -v", id="cp-destination-before-an-option"),
     pytest.param(f"perl -pi -e 's/r5-active-.*//' notes.md {STATE}", id="perl-e-then-two-files"),
