@@ -237,7 +237,8 @@ Prometheus does not load, fails the start. observe's error budgets come from
 these rules and nothing else, so without them every SLO reads NO_DATA
 (opensrm-oj7a; test: `test/test_demo_generate.sh`).
 
-`cmd_start` also brings up Grafana (anonymous Viewer on :3000, the
+`cmd_start` also brings up Grafana (anonymous Viewer on :3000, or on
+`NTHLAYER_TEST_GRAFANA_PORT`, which compose and demo.sh both read; the
 Prometheus datasource provisioned) and waits up to `GRAFANA_WAIT` seconds
 (default 30) for `/api/health`; when it gives up, `docker compose -f
 test/docker-compose.yml logs grafana` says why. It then
@@ -264,8 +265,8 @@ from the last run, step 3 fails after 180s. Run `teardown && start` between
 runs, or wait for the SLO to recover.
 
 Once the fake services are up, `cmd_start` waits until Prometheus reports
-every scrape target in `test/prometheus.yml` up (`/api/v1/targets`), and
-fails naming each target still down and its last scrape error. Before this
+every scrape target in `test/prometheus.yml` up (`/api/v1/targets`), for
+up to `SCRAPE_TARGETS_WAIT` seconds (default 30), and fails naming each target still down and its last scrape error. Before this
 the start said "Infrastructure ready" while Prometheus reached none of the
 fake services, and every SLO read NO_DATA for the whole scenario with no
 error (opensrm-adza; test: `test/test_demo_scrape_targets.sh`, and against
