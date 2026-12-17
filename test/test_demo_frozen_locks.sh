@@ -123,9 +123,10 @@ echo "=== Test: no demo.sh function runs uv itself ==="
 # test above runs. declare -f prints each function's body without comments,
 # one command per line, so a direct uv call in any function (as cmd_reviewer
 # had, unfrozen) shows: uv in command position, however its options are
-# spelled (`uv run --directory X`, `uv --directory X run`). A `uv` that is
+# spelled (`uv run --directory X`, `uv --directory X run`), after a keyword
+# such as `if` or `while` too. A `uv` that is
 # only a word in a list (cmd_start_preflight's required commands) is not one.
-uv_command='(^[[:space:]]*|[;&|({][[:space:]]*|\$\([[:space:]]*|(then|do|exec|command)[[:space:]]+)uv[[:space:]]'
+uv_command='(^[[:space:]]*|[;&|({][[:space:]]*|\$\([[:space:]]*|(then|do|else|if|elif|while|until|exec|command|!)[[:space:]]+)uv[[:space:]]'
 direct="$(
     # shellcheck disable=SC1091
     source "$FRONTDOOR/demo/demo.sh"
