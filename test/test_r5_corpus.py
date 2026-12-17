@@ -2194,6 +2194,10 @@ def test_two_escapes_for_one_grouped_entry_are_refused(workspace, monkeypatch, w
     write_record(ws, "ggg", grouped_record(workspace))
     monkeypatch.setattr(r5_corpus, "KNOWN_ESCAPES", {
         (bead, "demo"): _escape(workspace, f"missed in {bead}") for bead in beads})
+    # The lookup itself refuses: picking one would leave the other unmatched,
+    # which build() refuses too, for a reason that would hide this one.
+    with pytest.raises(r5_corpus.CorpusError):
+        r5_corpus.escape_for(grouped_record(workspace), "demo")
     with pytest.raises(r5_corpus.CorpusError):
         build(ws)
 
