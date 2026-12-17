@@ -2431,6 +2431,13 @@ BAD_BATCHES = [
      "not all opensrm bead ids"),
     ("empty members", lambda: _declared([], dict(SPEC_SIZE, members=0)), "non-empty list"),
     ("members not a list", lambda: _declared("opensrm-fx.1", SPEC_SIZE), "not a list"),
+    ("no batch_size", lambda: grouped_gate(first=ev("00:00", "batch_declared", members=MEMBERS)),
+     "batch_size: not an object"),
+    ("batch_size null", lambda: _declared(MEMBERS, None), "batch_size: not an object"),
+    ("a duplicate that is then dropped",
+     lambda: _with_drop(dropped_ev(bead="opensrm-fx.1"), gate=_declared(
+         ["opensrm-fx.1", "opensrm-fx.1", "opensrm-fx.2"], dict(SPEC_SIZE, members=2))),
+     "batch_declared.members: duplicate id"),
     ("several repos", lambda: grouped_gate(diff_range={
         "nthlayer": {"base": BASE, "head": HEAD0, "worktree": None},
         "nthlayer-common": {"base": BASE, "head": HEAD0, "worktree": None}}),
@@ -2448,15 +2455,15 @@ BAD_BATCHES = [
     ("no reason", lambda: _with_drop(dropped_ev(reason=" ")), "reason"),
     ("a revert that is no sha", lambda: _with_drop(dropped_ev(shas=["HEAD~1"])), "reverted_shas"),
 ]
-assert len(BAD_BATCHES) >= 19
+assert len(BAD_BATCHES) >= 22
 
 
 def _declared(members, size) -> dict:
     return grouped_gate(first=ev("00:00", "batch_declared", members=members, batch_size=size))
 
 
-def _with_drop(*drops) -> dict:
-    g = grouped_gate()
+def _with_drop(*drops, gate=None) -> dict:
+    g = gate or grouped_gate()
     for i, d in enumerate(drops):
         g["audit_trail"].insert(5 + i, d)
     return g

@@ -1148,6 +1148,12 @@ def derive_grouped(record: dict) -> dict:
     gone = [d["bead"] for d in dropped]
     if not isinstance(listed, list):
         raise BuildRefused("bad_batch_event", "batch_declared.members: not a list")
+    # Checked on the declared list: dropping a member removes every copy of it.
+    if len(set(map(str, listed))) != len(listed):
+        raise BuildRefused("bad_batch_event", "batch_declared.members: duplicate id")
+    # Pre-flight measures the size (grouped-gate.md item 6): a record keeps it.
+    if not isinstance(declared.get("batch_size"), dict):
+        raise BuildRefused("bad_batch_event", "batch_declared.batch_size: not an object")
     strays = [b for b in gone if b not in listed]
     if strays:
         raise BuildRefused("bad_batch_event", f"member_dropped names no declared member: {strays}")
