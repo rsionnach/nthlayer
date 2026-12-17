@@ -122,21 +122,29 @@ def init(root: Path, repo: str, target: str, text: str, lock_target: str | None 
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
         raise Refused(f"{path} exists: another gate's state, or this one's (use write)") from None
-    with os.fdopen(fd, "w") as fh:
-        fh.write(_dump(new))
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(_dump(new))
+    except BaseException:
+        # A half-written file would refuse every later init and write.
+        os.unlink(path)
+        raise
     return path
 
 
 def write(root: Path, repo: str, target: str, text: str, lock_target: str | None = None) -> Path:
     _check_repo(repo)
-    new = _parse_state(text, "the new state")
     check_lock(root, repo, lock_target or target)
-    _check_target(new, target, "the new state")
     path = state_path(root, repo)
+    # Before stdin is read: after an archive removes the file, the usual
+    # `jq ... "$(path)" | write` pipeline feeds an empty stdin, and that must
+    # read as this refusal, not as unreadable input.
     try:
         before = path.read_text()
     except FileNotFoundError:
-        raise Refused(f"{path} does not exist (use init)") from None
+        raise Refused(f"{path} does not exist (archived, or use init)") from None
+    new = _parse_state(text, "the new state")
+    _check_target(new, target, "the new state")
     old = _parse_state(before, str(path))
     _check_target(old, target, str(path))
     old_trail, new_trail = old["audit_trail"], new["audit_trail"]

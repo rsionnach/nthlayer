@@ -302,15 +302,45 @@ def test_write_refuses_when_the_file_is_removed_while_it_is_checked(root: Path, 
     assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
 
 
+def test_init_that_fails_mid_write_leaves_no_file(root: Path, monkeypatch) -> None:
+    # ENOSPC after the exclusive create: a 0-byte file would block every gate.
+    _lock(root)
+
+    def full_disk(state: dict) -> str:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rs, "_dump", full_disk)
+    with pytest.raises(OSError):
+        rs.init(root, REPO, MINE, json.dumps(_state()))
+    assert not _path(root).exists()
+    _lock(root)
+    monkeypatch.undo()
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("stdin", ["", "{"])
+def test_a_late_write_after_the_archive_is_refused_not_unreadable(root: Path, stdin: str) -> None:
+    # `jq ... "$(path)" | write` after r5-record.sh archive removed the file:
+    # jq fails, stdin is empty, and the file's absence decides the exit.
+    _lock(root)
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=stdin)
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
 # ---------------------------------------------------------- input errors
 
 @pytest.mark.parametrize("stdin", ["", "{", "[]", json.dumps({"target_bead": MINE})])
 @pytest.mark.parametrize("cmd", ["init", "write"])
 def test_unusable_input_exits_1_and_writes_nothing(root: Path, cmd: str, stdin: str) -> None:
     _lock(root)
+    before = json.dumps(_state())
+    if cmd == "write":  # with no file, write refuses before it reads stdin
+        _path(root).write_text(before)
     r = _run(root, cmd, "--repo", REPO, "--target", MINE, stdin=stdin)
     assert r.returncode == 1
-    assert not _path(root).exists()
+    assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
 
 
 @pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
