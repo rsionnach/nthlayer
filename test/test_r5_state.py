@@ -539,6 +539,24 @@ def _hook(payload: str) -> int:
     pytest.param(f"sed -i --expression='s/a/b/' {STATE}", id="sed-long-expression-then-state"),
     pytest.param(f"sed -i -f /tmp/script.sed {STATE}", id="sed-f-script-file-then-state"),
     pytest.param(f"sed -i -es/a/b/ {STATE}", id="sed-attached-e-value-then-state"),
+    # bash(1) Pattern Matching, QUOTING and Command Substitution:
+    pytest.param("rm /eco/.claude/r5-active-nthlayer.jso[n]", id="bracket-glob"),
+    pytest.param(f'x="$(echo \\) ; rm {STATE})"', id="escaped-paren-inside-quoted-substitution"),
+    pytest.param("rm /eco/.claude/r5-active-nthlayer.jso\\n", id="escaped-letter-in-a-path"),
+    pytest.param(f"echo `jq . {STATE}", id="unclosed-backquote"),
+    pytest.param("x=" + '"$(echo ' * 9 + f"jq . {STATE}" + ')"' * 9, id="quoted-substitutions-one-past-the-limit"),
+    # a command named by its path; nohup(1), shred(1), time(1) -o:
+    pytest.param(f"/bin/rm -f {STATE}", id="command-by-absolute-path"),
+    pytest.param(f"/usr/bin/sudo rm {STATE}", id="wrapper-by-absolute-path"),
+    pytest.param(f"nohup rm {STATE}", id="nohup-wrapper"),
+    pytest.param(f"shred -u {STATE}", id="shred"),
+    pytest.param(f"time -o /tmp/t rm {STATE}", id="time-o-takes-a-value"),
+    # sed(1) --in-place=SUFFIX, --file=; perlrun(1) -E:
+    pytest.param(f"sed --in-place=.bak 's/a/b/' {STATE}", id="sed-in-place-with-suffix"),
+    pytest.param(f"sed -i --file=s.sed {STATE}", id="sed-long-file-then-state"),
+    pytest.param(f"perl -pi -E 's/a/b/' {STATE}", id="perl-E-script-then-state"),
+    # cp(1) (GNU) permutes options, so the destination is the last operand:
+    pytest.param(f"cp new.json {STATE} -v", id="cp-destination-before-an-option"),
     pytest.param(f"perl -pi -e 's/r5-active-.*//' notes.md {STATE}", id="perl-e-then-two-files"),
     pytest.param(f'x="$(cat $(ls) > {STATE})"', id="redirect-after-nested-substitution"),
     pytest.param(f'x="$(rm {STATE}', id="unclosed-quoted-substitution"),
@@ -581,6 +599,15 @@ def test_hook_refuses_a_bash_write_to_a_state_file(command: str) -> None:
     pytest.param(f"jq . {STATE} # > {STATE}", id="redirect-inside-a-comment"),
     pytest.param(f"echo a#b > /tmp/x; jq . {STATE}", id="hash-inside-a-word-is-not-a-comment"),
     pytest.param("ls /eco/.claude/r5-active-*", id="glob-read"),
+    pytest.param(f"dd if={STATE} of=/tmp/x", id="dd-reads-if"),
+    pytest.param("sed -i --expression 's/r5-active-*//' notes.md", id="sed-long-expression-separate-value"),
+    pytest.param(f'x="$(echo "\\")")"; jq . {STATE}', id="escaped-quote-inside-quoted-substitution"),
+    pytest.param("sed -i -l 80 's/r5-active-*//' notes.md", id="sed-l-value-is-not-a-script"),
+    pytest.param("x=" + '"$(echo ' * 8 + f"jq . {STATE}" + ')"' * 8, id="quoted-substitutions-at-the-limit"),
+    # perlrun(1) -C: its letters (S, i, o, D ...) are I/O layers, not -i.
+    pytest.param(f"perl -CSi -ne 'print' {STATE}", id="perl-C-layer-letters-hold-no-i"),
+    # bash(1) refuses a redirection with no word; nothing runs, nothing is written.
+    pytest.param(f"cat {STATE} >", id="redirection-without-a-target"),
     pytest.param("sed -i 's/r5-active-*//' docs/r5-gate.md", id="sed-script-naming-a-state-glob"),
     pytest.param("sed -i 's|r5-active-[a-z]*|X|' docs/r5-gate.md", id="sed-script-with-a-bracket"),
     pytest.param("perl -pi -e 's/r5-active-.*//' notes.md", id="perl-e-script-naming-a-state-glob"),
@@ -611,9 +638,24 @@ def test_hook_allows_other_files_and_tools(payload: dict) -> None:
     pytest.param(f"not json, but names {STATE}", 2, id="unreadable-naming-a-state"),
     pytest.param("not json at all", 0, id="unreadable-naming-nothing"),
     pytest.param(json.dumps({"tool_name": "Bash", "tool_input": f"rm {STATE}"}), 2, id="input-not-an-object"),
+    pytest.param(json.dumps([f"rm {STATE}"]), 2, id="payload-not-an-object"),
 ])
 def test_hook_refuses_an_unreadable_payload_only_when_it_names_a_state(payload: str, expected: int) -> None:
     assert _hook(payload) == expected
+
+
+def test_hook_gives_its_reason_on_stderr_only() -> None:
+    # On exit 2 Claude Code shows the hook's stderr to the model; stdout is not.
+    out, err = io.StringIO(), io.StringIO()
+    old_stdin = sys.stdin
+    sys.stdin = io.StringIO(_bash(f"rm {STATE}"))
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = rs.main(["hook"])
+    finally:
+        sys.stdin = old_stdin
+    assert (code, out.getvalue()) == (2, "")
+    assert STATE in err.getvalue()
 
 
 def test_hook_runs_as_a_command_without_root(monkeypatch) -> None:

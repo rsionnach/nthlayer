@@ -232,7 +232,7 @@ class _Op(str):
 def _is_state(word: str) -> bool:
     """A state file's path, or a glob naming r5-active- that the shell may
     expand to one (rm .claude/r5-active-*)."""
-    name = Path(word.rstrip("/")).name
+    name = Path(word).name  # Path drops a trailing "/"
     return fnmatch.fnmatch(name, STATE_GLOB) or (
         "r5-active-" in name and any(ch in name for ch in "*?["))
 
