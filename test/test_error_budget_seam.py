@@ -172,16 +172,21 @@ EXPECTED_AGREED_BUDGETS = {
         "search-availability": "availability",
         "search-latency-p95": "latency",
     },
-    # OpenSLO v2 SLOs declare no type: these four record the kind nthlayer-common infers
+    # OpenSLO v2 SLOs declare no type: these entries record the kind nthlayer-common infers
     # (from the SLO's name, or "duration" in its query). Recorded, not proven.
     "opensrm/spec/v2/examples/migration/api-full-v2.yaml": {
         "payment-api-availability": "availability",
         "payment-api-error-rate": "error_rate",
+        # Its bound is the opensrm.nthlayer.io/latency-threshold annotation,
+        # read since opensrm-8jpp (nthlayer-common 5.23.0, nthlayer-generate 5.0.4).
+        "payment-api-latency": "latency",
     },
     # Load since opensrm-1qy1 (nthlayer-common 5.22.0), each with an SLO
     # $ref'd from a slos/ file beside it.
     "opensrm/spec/v2/examples/service-manifest-full.yaml": {
         "payment-availability": "availability",
+        # The same annotation, on an inline OpenSLO SLO (opensrm-8jpp).
+        "payment-latency-p99": "latency",
     },
     "opensrm/spec/v2/examples/services/api.yaml": {
         "checkout-availability": "availability",
@@ -207,14 +212,6 @@ EXPECTED_READ_NOT_WRITTEN = {
     ("nthlayer-generate/examples/opensrm/batch.reliability.yaml", "error_rate"): _T13C,
     ("nthlayer-generate/examples/opensrm/stream.reliability.yaml", "error_rate"): _T13C,
     ("nthlayer-generate/examples/opensrm/worker.reliability.yaml", "error_rate"): _T13C,
-    ("opensrm/spec/v2/examples/migration/api-full-v2.yaml", "payment-api-latency"): (
-        "opensrm-8jpp: a v2 latency bound is read from the objective"
-    ),
-    # Its bound is only the opensrm.nthlayer.io/latency-threshold annotation,
-    # which the published packages do not read yet.
-    ("opensrm/spec/v2/examples/service-manifest-full.yaml", "payment-latency-p99"): (
-        "opensrm-8jpp: a v2 latency bound is read from the objective"
-    ),
 }
 
 # One budget per request-ratio kind that both sides must agree on, named so
