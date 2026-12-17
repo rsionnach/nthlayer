@@ -52,5 +52,5 @@ jobs:
           NTHLAYER_ECOSYSTEM_ROOT: ${{ github.workspace }}
         run: >
           uv run --isolated --no-project --python 3.11
-          --with nthlayer-generate --with nthlayer-workers --with pytest
+          --with nthlayer-generate --with nthlayer-workers --with pytest --with pyyaml
           pytest -q nthlayer/test/test_error_budget_seam.py

@@ -196,6 +196,11 @@ def _show(value: Any) -> str:
 def _content_mismatch(row: dict, args: argparse.Namespace) -> str | None:
     """Why *row* does not satisfy the command's content options, or None
     when it does (or none were given)."""
+    after = getattr(args, "created_after", None)
+    if after is not None:
+        why = _created_before(row, after)
+        if why is not None:
+            return why
     for spec in getattr(args, "where", None) or []:
         path, expected = _split(spec)
         actual = _lookup(row, path)
@@ -267,7 +272,38 @@ def _budget_severity_mismatch(data: Any) -> str | None:
     return None
 
 
+def _aware_timestamp(value: str) -> dt.datetime:
+    """argparse type for --created-after: an ISO 8601 time with a zone."""
+    try:
+        parsed = _parse_iso(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an ISO 8601 time: {value!r}") from None
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"no time zone in {value!r}; give one, e.g. +00:00")
+    return parsed
+
+
+def _created_before(row: dict, after: dt.datetime) -> str | None:
+    """Why *row* was not created at or after *after*, or None when it was.
+    A row whose created_at is missing, unreadable or zoneless is refused:
+    it cannot be shown to belong to this run."""
+    raw = row.get("created_at")
+    try:
+        created = _parse_iso(raw) if isinstance(raw, str) else None
+    except ValueError:
+        created = None
+    if created is None or created.tzinfo is None:
+        return f"created_at is {raw!r}, expected a time with a zone"
+    if created < after:
+        return f"created_at {raw} is before {after.isoformat()}"
+    return None
+
+
 def _add_content_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--created-after", type=_aware_timestamp, default=None,
+                        metavar="ISO8601",
+                        help="the row must have been created at or after this time "
+                             "(with a zone): binds a wait to one run [opensrm-gtdg]")
     parser.add_argument("--where", action="append", metavar="PATH=VALUE",
                         help="the row must carry VALUE at dotted PATH (repeatable). "
                              "VALUE is a number when it reads as one, else a string")
@@ -389,7 +425,10 @@ async def cmd_wait_assessment_kind(args: argparse.Namespace) -> None:
 async def cmd_wait_case(args: argparse.Namespace) -> None:
     async with CoreAPIClient(base_url=args.core_url) as client:
         async def fetch(c):
-            return await c.get_cases(service=args.service, limit=50)
+            # Core serves cases oldest first within a priority, so a page of
+            # 50 could end before this run's case once earlier runs' cases
+            # pile up; ask for core's cap (server.py LIMIT_CAP) [opensrm-gtdg].
+            return await c.get_cases(service=args.service, limit=1000)
 
         case = await _poll_rows(
             client,

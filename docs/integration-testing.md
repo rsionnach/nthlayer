@@ -24,8 +24,9 @@ cross-reference.
 - `test/test_demo_specs_migrate.py` — every manifest in `demo/specs`
   migrates with the published nthlayer-generate (`nthlayer
   migrate-manifest`) to a v2 manifest that loads, with the same SLOs:
-  judgment SLOs keep their type, the others keep their query
-  (opensrm-jg1e). Runs in a few seconds, no Docker.
+  a classical SLO keeps its name and query; a judgment SLO keeps its type
+  and loads as `{service}-{type}`, the v2 parser's name for an inline
+  judgment item (opensrm-jg1e, opensrm-a742). Runs in a few seconds, no Docker.
   CI: `.github/workflows/demo-specs.yml` (push/PR to main, nightly).
 
   Two sibling repos keep **copies** of `demo/specs` for their own tests:
@@ -237,7 +238,9 @@ these rules and nothing else, so without them every SLO reads NO_DATA
 (opensrm-oj7a; test: `test/test_demo_generate.sh`).
 
 `cmd_start` also brings up Grafana (anonymous Viewer on :3000, the
-Prometheus datasource provisioned) and waits for `/api/health`. It then
+Prometheus datasource provisioned) and waits up to `GRAFANA_WAIT` seconds
+(default 30) for `/api/health`; when it gives up, `docker compose -f
+test/docker-compose.yml logs grafana` says why. It then
 loads nthlayer-generate's own dashboards: `generate-dashboard` over every
 spec in `demo/specs`, each file POSTed as written to `/api/dashboards/db`
 (it is that API's body, which file provisioning cannot read) as Grafana's
@@ -251,6 +254,14 @@ and runs `nthlayer-bench --core-url` against the demo core in the terminal
 (with no terminal it prints the command instead). The demo no longer serves
 nthlayer-site: the site's walkthrough is example data, not the running stack
 (opensrm-a5dh; test: `test/test_demo_live_view.sh`).
+
+Running `./demo/demo.sh scenario` again against one `start`: the waits for
+the run's own rows (breach, snapshot, triage, case, deploy_gate) take
+`--created-after` the run's start, so it never reads an earlier run's rows
+(opensrm-gtdg). It still needs a fresh breach, and measure emits one only
+when an SLO moves into breach: while fraud-detect's SLO is still in breach
+from the last run, step 3 fails after 180s. Run `teardown && start` between
+runs, or wait for the SLO to recover.
 
 Once the fake services are up, `cmd_start` waits until Prometheus reports
 every scrape target in `test/prometheus.yml` up (`/api/v1/targets`), and

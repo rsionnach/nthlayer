@@ -72,7 +72,7 @@ sidecar (opensrm-jmy.7 + jmy.18). Own repo, own release-please, own
 Dockerfile. Console script: `nthlayer-override-adapter serve`.
 
 Separate concern (not in the active count):
-`nthlayer-site/` — marketing/demo site (HTML/JS, no Python).
+`nthlayer-site/` — marketing site (HTML/JS, no Python).
 
 Deprecated standalone repos (`nthlayer-observe`, `nthlayer-learn`,
 `nthlayer-measure`, `nthlayer-correlate`, `nthlayer-respond`) were
@@ -345,7 +345,9 @@ examples, generator-specific scripts.
     SLO must declare `indicator.query`, and the loaded SLOs must be exactly
     the file's, each with that query (opensrm-gx3e). Also
     `test/test_demo_specs_migrate.py`: the same files migrate with the
-    published nthlayer-generate, keeping their SLOs (opensrm-jg1e).
+    published nthlayer-generate, keeping their SLOs: classical ones by name
+    and query, judgment ones by type, loaded as `{service}-{type}`
+    (opensrm-jg1e, opensrm-a742).
     Nightly and on PRs.
   - `otel-collector.yml` — `test/test_otel_collector.py` against the
     pinned otelcol-contrib image, with `fake-service.py --type ai-gate` (published

@@ -414,7 +414,7 @@ wait_grafana_ready() {
     info "Polling $GRAFANA_URL/api/health ..."
     until curl -sf "$GRAFANA_URL/api/health" &>/dev/null; do
         if [[ $(date +%s) -ge $deadline ]]; then
-            error "Grafana did not become ready after ${wait_s}s — check Docker logs"
+            error "Grafana did not become ready in GRAFANA_WAIT=${wait_s}s; see: docker compose -f $TEST_DIR/docker-compose.yml logs grafana"
             return 1
         fi
         sleep 1
@@ -425,9 +425,15 @@ wait_grafana_ready() {
 # Is GRAFANA_PORT taken by something other than this stack's own Grafana?
 # Compose would fail on it after Prometheus is already up, so start checks
 # first. Probes with bash's /dev/tcp: no lsof or ss needed [opensrm-a5dh].
+# Both loopbacks: a listener on ::1 alone still stops compose binding the
+# port [opensrm-4ex5].
 grafana_port_taken() {
     [[ -n "$(docker compose -f "$TEST_DIR/docker-compose.yml" ps -q grafana 2>/dev/null)" ]] && return 1
-    (exec 3<>"/dev/tcp/127.0.0.1/${GRAFANA_PORT}") 2>/dev/null
+    local host
+    for host in 127.0.0.1 ::1; do
+        (exec 3<>"/dev/tcp/${host}/${GRAFANA_PORT}") 2>/dev/null && return 0
+    done
+    return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -741,7 +747,10 @@ cmd_demo() {
         return 1
     fi
 
-    local budget_url="$PROMETHEUS_URL/graph?g0.expr=slo%3Aerror_budget_remaining%3Aratio&g0.tab=0"
+    # The series nthlayer-common names ERROR_BUDGET_REMAINING. Its only
+    # character a query string needs escaped is ':'.
+    local budget_series="slo:error_budget_remaining:ratio"
+    local budget_url="$PROMETHEUS_URL/graph?g0.expr=${budget_series//:/%3A}&g0.tab=0"
     info "Grafana:    $GRAFANA_URL"
     info "Prometheus: $budget_url"
     open_url "$GRAFANA_URL"
@@ -775,6 +784,14 @@ cmd_demo() {
 # baseline between runs: ./demo/demo.sh teardown && ./demo/demo.sh start
 # (no Prometheus volume is mounted, so docker compose down wipes the
 # TSDB).
+# The waits for a run's own rows (breach, snapshot, triage, case,
+# deploy_gate) take only rows created since it began (RUN_STARTED), so a
+# second run never reads the first run's [opensrm-gtdg]. That does not make
+# a quick re-run work: measure emits a quality_breach only when an SLO
+# moves into breach (nthlayer-workers measure/worker.py,
+# _detect_transitions), so while fraud-detect's SLO is still in breach from
+# the last run, this run's step 3 gets none and fails after 180s. Run
+# teardown && start between runs, or wait until the SLO has recovered.
 
 cmd_scenario() {
     header "NthLayer Demo — Running Scenario"
@@ -872,18 +889,25 @@ cmd_scenario() {
     # portfolio_status + slo_status assessments. Pattern (b) per the
     # 42y.16 audit — no on-demand CLI invocation.
     #
-    # `2>/dev/null` is load-bearing: render-portfolio writes diagnostic
-    # notes (slo-fetch failures, unreachable core) to stderr and a clean
-    # table to stdout. Suppressing stderr here keeps the demo terminal
-    # uncluttered for the audience; the helper exits 0 on any failure
-    # so `set -euo pipefail` does not abort the scenario.
+    # render-portfolio writes diagnostic notes (slo-fetch failures,
+    # unreachable core) to stderr and a clean table to stdout. Its stderr
+    # goes to $OUTPUT_DIR/render-portfolio.log, off the audience's terminal
+    # but kept, since the helper exits 0 on any failure and an empty table
+    # would otherwise say nothing about why [opensrm-4ex5].
     clog "$C_OBSERVE" "observe" "baseline portfolio:"
-    $RUN_BENCH python "$ASSERTIONS" render-portfolio --core-url "$CORE_URL" 2>/dev/null \
+    $RUN_BENCH python "$ASSERTIONS" render-portfolio --core-url "$CORE_URL" 2>>"$OUTPUT_DIR/render-portfolio.log" \
         | while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done
     sleep "$PAUSE"
 
     # ── Step 2: Trigger Incident ───────────────────────────
     header "Step 2: Triggering Incident"
+    # The waits for this run's own rows (the breach, snapshot, triage, case
+    # and deploy_gate) take only rows created since it began, so a second run
+    # against one start never reads the first run's [opensrm-gtdg]. Steps 4
+    # and 8 read the latest periodic slo_status and portfolio_status, which
+    # are not any one run's.
+    local RUN_STARTED
+    RUN_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
     clog "$C_GENERATE" "generate" "scenario-runner driving fake-services through cascading-failure scenario"
     $RUN_SCENARIO "$SCENARIO_RUNNER" \
         --scenario "$SCENARIO_FILE" \
@@ -901,9 +925,9 @@ cmd_scenario() {
     clog "$C_MEASURE" "measure" "waiting for measure worker to emit quality_breach for fraud-detect..."
     local breach_out
     breach_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type quality_breach \
-        --service fraud-detect --core-url "$CORE_URL" \
+        --service fraud-detect --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 180 --interval 2) \
-        || { clog "$C_MEASURE" "measure" "no quality_breach after 180s — services may have recovered"; \
+        || { clog "$C_MEASURE" "measure" "no quality_breach for fraud-detect in 180s since $RUN_STARTED (measure emits one when an SLO moves into breach)"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$breach_out"
     local QUALITY_BREACH_ID="$VERDICT_ID"
@@ -933,13 +957,11 @@ cmd_scenario() {
     # `$RUN_WORKERS` rather than `$RUN_BENCH` because the engine lives in
     # nthlayer-workers, not in the bench venv used by `$ASSERTIONS`.
     #
-    # `2>/dev/null` is load-bearing for the same reason as render-portfolio:
-    # the helper writes operator diagnostics to stderr (fetch failures,
-    # malformed payloads) and the narrative table to stdout. Suppress
-    # stderr to keep the demo terminal clean; the helper exits 0 on any
-    # failure so `set -euo pipefail` does not abort the scenario.
+    # Its stderr is kept in a log for the same reason as render-portfolio's:
+    # the helper writes operator diagnostics there (fetch failures,
+    # malformed payloads) and exits 0 on any failure.
     $RUN_WORKERS python "$RENDER_EXPLANATION" \
-        --core-url "$CORE_URL" --service fraud-detect 2>/dev/null \
+        --core-url "$CORE_URL" --service fraud-detect 2>>"$OUTPUT_DIR/render-explanation.log" \
         | while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done
     sleep "$PAUSE"
 
@@ -948,7 +970,7 @@ cmd_scenario() {
     clog "$C_CORRELATE" "correlate" "waiting for correlation_snapshot from correlate worker..."
     local snap_out
     snap_out=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind correlation_snapshot \
-        --core-url "$CORE_URL" --timeout 60 --interval 2) \
+        --created-after "$RUN_STARTED" --core-url "$CORE_URL" --timeout 60 --interval 2) \
         || { clog "$C_CORRELATE" "correlate" "no correlation_snapshot in 60s"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$snap_out"
@@ -960,7 +982,7 @@ cmd_scenario() {
     clog "$C_RESPOND" "respond" "waiting for triage verdict from respond worker..."
     local triage_out
     triage_out=$($RUN_BENCH python "$ASSERTIONS" wait-verdict-type triage \
-        --core-url "$CORE_URL" --timeout 60 --interval 1) \
+        --created-after "$RUN_STARTED" --core-url "$CORE_URL" --timeout 60 --interval 1) \
         || { clog "$C_RESPOND" "respond" "no triage verdict in 60s"; \
              wait $SCENARIO_PID 2>/dev/null || true; return 1; }
     eval "$triage_out"
@@ -969,10 +991,12 @@ cmd_scenario() {
 
     # Case (operator queue entry) — created eagerly by respond at incident open
     local case_out
-    # Pending only: a case an earlier scenario run left resolved in the same
-    # core is not this run's, and step 6 waits on this one [opensrm-478h].
+    # This run's case, in any state: one an earlier run left open or resolved
+    # in the same core is older than RUN_STARTED [opensrm-478h, opensrm-gtdg],
+    # and one the presenter has already claimed in Bench is leased, not
+    # pending.
     case_out=$($RUN_BENCH python "$ASSERTIONS" wait-case \
-        --service fraud-detect --where state=pending --core-url "$CORE_URL" \
+        --service fraud-detect --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 30 --interval 1) \
         || step_failed "step 6: no case visible in 30s"
     if [[ -n "$case_out" ]]; then
@@ -1052,7 +1076,7 @@ cmd_scenario() {
         --service payment-api \
         --tier critical \
         --core-url "$CORE_URL" \
-        > "$gate_out" 2>/dev/null
+        > "$gate_out" 2>"$OUTPUT_DIR/gate.err"
     local GATE_EXIT=$?
     set -e
 
@@ -1081,10 +1105,10 @@ cmd_scenario() {
             clog "$C_OBSERVE" "observe" "deploy APPROVED" ;;
         1:*)
             clog "$C_OBSERVE" "observe" "deploy gate could not evaluate (exit 1)"
-            step_failed "step 7: deploy gate evaluation error (exit 1)" ;;
+            step_failed "step 7: deploy gate evaluation error (exit 1); see $OUTPUT_DIR/gate.err" ;;
         *)
             clog "$C_OBSERVE" "observe" "deploy gate inconclusive (exit=$GATE_EXIT, decision='$GATE_DECISION')"
-            step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT, decision '$GATE_DECISION')" ;;
+            step_failed "step 7: deploy gate inconclusive (exit $GATE_EXIT, decision '$GATE_DECISION'); see $OUTPUT_DIR/gate.err" ;;
     esac
 
     # Surface the deploy_gate assessment id the gate just emitted into
@@ -1093,7 +1117,7 @@ cmd_scenario() {
     # store keeps the change demo-side without modifying workers.
     local gate_anchor
     gate_anchor=$($RUN_BENCH python "$ASSERTIONS" wait-assessment-kind deploy_gate \
-        --service payment-api --core-url "$CORE_URL" \
+        --service payment-api --created-after "$RUN_STARTED" --core-url "$CORE_URL" \
         --timeout 15 --interval 1 2>/dev/null) \
         || step_failed "step 7: the gate's deploy_gate assessment not in core after 15s"
     if [[ -n "$gate_anchor" ]]; then
@@ -1120,7 +1144,7 @@ cmd_scenario() {
         clog "$C_OBSERVE" "observe" "post-incident portfolio assessment: $ASSESSMENT_ID"
     fi
     clog "$C_OBSERVE" "observe" "rendering:"
-    $RUN_BENCH python "$ASSERTIONS" render-portfolio --core-url "$CORE_URL" 2>/dev/null \
+    $RUN_BENCH python "$ASSERTIONS" render-portfolio --core-url "$CORE_URL" 2>>"$OUTPUT_DIR/render-portfolio.log" \
         | while IFS= read -r line; do clog "$C_OBSERVE" "observe" "$line"; done
     echo ""
 

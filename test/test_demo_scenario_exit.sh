@@ -52,6 +52,9 @@ echo "$key" >> "$STUB_LOG"
 printf '%s\n' "$*" >> "$STUB_LOG.argv"
 # STUB_FAIL lists keys to time out: "key" on every call, "key#N" on the Nth.
 n="$(grep -cxF -- "$key" "$STUB_LOG")"
+# render-portfolio's diagnostics go to stderr, which demo.sh keeps in a log:
+# each call writes its own number, so each call site's redirect is checked.
+[[ "$sub" == render-portfolio ]] && echo "$n" >&2
 for f in ${STUB_FAIL:-}; do
     if [[ "$f" == "$key" || "$f" == "$key#$n" ]]; then
         echo "$key: timed out after 1s" >&2
@@ -78,6 +81,8 @@ SH
 cat > "$STUBS/workers" <<'SH'
 #!/usr/bin/env bash
 # argv: nthlayer-workers gate ...   or   python <render_explanation.py> ...
+# Both write a diagnostic to stderr, which demo.sh keeps in a log.
+echo "stub diagnostic" >&2
 if [[ "$1" == "nthlayer-workers" && "$2" == "gate" ]]; then
     echo "gate" >> "$STUB_LOG"
     # STUB_GATE_DECISION=none prints nothing, as when uv cannot launch it.
@@ -185,18 +190,55 @@ assert_calls() {
 }
 
 echo "=== Every step succeeds: exit 0 ==="
+rm -rf "$WORK/out"
 run_case all-ok 0
+# The helpers' stderr is kept in demo-output, not thrown away: a failure
+# step_failed points at (gate.err) or an empty table must have its reason.
+portfolio_calls=()
+[[ -e "$WORK/out/render-portfolio.log" ]] && mapfile -t portfolio_calls < "$WORK/out/render-portfolio.log"
+if [[ "${portfolio_calls[*]-}" == "1 2" ]]; then
+    pass "all-ok: both render-portfolio calls (steps 1 and 8) keep their stderr"
+else
+    fail "all-ok: render-portfolio.log holds calls '${portfolio_calls[*]-}', want 1 and 2"
+fi
+for log in render-explanation.log gate.err; do
+    if [[ -s "$WORK/out/$log" ]]; then
+        pass "all-ok: helper stderr kept in $log"
+    else
+        fail "all-ok: no helper stderr in $WORK/out/$log"
+    fi
+done
 assert_ran all-ok gate yes
 assert_ran all-ok wait-retrospective yes
 # Step 6 waits for the operator to resolve the case the triage opened, then
 # for the retrospective learn writes once the chain is quiet [opensrm-478h].
 assert_calls all-ok case 2
 assert_argv all-ok wait-case --where id=c-1 --where state=resolved
-# Each wait is bound to this run: step 5 takes a pending case (an earlier
-# run's is resolved), and the retrospective is the one of the snapshot the
+# Each wait for this run's own rows is bound to it. The breach, snapshot,
+# triage, case and deploy_gate waits all take rows created since one run
+# start, and the
+# case wait takes this run's case in any state (claimed in Bench, it is
+# leased) [opensrm-gtdg]. The retrospective is the one of the snapshot the
 # case is anchored on (a trigger: respond anchors it on the first breach
 # verdict), not the newest in core.
-assert_argv all-ok wait-case --service fraud-detect --where state=pending
+run_started=()
+for wait in "wait-verdict-type quality_breach" "wait-assessment-kind correlation_snapshot --created-after" \
+            "wait-verdict-type triage" "wait-case --service fraud-detect" \
+            "wait-assessment-kind deploy_gate"; do
+    line="$(grep -m1 -F -- " $wait " "$WORK/stub.log.argv" || true)"
+    read -ra argv <<< "$line"
+    value=""
+    for i in "${!argv[@]}"; do
+        [[ "${argv[$i]}" == --created-after ]] && value="${argv[$((i + 1))]:-}"
+    done
+    [[ " $line " == *" --where state="* ]] && fail "all-ok: $wait filters on state: $line"
+    run_started+=("${value:-<none>}")
+done
+if [[ "${run_started[0]}" != "<none>" && $(printf '%s\n' "${run_started[@]}" | sort -u | wc -l) -eq 1 ]]; then
+    pass "all-ok: breach, snapshot, triage, case and deploy_gate waits take rows created since ${run_started[0]}"
+else
+    fail "all-ok: --created-after per wait: ${run_started[*]}"
+fi
 assert_argv all-ok correlation_snapshot --contains data.parent_ids=v-breach
 assert_argv all-ok wait-retrospective --snapshot-id a-correlation_snapshot --closed-by quiet
 
