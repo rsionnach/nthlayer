@@ -23,6 +23,9 @@
 #      NTHLAYER_GENERATED_RULES_DIR unset in the test's own environment,
 #      Prometheus loads every generated file (wait_generated_rules_loaded
 #      returns 0, loaded_generated_rules lists them all).
+#   6b. On that Prometheus, the otel-collector target (not started here) is
+#      listed by down_scrape_targets and wait_scrape_targets_up fails: the
+#      target check, run against the real API's answer [opensrm-adza].
 #   7. With NTHLAYER_GENERATED_RULES_DIR unset, the mount is the empty
 #      tracked dir and wait_generated_rules_loaded fails, so a broken mount
 #      cannot pass as loaded.
@@ -202,6 +205,30 @@ if COMPOSE_PROJECT_NAME="$PROJECT" NTHLAYER_TEST_PROMETHEUS_PORT="$PROM_PORT" \
     done
 else
     fail "Prometheus did not start under compose project $PROJECT"
+fi
+
+echo "Test 6b: the scrape-target check reads the real Prometheus's targets"
+# Only Prometheus is up in this project, so its otel-collector target (a
+# compose service) cannot be scraped: it is listed as down or not yet
+# scraped, and the wait fails [opensrm-adza]. The fake-service targets are
+# the host's, so a running demo may have them up; they are not asserted.
+# Polled: just after Test 6's /-/reload, Prometheus briefly reports no
+# active target at all (which the check rightly reads as not ready).
+otel_url="http://otel-collector:8889/metrics"
+listed_otel() {
+    down="$(down_scrape_targets)" \
+        && grep -qxF "otel-collector $otel_url" <<<"$(awk '{print $1, $2}' <<<"$down")"
+}
+for _ in $(seq 1 20); do listed_otel && break; sleep 1; done
+if listed_otel; then
+    pass "down_scrape_targets lists otel-collector at $otel_url"
+else
+    fail "down_scrape_targets did not list otel-collector at $otel_url: '${down:-}'"
+fi
+if SCRAPE_TARGETS_WAIT=5 wait_scrape_targets_up 2>/dev/null; then
+    fail "wait_scrape_targets_up returned 0 with otel-collector not running"
+else
+    pass "wait_scrape_targets_up fails with otel-collector not running"
 fi
 
 echo "Test 7: without the mount, the load check fails"

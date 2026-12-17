@@ -258,6 +258,46 @@ wait_generated_rules_loaded() {
     done
 }
 
+# Prometheus's active scrape targets that are not up, one per line:
+# "<job> <scrapeUrl> <health>: <lastError>" (health is "down" or "unknown"),
+# or one "(no active scrape target)" line before Prometheus has discovered
+# any. Prints nothing when every target is up; fails when Prometheus cannot
+# be read. Shape: Prometheus HTTP API, GET /api/v1/targets [opensrm-adza].
+down_scrape_targets() {
+    local body
+    body="$(curl -fsS "$PROMETHEUS_URL/api/v1/targets?state=active")" || return 1
+    jq -r '.data.activeTargets
+        | if length == 0 then "(no active scrape target)"
+          else .[] | select(.health != "up")
+               | "\(.labels.job) \(.scrapeUrl) \(.health): \(.lastError)"
+          end' <<<"$body" 2>/dev/null
+}
+
+# Wait until every scrape target in test/prometheus.yml is up. Before this,
+# start said "Infrastructure ready" while Prometheus could reach none of the
+# fake services, and every SLO read NO_DATA for the whole scenario with no
+# error [opensrm-adza]. Fails naming each target still down.
+wait_scrape_targets_up() {
+    local wait_s="${SCRAPE_TARGETS_WAIT:-30}"
+    local deadline=$(( $(date +%s) + wait_s )) down
+    while :; do
+        if down="$(down_scrape_targets)"; then
+            [[ -z "$down" ]] && return 0
+        else
+            down="Prometheus at $PROMETHEUS_URL did not answer /api/v1/targets"
+        fi
+        if [[ $(date +%s) -ge $deadline ]]; then
+            error "Prometheus scrape targets not up after ${wait_s}s:"
+            local line
+            while IFS= read -r line; do error "  $line"; done <<<"$down"
+            error "On Linux, a host firewall can drop scrapes from the compose network to"
+            error "the host's ports 8001-8008 (docs/integration-testing.md, \"Linux hosts\")."
+            return 1
+        fi
+        sleep 1
+    done
+}
+
 # Bring up the named services of test/docker-compose.yml with Prometheus's
 # generated-rules mount pointed at $GENERATED_RULES_DIR. A function so
 # test/test_demo_generate.sh runs the bring-up cmd_start runs [opensrm-oj7a].
@@ -549,8 +589,9 @@ cmd_start() {
         success "  $name PID $(cat "$OUTPUT_DIR/fake-${name}.pid")"
     done
 
-    info "Waiting 3 seconds for services to register with Prometheus..."
-    sleep 3
+    info "Waiting for Prometheus to scrape every target ..."
+    wait_scrape_targets_up || exit 1
+    success "Prometheus is scraping every target"
 
     # 5. nthlayer-core (saun.3 — replaces direct verdict-store access).
     # Port-conflict check happened at cmd_start entry (fail-fast).

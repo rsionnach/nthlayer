@@ -245,6 +245,35 @@ and runs `nthlayer-bench --core-url` against the demo core in the terminal
 nthlayer-site: the site's walkthrough is example data, not the running stack
 (opensrm-a5dh; test: `test/test_demo_live_view.sh`).
 
+Once the fake services are up, `cmd_start` waits until Prometheus reports
+every scrape target in `test/prometheus.yml` up (`/api/v1/targets`), and
+fails naming each target still down and its last scrape error. Before this
+the start said "Infrastructure ready" while Prometheus reached none of the
+fake services, and every SLO read NO_DATA for the whole scenario with no
+error (opensrm-adza; test: `test/test_demo_scrape_targets.sh`, and against
+the pinned Prometheus in `test/test_demo_generate.sh`).
+
+Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
+demo never rewrites a sibling's `uv.lock`, however stale a common release has
+made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
+
+### Linux hosts
+
+The fake services, core and workers run on the host; Prometheus runs in a
+container on the compose network (`test_default`, its own `br-*` bridge) and
+scrapes them at `host.docker.internal`, which compose maps to the host
+gateway. A host firewall that allows Docker traffic only on `docker0` drops
+those scrapes: on kurama, ufw's Docker rules covered `docker0` alone, and
+every fake-service target was down until the bridge was allowed. Allow the
+compose network's subnet to reach the host's ports 8001-8008:
+
+```bash
+subnet=$(docker network inspect test_default -f '{{(index .IPAM.Config 0).Subnet}}')
+sudo ufw allow from "$subnet" to any port 8001:8008 proto tcp
+```
+
+`./demo/demo.sh start` names the down targets when this is the cause.
+
 For worker pipeline architecture see
 `docs/superpowers/specs/2026-04-25-p3-e1-respond-coordinator-worker-design.md`.
 For demo orchestration see `demo/demo.sh` header and
