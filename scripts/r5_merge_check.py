@@ -43,7 +43,8 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    rejoined with the rest it puts at the start of the body (``subject_of``).
    None: refused.
 4. Each bead's archive is ``<root>/.claude/r5-state-<id>-completed.json`` or
-   ``r5-state-<id>-<name>-completed.json`` (r5-supervise's Final step 3a;
+   ``r5-state-<id>-<name>-completed.json``, or that name numbered from 2,
+   ``-<name>-2`` (r5-supervise's Final step 3a; opensrm-m57x;
    ``<id>`` with or without its dots as hyphens). An archive counts only if
    its record's ``repo`` is the PR's repository name: a bead gated in
    another repo says nothing about this PR's tree. The repo part of the

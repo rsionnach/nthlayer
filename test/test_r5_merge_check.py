@@ -541,6 +541,16 @@ def test_a_second_archive_under_any_short_repo_name_is_read(tmp_path, stub, name
     assert name in mc.judge(tmp_path, REPO, "7", BOUND)
 
 
+def test_a_numbered_archive_is_read(tmp_path, stub):
+    """A third gate of a bead in one repo archives as -<repo>-2 (opensrm-m57x):
+    the earlier gates' archives judge another tree; the numbered one is this
+    PR's."""
+    archive(tmp_path, "r5-state-fx.1-completed.json", tree="cd" * 20)
+    archive(tmp_path, "r5-state-fx.1-nthlayer-completed.json", tree="cd" * 20)
+    archive(tmp_path, "r5-state-fx.1-nthlayer-2-completed.json")
+    assert "r5-state-fx.1-nthlayer-2-completed.json" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
 def test_a_glob_match_of_another_bead_is_not_its_record(tmp_path, stub):
     """r5-state-fx-1-*-completed.json also matches bead fx.1.2's hyphenated
     archive: the record's target_bead decides."""

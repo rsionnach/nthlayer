@@ -235,7 +235,8 @@ examples, generator-specific scripts.
     input and refuses, with a reason from a fixed set, a record whose rounds
     would contradict its own `completed_passes`, or one of whose pass
     summaries has no `name` (opensrm-edix). `archive <state> --root <root>`
-    is Final step 3a in one command: build, validate, the archive name,
+    is Final step 3a in one command: build, validate, the archive name
+    (after the two 3a names, the repo name numbered from 2, opensrm-m57x),
     a move that never overwrites, then the state file removed. r5-supervise
     calls it through the workspace shim `.claude/bin/r5-record.sh`, and
     `r5_baseline.py` re-derives a record's rounds to check them.

@@ -352,7 +352,9 @@ that is the provenance pass's kill check.
   (opensrm-r6vd). A completed run is archived, as its built record,
   to `.claude/r5-state-<bead>-completed.json`, or
   `r5-state-<bead>-<repo>-completed.json` for a bead's second gate in another
-  repo; an archive is never overwritten.
+  repo, then that name numbered from 2 (`r5-state-<bead>-<repo>-2-completed.json`)
+  for a gate run again in one repo, a re-gate after merging main say
+  (opensrm-m57x); an archive is never overwritten.
 - **State writes.** Every write goes through `scripts/r5_state.py` (shim
   `.claude/bin/r5-state.sh`): `init` creates the file, `write` replaces it
   with a new version, both reading the new state on stdin; `path` prints the
