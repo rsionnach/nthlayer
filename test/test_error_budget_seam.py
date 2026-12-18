@@ -267,6 +267,7 @@ EXPECTED_REJECTED = {
     "opensrm/spec/v2/examples/x-service-type.yaml": "opensrm-ta0m",
     "opensrm/spec/v2/examples/slos/baseline-availability.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/slos/payment-availability.yaml": _REF_TARGET,
+    "opensrm/spec/v2/examples/slos/payment-latency-p99.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/services/slos/checkout-latency-p99.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/services/ai-gate.yaml": "opensrm-moq0",
 }
