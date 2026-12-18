@@ -22,7 +22,9 @@ A gate reads main checkouts it does not own. Measured across the members on
 | `nthlayer-common = { path = "../nthlayer-common" }` | generate, core, workers, bench, override-adapter `pyproject.toml` | common's main checkout |
 | `opensrm_spec_dir = "../opensrm"` (`OPENSRM_SPEC_DIR` overrides) | common, workers `pyproject.toml` + `tests/conftest.py` | opensrm's main checkout |
 | `Path(__file__).resolve().parents[N] / "opensrm"` | generate tests (`test_v2_manifest_routing.py`, `golden/_corpus.py`, and others) | opensrm's main checkout |
-| `.claude/bin/*.sh` shims | every gate step (r5-record, r5-state, r5-findings, eco-doctor, ...) | the front door's main checkout |
+| `.claude/bin/*.sh` shims and `.claude/hooks/*.sh` | every gate step (r5-record, r5-state, r5-findings, eco-doctor, ...) and the state and merge hooks | the front door's main checkout |
+| a consumer's suite run as a round 0 step | an opensrm gate runs nthlayer-common's suite in common's main checkout, with `OPENSRM_SPEC_DIR` set to the gated worktree (opensrm-boar's `common-spec-tests`, 96 s) | common's main checkout |
+| `scripts/r5_corpus.py` `DEFAULT_WORKSPACE = parents[2]` | the r5-corpus shim, which passes no workspace | the ecosystem root |
 
 So anything that moves one of those checkouts while a gate is running
 changes what the gate tests, and the gate still writes a clean record. Every
@@ -98,12 +100,20 @@ merges without its combination with newer commits ever being tested
 so they ship with a merge queue that closes it (opensrm-d7ky.8):
 
 1. A per-repo merge lock, held only while a batch merges.
-2. The batch updates its branch onto current `main`. If `main` has not moved
-   since the gate, the gated tree is the merge tree, and it merges as today.
-3. Otherwise its own change must be unchanged: the `git patch-id` of the
-   gated diff and of the updated diff must be equal. A conflict resolution
-   or any new edit changes the patch, and that is a full re-gate.
-4. With equal patch-ids, round 0 (lint and the full suite on every CI
+2. If current `main` is an ancestor of the gated head, the merge adds
+   nothing the gate did not see, and it merges as today. "`main` has not
+   moved since the gate started" is not enough: a branch cut before `main`
+   moved is gated from its older merge-base.
+3. Otherwise the batch updates its branch onto current `main`, and its own
+   change must be unchanged: the gated diff and the updated diff, each taken
+   as `git diff -U0` with the `index` lines and the hunk-header line numbers
+   removed, must be byte-identical. A conflict resolution, a re-indent or any
+   other edit to the branch's lines, or a dropped line of `main`'s, makes
+   them differ, and that is a full re-gate. Not `git patch-id`: it ignores
+   whitespace, so a re-indent in Python passes it, and it hashes context
+   lines, so an edit to `main` next to the branch's lines fails it. Both
+   were reproduced on 2026-12-18.
+4. With identical diffs, round 0 (lint and the full suite on every CI
    Python) runs on the updated tree, in a fresh gate folder pinned to current
    `main`, and is recorded as `merge_verified`.
 5. The merge hook accepts a CLEAN verdict on the gated tree plus
@@ -113,17 +123,21 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
 At lane kickoff and gate start, a check lists the files each in-flight
 branch in the repo changes and reports overlap with the new batch
 (opensrm-d7ky.9). It only steers batch formation away from collisions; the
-patch-id check is the guarantee.
+diff comparison is the guarantee.
 
-What is left uncaught: a semantic clash across files that the full suite does
-not detect. One gate per repo does not catch it either.
+What is left uncaught: a semantic clash that the full suite does not detect,
+across files or with `main`'s edits next to the branch's lines, which the
+comparison deliberately ignores; and a resolution that moves the branch's
+lines unchanged to another place in the same file. One gate per repo does
+not catch the first either; round 0 catches most of the rest.
 
 **Speed.** Batching keeps its value: the sequential reviewer passes, the
 expensive part, are still paid once per batch, and steps per member are
-unchanged. The merge queue adds no reviewer step: nothing when `main` has not
-moved, one round 0 run when it has (common's full suite took about 1.5
-minutes on 2026-12-18), and a re-gate only on a real collision, which already
-costs a re-gate today. What it removes is the biggest wait now: a second batch
+unchanged. The merge queue adds no reviewer step: nothing when `main` is an
+ancestor of the gated head, one round 0 run when it is not (common's full
+suite took about 1.5 minutes on 2026-12-18), and a re-gate only when the
+branch's own lines changed in the update, which a textual collision already
+forces today. What it removes is the biggest wait now: a second batch
 in a repo waiting for the first gate to finish (opensrm-boar took about
 1h40m from round 0 to close). The pilot log records re-gates per batch and
 merge-queue minutes, so a rising collision rate shows; the answer to that is
@@ -143,7 +157,8 @@ smaller batches or a stricter kickoff check, not serial gates.
   one per read site is the dependency map again, spread across the members.
 - **Merge collisions: a full re-gate whenever `main` moves.** Safe, but it
   spends a whole gate on branches whose own change did not change, which is
-  most of them. The patch-id check re-gates exactly the ones that did.
+  most of them. The diff comparison re-gates only the ones whose own lines
+  changed.
 - **Merge collisions: keep today's rule** (merge when GitHub reports no
   textual conflict). It leaves the combined tree untested, and parallel
   gates would hit that every day.
@@ -170,9 +185,12 @@ write their own report file, remove the class.
   tracked files on 2026-12-18, but `opensrm-d7ky.1` must prove it with the
   same placement checks eco-worktree.sh runs (the archetype test collecting,
   not skipping).
-- **More shims to change.** Only r5-record, r5-state and r5-findings honour
-  `NTHLAYER_FRONT_DOOR` today; eco-doctor, eco-worktree, r5-baseline and
-  r5-corpus do not (opensrm-d7ky.3). Those shims, the hooks and the skill
+- **More shims to change.** Only r5-record, r5-state and r5-findings, and the
+  r5-state-guard hook, honour `NTHLAYER_FRONT_DOOR` today; eco-doctor,
+  eco-worktree, r5-baseline, r5-corpus and the r5-merge-gate hook do not, and
+  r5_corpus.py's default workspace is the ecosystem root (opensrm-d7ky.3).
+  An opensrm gate folder also pins nthlayer-common and points
+  `OPENSRM_SPEC_DIR` inside the folder (opensrm-d7ky.1). Those shims, the hooks and the skill
   live in the ecosystem root's `.claude/`, which is in no repo, so those
   edits are local-only and are listed in each child's PR body.
 - **Order matters.** Per-gate locks (opensrm-d7ky.6) must not land before
@@ -229,5 +247,5 @@ dropped by opensrm-d7ky.6, not left as dead text.
 | opensrm-d7ky.5 | Tool-owned gate bookkeeping |
 | opensrm-d7ky.6 | Lock and state per gate; retire the pull rules and "one session per repo"; close opensrm-pt22 |
 | opensrm-d7ky.7 | This decision record |
-| opensrm-d7ky.8 | Merge queue: patch-id check and round 0 on the merged tree |
+| opensrm-d7ky.8 | Merge queue: ancestor check, normalized diff comparison, round 0 on the merged tree |
 | opensrm-d7ky.9 | Kickoff overlap check against in-flight branches |
