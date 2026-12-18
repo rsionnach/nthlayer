@@ -82,8 +82,8 @@ from a test lands on the gate folder, which holds the pinned opensrm. The
 shims run the pinned front door through `NTHLAYER_FRONT_DOOR`. Absolute roots
 do not follow the folder by themselves: a gate sets each one it runs under
 (`OPENSRM_SPEC_DIR`, `NTHLAYER_ECOSYSTEM_ROOT`) to the folder's copy, and
-records it in `inputs.json`. Worktrees share each repo's object store, so a folder is cheap, and uv's cache keeps
-the venvs fast.
+records it in `inputs.json`. Worktrees share each repo's object store, so a
+folder is cheap, and uv's cache keeps the venvs fast.
 
 What changes:
 
@@ -125,25 +125,16 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    nothing the gate did not see, and it merges as today. "`main` has not
    moved since the gate started" is not enough: a branch cut before `main`
    moved is gated from its older merge-base.
-3. Otherwise the batch updates its branch onto current `main`, and its own
-   change must be unchanged: the gated diff and the updated diff, each taken
-   as `git diff -U0` with the `index` lines removed (kept for binary files,
-   where they are the only record of the content) and every hunk header
-   reduced to `@@` (line numbers and git's function context both go), must
-   be byte-identical, with two exceptions, each checked rather than assumed:
-   - **Lockfiles** (`uv.lock`) are compared by what they resolve, not as
-     text. The batch's lock change is the package set (name and version) it
-     adds, removes or moves between the old base's lock and the gated lock;
-     the same delta, taken between current `main`'s lock and the updated
-     lock, must be identical, except that a package change may drop out when
-     `main`'s own lock delta since the old base has the same change: the
-     same package moved between the same versions, or added or removed at
-     the same version (the lock form of the next exception). A
-     lock regenerated during the update that drops the batch's own bump, or
-     moves a pin nobody reviewed, differs.
-     Round 0 then runs `uv sync --locked`, which fails on a lock that no
-     longer matches `pyproject.toml` (`--frozen` does not: reproduced
-     2026-12-18).
+3. Otherwise the batch merges current `main` into its branch (a merge
+   commit, never a rebase: the gated commits stay as they were) and pushes
+   it, so the updated head is the PR head. Its own change must be unchanged.
+   The **gated diff** is old merge-base..gated head, where the old merge-base
+   is the gate's recorded base; the **updated diff** is current
+   `main`..updated head. The two, each taken as `git diff -U0` with the
+   `index` lines removed (kept for binary files, where they are the only
+   record of the content) and every hunk header reduced to `@@` (line
+   numbers and git's function context both go), must be byte-identical,
+   with two exceptions, each checked rather than assumed:
    - **A hunk `main` already made.** A gated hunk may drop out of the
      updated diff only when `main`'s own diff since the old merge-base has
      an identical hunk (same `-` and `+` lines) in the same file at the same
@@ -151,13 +142,25 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
      count: short hunks recur, and a hunk lost in a conflict resolution
      would hide behind them. This keeps the routine case, two batches making
      the same nthlayer-common floor bump, from forcing a re-gate.
+   - **Lockfiles** (`uv.lock`) are compared by what they resolve, not as
+     text. The batch's lock change is the package set (name and version) it
+     adds, removes or moves between the old merge-base's lock and the gated
+     lock. The same delta, taken between current `main`'s lock and the updated
+     lock, must be identical, except that a package change may drop out when
+     `main`'s own lock delta since the old merge-base has the same change: the
+     same package moved between the same versions, or added or removed at the
+     same version (the lock form of the hunk exception above). A lock
+     regenerated during the update that drops the batch's own bump, or moves a
+     pin nobody reviewed, differs. Round 0 then runs `uv sync --locked`, which
+     fails on a lock that no longer matches `pyproject.toml` (`--frozen` does
+     not: reproduced 2026-12-18).
 
    Outside those two exceptions, a conflict resolution, a re-indent or any
-   other edit to the branch's lines, or a dropped line of `main`'s, makes
-   the diffs differ, and that is a full re-gate. Not `git patch-id`: it ignores
+   other edit to the branch's lines, or a dropped line of `main`'s, makes the
+   diffs differ, and that is a full re-gate. Not `git patch-id`: it ignores
    whitespace, so a re-indent in Python passes it, and it hashes context
-   lines, so an edit to `main` next to the branch's lines fails it. Both
-   were reproduced on 2026-12-18.
+   lines, so an edit to `main` next to the branch's lines fails it. Both were
+   reproduced on 2026-12-18.
 4. With identical diffs, round 0 (lint and the full suite on every CI
    Python) runs on the updated tree, recorded as `merge_verified`. It runs in
    a separate folder, `<eco>/.gates/<batch>-merge/`, holding a detached
@@ -184,6 +187,27 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    only on a conflict, so its PRs need an update (`@dependabot rebase`)
    before they can merge.
 
+Every exit from steps 2 to 5 releases the merge lock: a merge, a differing
+diff (the batch is re-gated, outside the lock, and queues again with its new
+verdict), a red round 0 (the batch is fixed and re-gated), and the ancestor
+check failing (the batch queues again at step 2).
+
+Which mechanism is the guarantee: the hook's check, a CLEAN verdict plus
+`merge_verified` for the PR head with `main` its ancestor, is what refuses an
+untested combination. The merge lock only keeps two batches from verifying
+against the same `main` at once, and the branch rule only closes the seconds
+between the hook's check and GitHub's merge. If Rob declines the rule, that
+window is accepted and named here as residual risk. Round 0 runs locally
+beside required CI because CI does not test the pinned inputs:
+nthlayer-common's CI checks opensrm out at floating `main`, and the gate
+record the hook reads holds round 0, not CI.
+
+This changes the tree-keyed verdict invariant in `docs/r5-gate.md` and the
+root CLAUDE.md "Gate before merge" section, which today refuse any commit
+after the verdict: a merge of `main` into the branch passes when the
+comparison and `merge_verified` hold, and every other commit still refuses.
+opensrm-d7ky.8 rewrites both.
+
 At lane kickoff and gate start, a check lists the files each in-flight
 branch in the repo changes and reports overlap with the new batch
 (opensrm-d7ky.9). It only steers batch formation away from collisions; the
@@ -198,7 +222,8 @@ What is left uncaught: a semantic clash that the full suite does not detect,
 across files or with `main`'s edits next to the branch's lines, which the
 comparison deliberately ignores; and a resolution that moves the branch's
 lines unchanged to another place in the same file. One gate per repo does
-not catch the first either; round 0 catches most of the rest.
+not catch the first either. Round 0 on the updated tree catches every clash
+the full suite does detect.
 
 **Speed.** Batching keeps its value: the sequential reviewer passes, the
 expensive part, are still paid once per batch, and steps per member are
@@ -258,10 +283,9 @@ write their own report file, remove the class.
   r5-state-guard hook, honour `NTHLAYER_FRONT_DOOR` today; eco-doctor,
   eco-worktree, r5-baseline, r5-corpus and the r5-merge-gate hook do not, and
   r5_corpus.py's default workspace is the ecosystem root (opensrm-d7ky.3).
-  An opensrm gate folder also pins nthlayer-common and points
-  `OPENSRM_SPEC_DIR` inside the folder (opensrm-d7ky.1). Those shims, the hooks and the skill
-  live in the ecosystem root's `.claude/`, which is in no repo, so those
-  edits are local-only and are listed in each child's PR body.
+  Those shims, the hooks and the skill live in the ecosystem root's
+  `.claude/`, which is in no repo, so those edits are local-only and are
+  listed in each child's PR body.
 - **Order matters.** Per-gate locks (opensrm-d7ky.6) must not land before
   the merge queue (opensrm-d7ky.8): parallel gates without serial merges
   widen the collision gap.
