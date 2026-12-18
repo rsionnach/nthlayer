@@ -126,9 +126,10 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
      text. The batch's lock change is the package set (name and version) it
      adds, removes or moves between the old base's lock and the gated lock;
      the same delta, taken between current `main`'s lock and the updated
-     lock, must be identical, except that a package move may drop out when
-     `main`'s own lock delta since the old base has the same package with
-     the same from and to versions (the lock form of the next exception). A
+     lock, must be identical, except that a package change may drop out when
+     `main`'s own lock delta since the old base has the same change: the
+     same package moved between the same versions, or added or removed at
+     the same version (the lock form of the next exception). A
      lock regenerated during the update that drops the batch's own bump, or
      moves a pin nobody reviewed, differs.
      Round 0 then runs `uv sync --locked`, which fails on a lock that no
@@ -140,9 +141,11 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
      pre-image line. Text that merely appears somewhere in `main` does not
      count: short hunks recur, and a hunk lost in a conflict resolution
      would hide behind them. This keeps the routine case, two batches making
-     the same nthlayer-common floor bump, from forcing a re-gate. A conflict resolution, a re-indent or any
+     the same nthlayer-common floor bump, from forcing a re-gate.
+
+   Outside those two exceptions, a conflict resolution, a re-indent or any
    other edit to the branch's lines, or a dropped line of `main`'s, makes
-   them differ, and that is a full re-gate. Not `git patch-id`: it ignores
+   the diffs differ, and that is a full re-gate. Not `git patch-id`: it ignores
    whitespace, so a re-indent in Python passes it, and it hashes context
    lines, so an edit to `main` next to the branch's lines fails it. Both
    were reproduced on 2026-12-18.
