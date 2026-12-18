@@ -121,21 +121,34 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    as `git diff -U0` with the `index` lines removed (kept for binary files,
    where they are the only record of the content) and every hunk header
    reduced to `@@` (line numbers and git's function context both go), must
-   be byte-identical, with two exceptions. Lockfiles (`uv.lock`, `*.lock`)
-   are left out: after the update they are regenerated with the repo's tool,
-   and round 0 runs with `--frozen`, so a stale lock fails there. And a gated
-   hunk that `main` now contains byte for byte may drop out of the updated
-   diff: `main` already holds it, gated where it landed. That keeps the
-   routine case, two batches making the same nthlayer-common floor bump, from
-   forcing a re-gate. A conflict resolution, a re-indent or any
+   be byte-identical, with two exceptions, each checked rather than assumed:
+   - **Lockfiles** (`uv.lock`) are compared by what they resolve, not as
+     text. The batch's lock change is the package set (name and version) it
+     adds, removes or moves between the old base's lock and the gated lock;
+     the same delta, taken between current `main`'s lock and the updated
+     lock, must be identical. A lock regenerated during the update that
+     drops the batch's own bump, or moves a pin nobody reviewed, differs.
+     Round 0 then runs `uv sync --locked`, which fails on a lock that no
+     longer matches `pyproject.toml` (`--frozen` does not: reproduced
+     2026-12-18).
+   - **A hunk `main` already made.** A gated hunk may drop out of the
+     updated diff only when `main`'s own diff since the old merge-base has
+     an identical hunk (same `-` and `+` lines) in the same file at the same
+     pre-image line. Text that merely appears somewhere in `main` does not
+     count: short hunks recur, and a hunk lost in a conflict resolution
+     would hide behind them. This keeps the routine case, two batches making
+     the same nthlayer-common floor bump, from forcing a re-gate. A conflict resolution, a re-indent or any
    other edit to the branch's lines, or a dropped line of `main`'s, makes
    them differ, and that is a full re-gate. Not `git patch-id`: it ignores
    whitespace, so a re-indent in Python passes it, and it hashes context
    lines, so an edit to `main` next to the branch's lines fails it. Both
    were reproduced on 2026-12-18.
 4. With identical diffs, round 0 (lint and the full suite on every CI
-   Python) runs on the updated tree, in a fresh gate folder pinned to current
-   `main`, and is recorded as `merge_verified`.
+   Python) runs on the updated tree, recorded as `merge_verified`. It runs in
+   a separate folder, `<eco>/.gates/<batch>-merge/`, holding a detached
+   worktree of the updated head and the other inputs pinned to current
+   `main` (the branch stays checked out in the gate's own folder, and git
+   refuses a second checkout of it).
 5. The merge hook accepts a CLEAN verdict on the gated tree plus
    `merge_verified` for the PR head, and only while current `main` is an
    ancestor of that head; the merge is bound to the head with
@@ -143,7 +156,13 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    still move `main`: release-please and dependabot PRs (exempt from the
    gate) and the owner merging by hand. The ancestor check at merge time
    sends the batch back to step 2 when that happens, rather than merging a
-   combination nobody tested.
+   combination nobody tested. The check runs just before `gh pr merge`, and
+   `--match-head-commit` binds the head, not the base, so `main` can still
+   move in between. Branch protection on `main` requiring branches to be up
+   to date before merging closes that window: GitHub then refuses the merge
+   itself. The members are public, user-owned repositories, where branch
+   protection is available; release-please and dependabot keep their own
+   branches up to date.
 
 At lane kickoff and gate start, a check lists the files each in-flight
 branch in the repo changes and reports overlap with the new batch
