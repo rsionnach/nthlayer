@@ -1,0 +1,266 @@
+"""Tests for scripts/eco_gate.py, the gate folder builder [opensrm-d7ky.1].
+
+Every test runs the script as a subprocess, as the workspace shim does, over a
+throwaway ecosystem of real git repos in tmp_path. Fixture shapes come from the
+members, not from the builder:
+
+- the sibling source line is nthlayer-workers/pyproject.toml:99 (and
+  nthlayer-generate/pyproject.toml:171) verbatim;
+- the spec-dir line is nthlayer-workers/pyproject.toml:117 and
+  nthlayer-common/pyproject.toml:67 verbatim;
+- the examples path is the one nthlayer-common's
+  tests/test_manifest_v2_archetypes.py reads (spec/v2/examples/services);
+- the state file name is r5_state.py's `.claude/r5-active-<repo>.json`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "eco_gate.py"
+
+SOURCE_LINE = 'nthlayer-common = { path = "../nthlayer-common", editable = true }'
+SPEC_LINE = 'opensrm_spec_dir = "../opensrm"'
+MEMBERS = (
+    "opensrm", "nthlayer-common", "nthlayer-generate", "nthlayer-core",
+    "nthlayer-workers", "nthlayer-bench", "nthlayer-override-adapter", "nthlayer",
+)
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def commit(repo: Path, rel: str, text: str) -> str:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"add {rel}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def run(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(root), *args],
+        capture_output=True, text=True,
+    )
+
+
+@pytest.fixture
+def eco(tmp_path: Path) -> Path:
+    root = tmp_path / "eco"
+    for name in MEMBERS:
+        repo = root / name
+        repo.mkdir(parents=True)
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        commit(repo, "README.md", f"{name}\n")
+    commit(root / "opensrm", "spec/v2/examples/services/api.yaml", "kind: x\n")
+    for name in ("nthlayer-workers", "nthlayer-common"):
+        lines = [SPEC_LINE] if name == "nthlayer-common" else [SOURCE_LINE, SPEC_LINE]
+        commit(root / name, "pyproject.toml", "\n".join(lines) + "\n")
+    git(root / "nthlayer-workers", "branch", "feat-x")
+    return root
+
+
+def failed_checks(proc: subprocess.CompletedProcess) -> set:
+    """The ids of the checks a ``--json`` build, verify or repin reports failed."""
+    report = json.loads(proc.stdout)
+    return {c["id"] for c in report["checks"] if not c["ok"]}
+
+
+def inputs(root: Path, batch: str) -> dict:
+    return json.loads((root / ".gates" / batch / "inputs.json").read_text())
+
+
+def test_build_pins_each_input_detached_at_main(eco: Path) -> None:
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 0, proc.stderr
+    folder = eco / ".gates" / "b1"
+    data = inputs(eco, "b1")
+    assert set(data["inputs"]) == {"nthlayer-common", "opensrm", "nthlayer"}
+    for member, sha in data["inputs"].items():
+        assert sha == git(eco / member, "rev-parse", "main")
+        assert git(folder / member, "rev-parse", "HEAD") == sha
+    assert git(folder / "nthlayer-workers", "symbolic-ref", "--short", "HEAD") == "feat-x"
+    assert data["env"] == {
+        "NTHLAYER_ECOSYSTEM_ROOT": str(folder),
+        "OPENSRM_SPEC_DIR": str(folder / "opensrm"),
+        "NTHLAYER_FRONT_DOOR": str(folder / "nthlayer"),
+    }
+
+
+def test_a_pull_in_the_main_checkout_does_not_move_the_folder(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    pinned = inputs(eco, "b1")["inputs"]["nthlayer-common"]
+    moved = commit(eco / "nthlayer-common", "later.txt", "moved\n")
+    folder_common = eco / ".gates" / "b1" / "nthlayer-common"
+    assert git(folder_common, "rev-parse", "HEAD") == pinned != moved
+    assert run(eco, "verify", "b1").returncode == 0
+
+
+def test_default_pin_is_the_upstream_not_unpushed_local_work(eco: Path, tmp_path: Path) -> None:
+    common = eco / "nthlayer-common"
+    remote = tmp_path / "common.git"
+    git(tmp_path, "clone", "-q", "--bare", str(common), str(remote))
+    git(common, "remote", "add", "origin", str(remote))
+    git(common, "fetch", "-q", "origin")
+    git(common, "branch", "-q", "--set-upstream-to", "origin/main", "main")
+    upstream = git(common, "rev-parse", "origin/main")
+    local = commit(common, "unpushed.txt", "local only\n")
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    assert inputs(eco, "b1")["inputs"]["nthlayer-common"] == upstream != local
+
+
+def test_pin_overrides_the_default(eco: Path) -> None:
+    old = git(eco / "opensrm", "rev-parse", "HEAD~1")
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-common", "--branch", "main",
+               "--pin", f"opensrm={old}")
+    # main is checked out in the main checkout, so git refuses a second
+    # worktree on it: the lane works on its own branch.
+    assert proc.returncode == 1
+    assert not (eco / ".gates" / "b1").exists()
+    proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-common", "--branch", "feat-y",
+               "--create-from", "main", "--pin", f"opensrm={old}")
+    # the old opensrm commit predates the examples, so verify fails on it
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"spec-examples"}
+    assert inputs(eco, "b1")["inputs"]["opensrm"] == old
+
+
+def test_verify_passes_every_check_on_a_fresh_build(eco: Path) -> None:
+    proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 0, proc.stderr
+    ids = {c["id"] for c in json.loads(proc.stdout)["checks"]}
+    assert ids == {
+        "gated-branch", "input:nthlayer-common", "input:opensrm", "input:nthlayer",
+        "source:nthlayer-common", "spec-dir", "parents", "spec-examples",
+        "env:NTHLAYER_ECOSYSTEM_ROOT", "env:OPENSRM_SPEC_DIR", "env:NTHLAYER_FRONT_DOOR"}
+    assert failed_checks(proc) == set()
+
+
+def test_verify_fails_a_sibling_source_the_folder_does_not_pin(eco: Path) -> None:
+    commit(eco / "nthlayer-workers", "pyproject.toml",
+           SOURCE_LINE + "\n" + 'nthlayer-bench = { path = "../nthlayer-bench" }\n' + SPEC_LINE + "\n")
+    git(eco / "nthlayer-workers", "branch", "-f", "feat-x")
+    proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"source:nthlayer-bench"}
+    with_bench = run(eco, "teardown", "b1")
+    assert with_bench.returncode == 0, with_bench.stderr
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--with", "nthlayer-bench")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_verify_catches_an_input_moved_off_its_pin(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder_common = eco / ".gates" / "b1" / "nthlayer-common"
+    git(folder_common, "checkout", "-q", "--detach", "HEAD~1")
+    proc = run(eco, "--json", "verify", "b1")
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"input:nthlayer-common"}
+
+
+def test_repin_moves_one_input_and_keeps_history(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    before = inputs(eco, "b1")["inputs"]["nthlayer-common"]
+    release = commit(eco / "nthlayer-common", "release.txt", "5.22.0\n")
+    proc = run(eco, "repin", "b1", "nthlayer-common", release)
+    assert proc.returncode == 0, proc.stderr
+    data = inputs(eco, "b1")
+    assert data["inputs"]["nthlayer-common"] == release
+    assert [(h["member"], h["from"], h["to"]) for h in data["history"]] == [
+        ("nthlayer-common", before, release)]
+    assert git(eco / ".gates" / "b1" / "nthlayer-common", "rev-parse", "HEAD") == release
+
+
+def test_repin_refuses_the_gated_repo(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    before = inputs(eco, "b1")
+    proc = run(eco, "repin", "b1", "nthlayer-workers", "HEAD")
+    assert proc.returncode == 1
+    assert inputs(eco, "b1") == before
+
+
+def test_env_prints_export_lines(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    lines = run(eco, "env", "b1").stdout.splitlines()
+    folder = eco / ".gates" / "b1"
+    assert f"export OPENSRM_SPEC_DIR='{folder / 'opensrm'}'" in lines
+    assert len(lines) == 3
+
+
+def test_teardown_refuses_while_a_state_file_names_the_folder(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"diff_range": {"nthlayer-workers": {"worktree": str(folder / "nthlayer-workers")}}}))
+    proc = run(eco, "teardown", "b1")
+    assert proc.returncode == 1
+    assert (folder / "inputs.json").is_file()
+    state.unlink()
+    assert run(eco, "teardown", "b1").returncode == 0
+    assert not folder.exists()
+    assert "b1" not in git(eco / "nthlayer-common", "worktree", "list")
+
+
+def test_teardown_refuses_a_dirty_worktree(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    (eco / ".gates" / "b1" / "nthlayer-workers" / "README.md").write_text("edited\n")
+    proc = run(eco, "teardown", "b1")
+    assert proc.returncode == 1
+    assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_build_rolls_back_when_an_input_cannot_be_pinned(eco: Path) -> None:
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--pin", "opensrm=0000000000000000000000000000000000000000")
+    assert proc.returncode == 1
+    assert not (eco / ".gates" / "b1").exists()
+    for member in ("nthlayer-workers", "opensrm"):
+        assert ".gates" not in git(eco / member, "worktree", "list")
+
+
+def test_build_refuses_an_existing_folder_and_a_missing_branch(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "nope").returncode == 1
+    assert not (eco / ".gates" / "b1").exists()
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    first = inputs(eco, "b1")
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 1
+    assert inputs(eco, "b1") == first
+
+
+def test_verify_refuses_an_inputs_file_it_did_not_write(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    path = eco / ".gates" / "b1" / "inputs.json"
+    path.write_text(json.dumps({"inputs": {}}))
+    proc = run(eco, "verify", "b1")
+    assert proc.returncode == 1
+    assert proc.stdout == ""  # refused before any check ran
+
+
+@pytest.mark.parametrize("batch", ["", "../x", ".hidden", "A", "a/b"])
+def test_build_refuses_a_bad_batch_name(eco: Path, batch: str) -> None:
+    proc = run(eco, "build", batch, "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 1
+    assert not (eco / ".gates").exists()
+
+
+def test_front_door_gate_pins_every_member_its_tests_run(eco: Path) -> None:
+    git(eco / "nthlayer", "branch", "feat-z")
+    assert run(eco, "build", "b1", "--repo", "nthlayer", "--branch", "feat-z").returncode == 0
+    assert set(inputs(eco, "b1")["inputs"]) == {
+        "nthlayer-core", "nthlayer-workers", "nthlayer-bench",
+        "nthlayer-generate", "nthlayer-common", "opensrm"}
