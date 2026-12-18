@@ -126,8 +126,11 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
      text. The batch's lock change is the package set (name and version) it
      adds, removes or moves between the old base's lock and the gated lock;
      the same delta, taken between current `main`'s lock and the updated
-     lock, must be identical. A lock regenerated during the update that
-     drops the batch's own bump, or moves a pin nobody reviewed, differs.
+     lock, must be identical, except that a package move may drop out when
+     `main`'s own lock delta since the old base has the same package with
+     the same from and to versions (the lock form of the next exception). A
+     lock regenerated during the update that drops the batch's own bump, or
+     moves a pin nobody reviewed, differs.
      Round 0 then runs `uv sync --locked`, which fails on a lock that no
      longer matches `pyproject.toml` (`--frozen` does not: reproduced
      2026-12-18).
@@ -158,11 +161,16 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    sends the batch back to step 2 when that happens, rather than merging a
    combination nobody tested. The check runs just before `gh pr merge`, and
    `--match-head-commit` binds the head, not the base, so `main` can still
-   move in between. Branch protection on `main` requiring branches to be up
-   to date before merging closes that window: GitHub then refuses the merge
-   itself. The members are public, user-owned repositories, where branch
-   protection is available; release-please and dependabot keep their own
-   branches up to date.
+   move in between. A rule on `main` closes that window by making GitHub
+   refuse the merge itself: a ruleset with no bypass actors (or classic
+   protection with admins included), at least one required status check,
+   and branches required to be up to date before merging. Lane merges run
+   as the owner, so a rule the owner can bypass closes nothing. No member
+   has such a rule today (nthlayer's one ruleset targets no branch, checked
+   2026-12-18), so it is a repository settings change for Rob to approve.
+   Its cost: release-please updates its own branch, but dependabot rebases
+   only on a conflict, so its PRs need an update (`@dependabot rebase`)
+   before they can merge.
 
 At lane kickoff and gate start, a check lists the files each in-flight
 branch in the repo changes and reports overlap with the new batch
