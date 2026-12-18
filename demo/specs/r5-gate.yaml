@@ -22,13 +22,13 @@ spec:
     # incorrect outcomes are all gate escapes. `or vector(0)` keeps the SLI
     # defined before the first escape is marked; with no gate decisions at
     # all the query is empty and the SLO reads NO_DATA.
-    # This is a known-escape rate, a deliberate departure from A1 §4.5's
-    # outcomes ratio, incorrect over correct-or-incorrect outcomes (Rob,
-    # 2026-12-18, opensrm-90xp): clean gates get no `correct` outcome, so
-    # that ratio would read every marked escape as 100% incorrect. Because
-    # the query is declared here, generate records no contract outcomes
-    # ratio for this SLO, and measure is to apply none (opensrm-hkb6). The
-    # target for moving to the A1 ratio is opensrm-qfdv.
+    # This departs deliberately from A1 §4.5's outcomes ratio, incorrect
+    # over correct-or-incorrect outcomes (Rob, 2026-12-18, opensrm-90xp):
+    # clean gates get no `correct` outcome, so that ratio would read every
+    # marked escape as 100% incorrect. Because the query is declared here,
+    # generate records no contract outcomes ratio for this SLO, and measure
+    # must apply none (pending opensrm-hkb6). Moving to the A1 ratio, once
+    # clean gates get `correct` outcomes, is tracked in opensrm-qfdv.
     outcomes:
       target: 95
       window: 30d
