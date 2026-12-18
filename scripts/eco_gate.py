@@ -27,7 +27,10 @@ the network.
 Standard library only, Python 3.9+ (the shim runs the system ``python3``), so
 ``pyproject.toml`` is read line by line rather than with ``tomllib``.
 
-Exit codes: 0 ok, 1 a check failed or a refusal, 2 usage error.
+Exit codes: 0 ok, 1 a verify check failed, 2 usage error, 3 refused (a
+precondition did not hold, or a git step failed; nothing half-done is left).
+A crash is a traceback and exit 1, never 3, so a test can tell a refusal from
+a crash.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from pathlib import Path
 EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_USAGE = 2
+EXIT_REFUSED = 3
 
 GATES_DIR = ".gates"
 INPUTS_FILE = "inputs.json"
@@ -68,6 +72,9 @@ INPUTS = {
         "nthlayer-generate",
         "nthlayer-common",
         "opensrm",
+        # test/test_jmy18_smoke.py imports it; override-binding-smoke.yml
+        # installs ../nthlayer-override-adapter
+        "nthlayer-override-adapter",
     ],
 }
 MEMBERS = tuple(INPUTS)
@@ -266,7 +273,9 @@ def verify(root: Path, batch: str, as_json: bool = False) -> int:
 
     if "opensrm" in pinned:
         examples = folder.joinpath("opensrm", *SPEC_EXAMPLES)
-        present = examples.is_dir() and any(examples.glob("*.yaml"))
+        # the archetype test reads .yaml and .yml (test_manifest_v2_archetypes.py)
+        present = examples.is_dir() and any(
+            p.suffix in (".yaml", ".yml") for p in examples.iterdir())
         record("spec-examples", present, "the pinned opensrm has the v2 service examples"
                if present else f"{examples} has no *.yaml: the archetype test would not collect")
 
@@ -495,7 +504,7 @@ def main(argv: list = None) -> int:
         return teardown(root, args.batch)
     except GateError as exc:
         print(f"eco-gate: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+        return EXIT_REFUSED
 
 
 if __name__ == "__main__":
