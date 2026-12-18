@@ -19,6 +19,7 @@ The root has a space and a quote in it, as a home directory may.
 
 from __future__ import annotations
 
+import datetime
 import json
 import shutil
 import subprocess
@@ -466,6 +467,33 @@ def test_verify_passes_a_yml_example_and_ignores_a_commented_source(eco: Path) -
     proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
     assert proc.returncode == 0, proc.stdout
     assert "source:nthlayer-bench" not in {c["id"] for c in json.loads(proc.stdout)["checks"]}
+
+
+def test_build_refuses_a_repo_that_is_not_a_member(eco: Path) -> None:
+    assert refused(run(eco, "build", "b1", "--repo", "nthlayer-observe", "--branch", "feat-x"))
+    assert not (eco / ".gates").exists()
+
+
+@pytest.mark.parametrize("command", [["verify", "b9"], ["env", "b9"], ["teardown", "b9"],
+                                     ["repin", "b9", "opensrm", "HEAD"]])
+def test_commands_on_a_batch_never_built_refuse(eco: Path, command: list) -> None:
+    assert refused(run(eco, *command))
+
+
+def test_with_the_gated_repo_does_not_pin_it_as_an_input(eco: Path) -> None:
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--with", "nthlayer-workers")
+    assert proc.returncode == 0, proc.stderr
+    assert set(inputs(eco, "b1")["inputs"]) == {"nthlayer-common", "opensrm", "nthlayer"}
+
+
+def test_timestamps_are_utc_seconds(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    release = commit(eco / "nthlayer-common", "release.txt", "5.22.0\n")
+    assert run(eco, "repin", "b1", "nthlayer-common", release).returncode == 0
+    data = inputs(eco, "b1")
+    for stamp in (data["created"], data["history"][0]["at"]):
+        datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")  # raises on any other shape
 
 
 def test_teardown_refuses_a_state_path_it_cannot_resolve(eco: Path) -> None:
