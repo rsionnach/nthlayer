@@ -1,7 +1,9 @@
 # Decision: every gate tests pinned inputs in its own folder
 
-**Status:** PROPOSED 2026-12-18, under opensrm-d7ky. Nothing here applies
-until Rob decides and the child beads land.
+**Status:** DECIDED 2026-12-18 (Rob), under opensrm-d7ky. The tooling it
+needs is in the child beads listed below. Until they land, gates run as
+before and nothing here applies. The merge-collision question below is still
+open.
 
 **Context:** opensrm-d7ky, raised by the opensrm lane on 2026-12-18. It
 replaces opensrm-pt22 (a hook that refuses pulls during a gate) if adopted.
@@ -40,7 +42,7 @@ make the first rule a hook. That still leaves a race (a lock taken between
 the check and the pull), and it would need a dependency map kept in step with
 every `pyproject.toml`.
 
-## The decision (proposed)
+## The decision
 
 **Build every gate in its own folder, from detached worktrees at recorded
 SHAs.**

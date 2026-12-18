@@ -55,7 +55,7 @@ Skip when:
 | [decision-source-of-truth.md](decision-source-of-truth.md) | Decided 2026-11-18 | Core's store is the record for decisions and their rates; one reversal rate |
 | [verdict-wire-shape.md](verdict-wire-shape.md) | Decided 2026-11-23 | `Verdict.to_dict` is the one wire shape; outcomes are children; typed relations; legacy stores retire |
 | [grouped-gate.md](grouped-gate.md) | Decided 2026-12-17 | Several beads in one repo may be gated as one unit under a batch bead; gate before merge unchanged |
-| [gate-folders.md](gate-folders.md) | Proposed 2026-12-18 | Every gate tests pinned inputs in its own folder, not shared main checkouts |
+| [gate-folders.md](gate-folders.md) | Decided 2026-12-18 | Every gate tests pinned inputs in its own folder, not shared main checkouts |
 
 ## Linking from code
 
