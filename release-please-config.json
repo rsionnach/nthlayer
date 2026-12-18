@@ -3,8 +3,6 @@
   "release-type": "python",
   "include-v-in-tag": true,
   "tag-separator": "-",
-  "last-release-sha": "7d5250050aee0cde936d27b2bd7d79f2bbe9e1cb",
-  "commit-search-depth": 1500,
   "packages": {
     "meta-package": {
       "package-name": "nthlayer",
