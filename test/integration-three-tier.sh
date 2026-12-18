@@ -58,9 +58,6 @@ ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 # (which imports nthlayer_bench.sre.case_bench) and nthlayer_workers (which
 # the worker process needs) both resolve. nthlayer-bench depends on
 # nthlayer-common; we use uv --directory per-call to pick the right venv.
-RUN_CORE="uv run --directory ${WORKSPACE_ROOT}/nthlayer-core"
-RUN_WORKERS="uv run --directory ${WORKSPACE_ROOT}/nthlayer-workers"
-RUN_BENCH="uv run --directory ${WORKSPACE_ROOT}/nthlayer-bench"
 
 CORE_PID=""
 WORKERS_PID=""
@@ -86,6 +83,12 @@ tt_pass() { pass "$@"; }
 # Source the shared boot/teardown library (opensrm-saun.2.1).
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+# The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
+RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
+RUN_WORKERS="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-workers"
+RUN_BENCH="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-bench"
+info "uv: ${TT_UV_MODE}"
 
 # ---------------------------------------------------------------------------
 # Teardown — registered before any process starts so an early failure cleans up

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_demo_frozen_locks.sh — demo.sh never rewrites a sibling's uv.lock
-# [opensrm-rav4].
+# [opensrm-rav4], and nor do the three-tier harnesses by default
+# [opensrm-ruhn].
 #
 # Rehearsal 2026-12-16: after `demo.sh start`, the nthlayer-core, -workers and
 # -bench main checkouts each had a modified uv.lock (editable nthlayer-common
@@ -136,6 +137,118 @@ if [[ -z "$direct" ]]; then
     pass "no demo.sh function runs uv except through a RUN_* variable"
 else
     fail "demo.sh functions run uv directly: $direct"
+fi
+
+echo
+echo "=== Test: the three-tier harnesses' default mode leaves every uv.lock unchanged ==="
+# opensrm-ruhn: the harnesses run every sibling uv call through
+# _three_tier_lib.sh's TT_UV_RUN, --frozen unless THREE_TIER_RELOCK=1. Each
+# command runs as the harnesses run it: the lib sourced with the switch
+# unset, then `$TT_UV_RUN --directory <sibling>`, and for common the lib's
+# own fake-service call (--extra otel --with prometheus-client).
+LIB="$FRONTDOOR/test/_three_tier_lib.sh"
+for name in nthlayer-core nthlayer-workers nthlayer-bench nthlayer-common; do
+    extra=()
+    [[ "$name" == nthlayer-common ]] && extra=(--extra otel --with prometheus-client)
+    if ! out="$(
+        unset THREE_TIER_RELOCK
+        # shellcheck disable=SC1090
+        source "$LIB"
+        $TT_UV_RUN --directory "$WS/$name" "${extra[@]}" python -c "import nthlayer_common" 2>&1
+    )"; then
+        fail "TT_UV_RUN could not run in $name: $out"
+        continue
+    fi
+    pass "TT_UV_RUN ran in $name"
+done
+for name in nthlayer-common "${siblings[@]}"; do
+    if cmp -s "$WS/$name/uv.lock.before" "$WS/$name/uv.lock"; then
+        pass "$name/uv.lock unchanged by the harness default"
+    else
+        fail "$name/uv.lock was rewritten by the harness default"
+    fi
+done
+
+echo
+echo "=== Test: THREE_TIER_RELOCK=1 drops --frozen; another value is refused ==="
+# The switch must really relock, or the workflow's released leg would run
+# frozen without saying so. Run last: it rewrites core's lock.
+if out="$(
+    export THREE_TIER_RELOCK=1
+    # shellcheck disable=SC1090
+    source "$LIB"
+    $TT_UV_RUN --directory "$WS/nthlayer-core" python -c "import nthlayer_common" 2>&1
+)"; then
+    if cmp -s "$WS/nthlayer-core/uv.lock.before" "$WS/nthlayer-core/uv.lock"; then
+        fail "THREE_TIER_RELOCK=1 left nthlayer-core/uv.lock unchanged: the switch did not drop --frozen"
+    else
+        pass "THREE_TIER_RELOCK=1 relocked nthlayer-core"
+    fi
+else
+    fail "THREE_TIER_RELOCK=1 run failed: $out"
+fi
+for value in yes true 2; do
+    if (export THREE_TIER_RELOCK="$value"; source "$LIB") 2>/dev/null; then
+        fail "THREE_TIER_RELOCK=$value was accepted"
+    else
+        pass "THREE_TIER_RELOCK=$value refused"
+    fi
+done
+# e2e-test.sh is run by no workflow and always runs frozen: it refuses the
+# switch before it sets anything up (exit 2, no stack, no work dir).
+set +e
+THREE_TIER_RELOCK=1 bash "$FRONTDOOR/test/e2e-test.sh" >/dev/null 2>&1
+rc=$?
+set -e
+if [[ $rc -eq 2 ]]; then
+    pass "e2e-test.sh refuses THREE_TIER_RELOCK=1 (exit 2)"
+else
+    fail "e2e-test.sh exited $rc with THREE_TIER_RELOCK=1, not 2"
+fi
+
+echo
+echo "=== Test: no harness runs uv against a sibling except frozen ==="
+# Each harness's sibling uv calls go through ${TT_UV_RUN} (the lib's switch)
+# or spell `uv run --frozen` (the harnesses no workflow runs). A uv in
+# command position on a non-comment line that is not `uv run --frozen` is a
+# call that can relock.
+harnesses=(_three_tier_lib.sh integration-three-tier.sh integration-thresholds.sh
+           e2e-test.sh learn-recommendations-integration.sh)
+for h in "${harnesses[@]}"; do
+    [[ -f "$FRONTDOOR/test/$h" ]] || { fail "harness $h not found"; continue; }
+    bad="$(grep -nE "$uv_command" "$FRONTDOOR/test/$h" | grep -vE '^[0-9]+:[[:space:]]*#' \
+        | grep -v 'uv run --frozen' || true)"
+    if [[ -z "$bad" ]]; then
+        pass "$h runs uv only frozen or through TT_UV_RUN"
+    else
+        fail "$h runs uv unfrozen: $bad"
+    fi
+done
+
+echo
+echo "=== Test: integration-three-tier.yml sets the switch on both jobs ==="
+# The released leg relocks against the released nthlayer-common
+# (opensrm-1uth); without THREE_TIER_RELOCK=1 the harness would run frozen
+# there. Every job that runs a harness must set it, and there must be two.
+if ! out="$(uv run --quiet --no-project --with pyyaml python - \
+        "$FRONTDOOR/.github/workflows/integration-three-tier.yml" 2>&1 <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+harnesses = ("integration-three-tier.sh", "integration-thresholds.sh")
+running = {name: job for name, job in jobs.items()
+           if any(any(h in str(step.get("run", "")) for h in harnesses)
+                  for step in job.get("steps", []))}
+if len(running) != 2:
+    sys.exit(f"expected 2 jobs running a harness, found {sorted(running)}")
+for name, job in running.items():
+    if (job.get("env") or {}).get("THREE_TIER_RELOCK") != "1":
+        sys.exit(f"job {name} does not set THREE_TIER_RELOCK: \"1\"")
+print(" ".join(sorted(running)))
+PY
+)"; then
+    fail "workflow switch: $out"
+else
+    pass "both harness jobs set THREE_TIER_RELOCK=1 ($out)"
 fi
 
 echo

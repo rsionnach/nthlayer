@@ -35,9 +35,12 @@
 #     and prereleases excluded), resolved at run time by
 #     scripts/three_tier_refs.py, so this file needs no edit per release.
 #     Core, workers and bench name nthlayer-common as a path source
-#     (`[tool.uv.sources]`, `../nthlayer-common`) and the harness does not
-#     pass --frozen, so in this leg each runs its released code against the
-#     latest RELEASED common, not the common its own lockfile names.
+#     (`[tool.uv.sources]`, `../nthlayer-common`), and both jobs set
+#     THREE_TIER_RELOCK=1, which drops the harness's default --frozen, so in
+#     this leg uv relocks and each runs its released code against the latest
+#     RELEASED common, not the common its own lockfile names. The leg depends
+#     on that switch: without it the harness runs --frozen (opensrm-ruhn),
+#     which keeps a local run from rewriting a sibling's uv.lock.
 # The harness itself (this repo) is at the workflow's own ref in both legs.
 # Each leg writes a table to the job summary: per component, the ref, its
 # commit, how many commits main is ahead of it, and how many it has that main
@@ -81,6 +84,10 @@ jobs:
         leg: [main, released]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Drop the harness's default --frozen: the released leg relocks
+      # against the released nthlayer-common (opensrm-1uth, opensrm-ruhn).
+      THREE_TIER_RELOCK: "1"
     steps:
       - name: Checkout front-door (test harness lives here)
         uses: actions/checkout@v4
@@ -176,6 +183,9 @@ jobs:
         leg: [main, released]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # As the three-tier job (opensrm-1uth, opensrm-ruhn).
+      THREE_TIER_RELOCK: "1"
     steps:
       - name: Checkout front-door (test harness lives here)
         uses: actions/checkout@v4

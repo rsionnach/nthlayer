@@ -22,6 +22,13 @@
 
 set -euo pipefail
 
+# No workflow runs this script, so nothing needs it to relock: it always runs
+# uv --frozen and refuses THREE_TIER_RELOCK rather than ignore it (opensrm-ruhn).
+if [[ -n "${THREE_TIER_RELOCK:-}" ]]; then
+    echo "e2e-test.sh always runs uv --frozen; unset THREE_TIER_RELOCK" >&2
+    exit 2
+fi
+
 # ---------------------------------------------------------------------------
 # Defaults / argument parsing
 # ---------------------------------------------------------------------------
@@ -46,9 +53,6 @@ WORK_DIR="$(mktemp -d -t e2e-XXXXXX)"
 STATE_DB="${WORK_DIR}/e2e.db"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 
-RUN_CORE="uv run --directory ${ECOSYSTEM_ROOT}/nthlayer-core"
-RUN_WORKERS="uv run --directory ${ECOSYSTEM_ROOT}/nthlayer-workers"
-RUN_BENCH="uv run --directory ${ECOSYSTEM_ROOT}/nthlayer-bench"
 
 CORE_PID=""
 WORKERS_PID=""
@@ -74,6 +78,11 @@ tt_fail() { printf '  ✗ FAIL: %s\n' "$*" >&2; exit 1; }
 # Source the shared library AFTER tt_* are defined so the lib picks them up.
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+RUN_CORE="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-core"
+RUN_WORKERS="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-workers"
+RUN_BENCH="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-bench"
+info "uv: ${TT_UV_MODE}"
 
 # Run a step function and capture pass/fail without aborting the script.
 # A step body must call ``pass`` or ``fail`` before returning; if neither
