@@ -25,6 +25,7 @@ A gate reads main checkouts it does not own. Measured across the members on
 | `.claude/bin/*.sh` shims and `.claude/hooks/*.sh` | every gate step (r5-record, r5-state, r5-findings, eco-doctor, ...) and the state and merge hooks | the front door's main checkout |
 | a consumer's suite run as a round 0 step | an opensrm gate runs nthlayer-common's suite in common's main checkout, with `OPENSRM_SPEC_DIR` set to the gated worktree (opensrm-boar's `common-spec-tests`, 96 s) | common's main checkout |
 | `scripts/r5_corpus.py` `DEFAULT_WORKSPACE = parents[2]` | the r5-corpus shim, which passes no workspace | the ecosystem root |
+| `../nthlayer-<member>` and `${ECOSYSTEM_ROOT}/nthlayer-<member>` | the front door's `test/` and `demo/`: `e2e-test.sh` (core, workers, bench), `test_demo_live_view.sh` (bench, common, core), `test_demo_paths.sh` (core), `test_demo_generate.sh` and `test_demo_dashboards.sh` (generate, and through it common), `fake-service.py` and `reviewer_adapter.py` (common), the seam and eval harnesses (`--with-editable ../nthlayer-workers`) | those members' main checkouts |
 
 So anything that moves one of those checkouts while a gate is running
 changes what the gate tests, and the gate still writes a clean record. Every
@@ -59,6 +60,11 @@ SHAs.**
   nthlayer/            detached worktree at a recorded SHA (gate tooling)
   inputs.json          {repo: sha} for every input
 ```
+
+The members pinned are the ones the gated repo reads, from the table above:
+a workers gate needs common, opensrm and the front door; a front-door gate
+also needs core, workers, bench, generate and common, because its own tests
+run them.
 
 The lane builds the folder at kickoff and works in it, instead of a separate
 `eco-worktree.sh` worktree, so the branch is checked out once and never has
