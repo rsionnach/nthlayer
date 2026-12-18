@@ -16,6 +16,7 @@ members, not from the builder:
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -143,7 +144,7 @@ def test_verify_passes_every_check_on_a_fresh_build(eco: Path) -> None:
     ids = {c["id"] for c in json.loads(proc.stdout)["checks"]}
     assert ids == {
         "gated-branch", "input:nthlayer-common", "input:opensrm", "input:nthlayer",
-        "source:nthlayer-common", "spec-dir", "parents", "spec-examples",
+        "source:nthlayer-common", "spec-dir", "spec-examples",
         "env:NTHLAYER_ECOSYSTEM_ROOT", "env:OPENSRM_SPEC_DIR", "env:NTHLAYER_FRONT_DOOR"}
     assert failed_checks(proc) == set()
 
@@ -249,6 +250,21 @@ def test_verify_refuses_an_inputs_file_it_did_not_write(eco: Path) -> None:
     proc = run(eco, "verify", "b1")
     assert proc.returncode == 1
     assert proc.stdout == ""  # refused before any check ran
+
+
+def test_teardown_prunes_an_input_already_deleted(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    shutil.rmtree(eco / ".gates" / "b1" / "opensrm")
+    assert run(eco, "teardown", "b1").returncode == 0
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+
+
+def test_teardown_ignores_a_state_naming_a_sibling_batch(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"worktree": str(eco / ".gates" / "b12" / "nthlayer-workers")}))
+    assert run(eco, "teardown", "b1").returncode == 0
 
 
 @pytest.mark.parametrize("batch", ["", "../x", ".hidden", "A", "a/b"])

@@ -225,9 +225,6 @@ def verify(root: Path, batch: str, as_json: bool = False) -> int:
         record("spec-dir", inside, f"opensrm_spec_dir {value} resolves to the folder's opensrm"
                if inside else f"opensrm_spec_dir {value} resolves to {target}, not the folder's opensrm")
 
-    probe = (folder / gated / "tests" / "probe.py").parents[2]
-    record("parents", probe == folder, f"parents[2] from tests/ lands on {probe}")
-
     if "opensrm" in pinned:
         examples = folder.joinpath("opensrm", *SPEC_EXAMPLES)
         present = examples.is_dir() and any(examples.glob("*.yaml"))
@@ -345,7 +342,7 @@ def repin(root: Path, batch: str, member: str, ref: str, as_json: bool = False) 
     previous = data["inputs"][member]
     git(worktree, "checkout", "--quiet", "--detach", sha)
     data["inputs"][member] = sha
-    data["history"].append({"at": now(), "member": member, "from": previous, "to": sha})
+    data.setdefault("history", []).append({"at": now(), "member": member, "from": previous, "to": sha})
     write_inputs(folder, data)
     print(f"eco-gate: {member} re-pinned {previous[:12]} -> {sha[:12]}; re-run round 0",
           file=sys.stderr)
@@ -357,7 +354,9 @@ def teardown(root: Path, batch: str) -> int:
     data = read_inputs(folder)
     states = sorted((root / ".claude").glob("r5-active-*.json"))
     for state in states:
-        if str(folder) in state.read_text(errors="replace"):
+        text = state.read_text(errors="replace")
+        # the folder itself, or a path inside it; not a sibling such as <batch>2
+        if f'"{folder}"' in text or f"{folder}/" in text:
             raise GateError(f"{state} names {folder}; archive that gate first")
     members = [data["gated"]["repo"], *sorted(data["inputs"])]
     for member in members:
@@ -368,6 +367,9 @@ def teardown(root: Path, batch: str) -> int:
         path = folder / member
         if path.is_dir():
             git(root / member, "worktree", "remove", str(path))
+        # a worktree whose directory is already gone is still registered;
+        # prune it, or the next build of this batch is refused
+        git(root / member, "worktree", "prune")
     (folder / INPUTS_FILE).unlink()
     leftover = sorted(p.name for p in folder.iterdir())
     if leftover:
