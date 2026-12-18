@@ -163,6 +163,7 @@ def test_verify_passes_every_check_on_a_fresh_build(eco: Path) -> None:
         "source:nthlayer-common", "spec-dir", "spec-examples",
         "env:NTHLAYER_ECOSYSTEM_ROOT", "env:OPENSRM_SPEC_DIR", "env:NTHLAYER_FRONT_DOOR"}
     assert failed_checks(proc) == set()
+    assert json.loads(proc.stdout)["ok"] is True
 
 
 def test_verify_fails_a_sibling_source_the_folder_does_not_pin(eco: Path) -> None:
@@ -316,7 +317,8 @@ def test_text_verify_puts_a_failed_check_on_stderr(eco: Path) -> None:
     git(eco / ".gates" / "b1" / "nthlayer-workers", "checkout", "-q", "-b", "other")
     proc = run(eco, "verify", "b1")
     assert proc.returncode == 1
-    assert "FAIL" in proc.stderr and "FAIL" not in proc.stdout
+    assert any(line.startswith("  FAIL") for line in proc.stderr.splitlines())
+    assert "FAIL" not in proc.stdout
 
 
 def test_teardown_prunes_an_input_already_deleted(eco: Path) -> None:
@@ -360,6 +362,18 @@ def test_teardown_sees_a_state_naming_the_folder_through_a_symlink(eco: Path, tm
     state = eco / ".claude" / "r5-active-nthlayer-workers.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": str(link / ".gates" / "b1" / "nthlayer-workers")}))
+    assert refused(run(eco, "teardown", "b1"))
+    assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_teardown_sees_a_state_naming_the_folder_itself_through_a_symlink(
+        eco: Path, tmp_path: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    link = tmp_path / "link"
+    link.symlink_to(eco)
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"gate_folder": str(link / ".gates" / "b1")}))
     assert refused(run(eco, "teardown", "b1"))
     assert (eco / ".gates" / "b1" / "inputs.json").is_file()
 
@@ -447,6 +461,7 @@ def test_verify_fails_the_gated_repo_off_its_branch(eco: Path) -> None:
     proc = run(eco, "--json", "verify", "b1")
     assert proc.returncode == 1
     assert failed_checks(proc) == {"gated-branch"}
+    assert json.loads(proc.stdout)["ok"] is False
 
 
 def test_verify_fails_an_input_on_a_branch_at_its_pin(eco: Path) -> None:
