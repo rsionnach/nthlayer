@@ -106,8 +106,9 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    moved is gated from its older merge-base.
 3. Otherwise the batch updates its branch onto current `main`, and its own
    change must be unchanged: the gated diff and the updated diff, each taken
-   as `git diff -U0` with the `index` lines and the hunk-header line numbers
-   removed, must be byte-identical. A conflict resolution, a re-indent or any
+   as `git diff -U0` with the `index` lines removed and every hunk header
+   reduced to `@@` (line numbers and git's function context both go), must
+   be byte-identical. A conflict resolution, a re-indent or any
    other edit to the branch's lines, or a dropped line of `main`'s, makes
    them differ, and that is a full re-gate. Not `git patch-id`: it ignores
    whitespace, so a re-indent in Python passes it, and it hashes context
