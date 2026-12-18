@@ -1,12 +1,14 @@
-# Decision: every gate tests pinned inputs in its own folder
+# Decision: gate folders, parallel gates, serial merges
 
 **Status:** DECIDED 2026-12-18 (Rob), under opensrm-d7ky. The tooling it
 needs is in the child beads listed below. Until they land, gates run as
-before and nothing here applies. The merge-collision question below is still
-open.
+before (one gate per repo) and nothing here applies.
+
+**Goal (Rob, 2026-12-18):** several batches in one repo, gated at the same
+time, without weakening the R5 gate.
 
 **Context:** opensrm-d7ky, raised by the opensrm lane on 2026-12-18. It
-replaces opensrm-pt22 (a hook that refuses pulls during a gate) if adopted.
+replaces opensrm-pt22 (a hook that refuses pulls during a gate).
 Related: `docs/r5-gate.md`, `grouped-gate.md`, and the root CLAUDE.md
 sections "Parallel lanes" and "Parallel work: worktrees MUST be siblings".
 
@@ -78,9 +80,54 @@ What changes:
    worktree on a detached HEAD with a clean tree; the next commit missed the
    branch, and the PR first showed the wrong head. A scratch copy removes
    that, the "commit before mutating" rule, and the dirty-tree re-dispatch.
-4. **The per-repo lock may narrow.** With no shared checkout to protect, it
-   is left serializing state files and merges. opensrm-d7ky.6 reviews
-   whether state files keyed per gate let it go.
+4. **Locks and state per gate, not per repo.** With no shared checkout to
+   protect, the per-repo lock only serializes one state file and one
+   reviewer window. Both move to the gate: the lock and
+   `r5-active-*.json` are keyed by the batch bead, and the parallel-block
+   hook keeps one reviewer in flight per gate. R5's sequential rule (fix
+   between passes) is about passes within one gate, and it is unchanged.
+   Two gates in one repo then run at the same time (opensrm-d7ky.6).
+
+## Parallel gates, serial merges
+
+Parallel gates need one serial step, the merge. Two branches gated against
+the same `main` can each pass and still break once combined. That gap
+already exists with one gate per repo: a branch gated on an older `main`
+merges without its combination with newer commits ever being tested
+(opensrm-z1ru's collision, 2026-12-17). Parallel gates make it more frequent,
+so they ship with a merge queue that closes it (opensrm-d7ky.8):
+
+1. A per-repo merge lock, held only while a batch merges.
+2. The batch updates its branch onto current `main`. If `main` has not moved
+   since the gate, the gated tree is the merge tree, and it merges as today.
+3. Otherwise its own change must be unchanged: the `git patch-id` of the
+   gated diff and of the updated diff must be equal. A conflict resolution
+   or any new edit changes the patch, and that is a full re-gate.
+4. With equal patch-ids, round 0 (lint and the full suite on every CI
+   Python) runs on the updated tree, in a fresh gate folder pinned to current
+   `main`, and is recorded as `merge_verified`.
+5. The merge hook accepts a CLEAN verdict on the gated tree plus
+   `merge_verified` for the PR head, and the merge is bound to that head
+   with `--match-head-commit`, as today.
+
+At lane kickoff and gate start, a check lists the files each in-flight
+branch in the repo changes and reports overlap with the new batch
+(opensrm-d7ky.9). It only steers batch formation away from collisions; the
+patch-id check is the guarantee.
+
+What is left uncaught: a semantic clash across files that the full suite does
+not detect. One gate per repo does not catch it either.
+
+**Speed.** Batching keeps its value: the sequential reviewer passes, the
+expensive part, are still paid once per batch, and steps per member are
+unchanged. The merge queue adds no reviewer step: nothing when `main` has not
+moved, one round 0 run when it has (common's full suite took about 1.5
+minutes on 2026-12-18), and a re-gate only on a real collision, which already
+costs a re-gate today. What it removes is the biggest wait now: a second batch
+in a repo waiting for the first gate to finish (opensrm-boar took about
+1h40m from round 0 to close). The pilot log records re-gates per batch and
+merge-queue minutes, so a rising collision rate shows; the answer to that is
+smaller batches or a stricter kickoff check, not serial gates.
 
 ## Canonical alternatives, rejected
 
@@ -94,6 +141,15 @@ What changes:
   `NTHLAYER_FRONT_DOOR` already exist, but a uv path source and the
   `parents[N] / "opensrm"` paths in generate's tests have no override. Adding
   one per read site is the dependency map again, spread across the members.
+- **Merge collisions: a full re-gate whenever `main` moves.** Safe, but it
+  spends a whole gate on branches whose own change did not change, which is
+  most of them. The patch-id check re-gates exactly the ones that did.
+- **Merge collisions: keep today's rule** (merge when GitHub reports no
+  textual conflict). It leaves the combined tree untested, and parallel
+  gates would hit that every day.
+- **GitHub's merge queue.** It does what the queue above does, but as far
+  as we know it needs an organization-owned repository, and the members are
+  user-owned.
 - **Gate against published packages.** A consumer gate would then test the
   released common, not the commit it will ship with. "Gate the shared repo
   first" already orders releases, so this adds a release wait to every
@@ -108,15 +164,6 @@ reviewer report into a file. The gate-operations lessons collected so far
 come from that. Subcommands that own each transition, and reviewers that
 write their own report file, remove the class.
 
-## Open question for Rob
-
-**Merge collisions.** A gate judges its branch against the `main` it started
-from. If another PR in the same repo merges first, the merged result was
-never gated (opensrm-z1ru's re-gate, 2026-12-17). Gate folders do not change
-this. The two options are to require a branch to be up to date before merging
-(each collision costs a re-gate, and the merge hook already re-checks the
-tree), or to accept the risk for batches whose files do not overlap.
-
 ## Costs and risks
 
 - **Not yet prototyped.** The table above was checked across the members'
@@ -128,6 +175,9 @@ tree), or to accept the risk for batches whose files do not overlap.
   r5-corpus do not (opensrm-d7ky.3). Those shims, the hooks and the skill
   live in the ecosystem root's `.claude/`, which is in no repo, so those
   edits are local-only and are listed in each child's PR body.
+- **Order matters.** Per-gate locks (opensrm-d7ky.6) must not land before
+  the merge queue (opensrm-d7ky.8): parallel gates without serial merges
+  widen the collision gap.
 - **Disk and setup time per gate:** one worktree per input member and one
   venv per gated repo. Teardown happens on archive and refuses while a state
   file names the folder.
@@ -137,8 +187,8 @@ tree), or to accept the risk for batches whose files do not overlap.
 Nothing until the children land: gates keep running from sibling worktrees
 against shared main checkouts, and the CLAUDE.md pull rules stay in force.
 Once the folder flow is on, `eco-worktree.sh` remains for work outside a gate
-(writing code before gating), and the pull rules are dropped by
-opensrm-d7ky.6, not left as dead text.
+(writing code before gating). The pull rules and "one session per repo" are
+dropped by opensrm-d7ky.6, not left as dead text.
 
 ## When the decision unwinds
 
@@ -149,6 +199,8 @@ opensrm-d7ky.6, not left as dead text.
 - If gate folders cost more than the incidents they remove (setup time per
   gate measured by `r5-baseline.sh` against the pre-folder median), revisit
   opensrm-pt22 as the cheaper guard.
+- If re-gates per batch stay high after the kickoff overlap check, return to
+  one gate per repo for that repo (keep the folders and the merge queue).
 - Unwinding: build gates with `eco-worktree.sh` again, restore the pull
   rules in CLAUDE.md, and drop `inputs` from the verdict (r5_record keeps
   reading records with or without it).
@@ -159,7 +211,9 @@ opensrm-d7ky.6, not left as dead text.
   siblings", "The gate now refuses to run against a drifted workspace".
 - `docs/r5-gate.md`; `grouped-gate.md` (a batch is still one folder).
 - Scripts: `scripts/eco_doctor.py`, `scripts/r5_record.py`,
-  `scripts/r5_state.py`; root `.claude/bin/eco-worktree.sh`.
+  `scripts/r5_state.py`, `scripts/r5_merge_check.py`; root
+  `.claude/bin/eco-worktree.sh`, `.claude/hooks/r5-lock.sh`,
+  `.claude/hooks/r5-parallel-block.sh`.
 - Beads: opensrm-d7ky and children, opensrm-pt22, opensrm-p3bm,
   opensrm-boar (the detached HEAD), opensrm-ku6i (the gate the pull ran
   under), opensrm-z1ru (merge collision).
@@ -173,4 +227,7 @@ opensrm-d7ky.6, not left as dead text.
 | opensrm-d7ky.3 | Every gate shim honours `NTHLAYER_FRONT_DOOR` |
 | opensrm-d7ky.4 | Provenance pass mutates a scratch copy |
 | opensrm-d7ky.5 | Tool-owned gate bookkeeping |
-| opensrm-d7ky.6 | Retire the pull rules, close opensrm-pt22, review the lock's scope |
+| opensrm-d7ky.6 | Lock and state per gate; retire the pull rules and "one session per repo"; close opensrm-pt22 |
+| opensrm-d7ky.7 | This decision record |
+| opensrm-d7ky.8 | Merge queue: patch-id check and round 0 on the merged tree |
+| opensrm-d7ky.9 | Kickoff overlap check against in-flight branches |
