@@ -391,6 +391,9 @@ EXPECTED_INPUTS = {
 }
 
 
+assert sorted(EXPECTED_INPUTS), "no gated repos: the parametrize below would collect nothing"
+
+
 @pytest.mark.parametrize("gated", sorted(EXPECTED_INPUTS))
 def test_each_gate_pins_the_members_it_reads(eco: Path, gated: str) -> None:
     git(eco / gated, "branch", "feat-z")
