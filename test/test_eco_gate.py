@@ -292,6 +292,33 @@ def test_verify_refuses_an_inputs_file_it_did_not_write(eco: Path) -> None:
     assert proc.stdout == ""  # refused before any check ran
 
 
+@pytest.mark.parametrize("damage", ["not json", "branch", "inputs", "history"])
+def test_every_command_refuses_an_inputs_file_of_the_wrong_shape(eco: Path, damage: str) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    path = eco / ".gates" / "b1" / "inputs.json"
+    data = json.loads(path.read_text())
+    if damage == "not json":
+        path.write_text("{")
+    else:
+        if damage == "branch":
+            del data["gated"]["branch"]
+        elif damage == "inputs":
+            data["inputs"] = ["opensrm"]
+        else:
+            data["history"] = {}
+        path.write_text(json.dumps(data))
+    for command in (["verify", "b1"], ["env", "b1"], ["repin", "b1", "opensrm", "HEAD"]):
+        assert refused(run(eco, *command)), command
+
+
+def test_text_verify_puts_a_failed_check_on_stderr(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    git(eco / ".gates" / "b1" / "nthlayer-workers", "checkout", "-q", "-b", "other")
+    proc = run(eco, "verify", "b1")
+    assert proc.returncode == 1
+    assert "FAIL" in proc.stderr and "FAIL" not in proc.stdout
+
+
 def test_teardown_prunes_an_input_already_deleted(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     shutil.rmtree(eco / ".gates" / "b1" / "opensrm")
@@ -398,7 +425,8 @@ assert sorted(EXPECTED_INPUTS), "no gated repos: the parametrize below would col
 @pytest.mark.parametrize("gated", sorted(EXPECTED_INPUTS))
 def test_each_gate_pins_the_members_it_reads(eco: Path, gated: str) -> None:
     git(eco / gated, "branch", "feat-z")
-    run(eco, "build", "b1", "--repo", gated, "--branch", "feat-z")
+    proc = run(eco, "build", "b1", "--repo", gated, "--branch", "feat-z")
+    assert proc.returncode == 0, proc.stderr  # opensrm, as in reality, has no pyproject.toml
     assert set(inputs(eco, "b1")["inputs"]) == EXPECTED_INPUTS[gated]
 
 
