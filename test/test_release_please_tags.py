@@ -12,8 +12,11 @@ repo's config:
 
 - build/src/util/tag-name.js, TAG_PATTERN and TagName.toString;
 - build/src/manifest.js, per-package options override the top-level ones
-  (``pathConfig.X ?? defaultConfig.X``), and ``last-release-sha`` is read from
-  the top level only (``lastReleaseSha: config['last-release-sha']``).
+  (``pathConfig.X ?? defaultConfig.X``).
+
+From meta-vv1.0.3 to meta-v2.0.0 a ``last-release-sha`` bridge in the config
+stood in for the unreadable tag. meta-v2.0.0 is a release release-please can
+read, so the bridge is gone (opensrm-j7uw).
 
 Fixture tag names are the repo's real release tags (git ls-remote, 2026-11-30).
 """
@@ -26,11 +29,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-
-# The commit the meta-vv1.0.3 tag targets (git ls-remote nthlayer-remote
-# refs/tags/meta-vv1.0.3, 2026-11-30): the merge of PR #181, "release meta
-# 1.0.3". Pinned rather than read from git, because CI checkouts fetch no tags.
-META_VV_1_0_3_COMMIT = "7d5250050aee0cde936d27b2bd7d79f2bbe9e1cb"
 
 # release-please 17.11.2, build/src/util/tag-name.js, verbatim.
 TAG_PATTERN = re.compile(
@@ -96,9 +94,11 @@ def release_workflow_tag_filters():
     "tag, expected",
     [
         ("meta-v1.0.0", ("meta", "1.0.0")),
+        # The release the next one is found from (GitHub release, 2026-12-08).
+        ("meta-v2.0.0", ("meta", "2.0.0")),
         ("meta-vv1.0.3", None),
     ],
-    ids=["meta-v-parses", "meta-vv-does-not-parse"],
+    ids=["meta-v-parses", "latest-release-parses", "meta-vv-does-not-parse"],
 )
 def test_reference_parser_on_real_tags(tag, expected):
     # Pins the copied parser to the behaviour the bead depends on: release-please
@@ -118,32 +118,4 @@ def test_next_tag_triggers_the_release_workflow():
     assert any(fnmatch.fnmatchcase(tag, pattern) for pattern in filters), (
         tag,
         filters,
-    )
-
-
-def test_last_release_sha_bridges_from_the_last_meta_vv_release():
-    # No meta-v1.0.3 tag exists (and must not be pushed: release.yml publishes
-    # on any meta-v* tag), so release-please finds no previous release and walks
-    # commits until it meets last-release-sha (manifest.js). A short or mistyped
-    # SHA never matches, and the next changelog would span the whole history.
-    # Another real release commit would also match, and the 1.0.4 changelog
-    # would silently repeat or drop a release's commits, so the SHA is pinned to
-    # the one the meta-vv1.0.3 tag targets. opensrm-j7uw removes this key, this
-    # test and test_commit_search_reaches_the_bridge after the next meta release.
-    sha = load_json("release-please-config.json").get("last-release-sha")
-    assert sha is not None, "last-release-sha missing: the meta-vv bridge is gone"
-    assert sha == META_VV_1_0_3_COMMIT, sha
-
-
-def test_commit_search_reaches_the_bridge():
-    # release-please walks main's history (every ancestor, not first-parent) for
-    # at most commit-search-depth commits (default 500, manifest.js) and stops at
-    # last-release-sha only if it gets there. 342 commits separated the bridge
-    # from main on 2026-11-30, so the default would expire before 1.0.4 ships
-    # and silently drop the oldest commits from its changelog. Removed with
-    # last-release-sha (opensrm-j7uw).
-    config = load_json("release-please-config.json")
-    assert "last-release-sha" in config
-    assert config.get("commit-search-depth", 500) >= 1500, config.get(
-        "commit-search-depth"
     )

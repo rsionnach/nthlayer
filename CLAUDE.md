@@ -603,14 +603,11 @@ Tags follow `meta-v*` (e.g. `meta-v1.0.0`), kept separate from the
 legacy `v0.1.0a*` generator tags and from sub-package tags.
 `meta-vv1.0.1`–`meta-vv1.0.3` are the exception: `tag-separator` was
 `-v` with `include-v-in-tag` on, and release-please's own tag parser
-cannot read a `vv` tag back. Since opensrm-j6ou the separator is `-`.
-No `meta-v1.0.3` tag bridges the gap, because `release.yml` would
-publish on it; instead `last-release-sha` names the 1.0.3 release
-commit, and the next changelog's compare link names a `meta-v1.0.3`
-that does not exist. That commit was 342 commits back on 2026-11-30,
-and release-please's default search depth of 500 would stop short of
-it within weeks, so `commit-search-depth` is raised to 1500. Remove
-both keys after the next meta release (opensrm-j7uw).
+cannot read a `vv` tag back. Since opensrm-j6ou the separator is `-`;
+a `last-release-sha` bridge carried release-please across to
+`meta-v2.0.0`, the first release it can read, and was removed after it
+(opensrm-j7uw). Never push a `meta-v1.0.x` tag: `release.yml` publishes
+on any `meta-v*` tag.
 `test/test_release_please_tags.py` checks the next tag against
 release-please's parser and `release.yml`'s filter. Commit
 taxonomy: `feat` / `fix` / `perf` / `deps` / `docs` surface in the
