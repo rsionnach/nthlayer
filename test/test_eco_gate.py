@@ -296,6 +296,24 @@ def test_teardown_sees_a_state_naming_the_folder_through_a_symlink(eco: Path, tm
     assert (eco / ".gates" / "b1" / "inputs.json").is_file()
 
 
+def test_teardown_sees_a_state_naming_the_folder_inside_a_command(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"argv": f"cd {folder}/nthlayer-workers && uv run pytest"}))
+    assert run(eco, "teardown", "b1").returncode == 1
+    assert (folder / "inputs.json").is_file()
+
+
+def test_teardown_removes_a_tmp_file_a_crashed_write_left(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    (folder / ".inputs.json.4242.tmp").write_text("{}")
+    assert run(eco, "teardown", "b1").returncode == 0
+    assert not folder.exists()
+
+
 def test_pin_sources_record_where_each_sha_came_from(eco: Path) -> None:
     old = git(eco / "opensrm", "rev-parse", "HEAD")
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",

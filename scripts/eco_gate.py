@@ -156,13 +156,17 @@ def default_pin(repo: Path) -> tuple:
 def names_folder(state: Path, folder: Path) -> bool:
     """Whether a gate state file names the folder or a path inside it.
 
-    Every absolute path string in the JSON is resolved, so a spelling through a
-    symlinked root still matches; an unreadable file is matched as text."""
+    The folder's own spelling anywhere in the text matches (states name paths
+    inside command strings too), and every absolute path string in the JSON is
+    also resolved, so a spelling through a symlinked root matches. A string
+    that cannot be resolved counts as a match: refusing is the safe side."""
     text = state.read_text(errors="replace")
+    if f'"{folder}"' in text or f"{folder}/" in text:
+        return True
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        return f'"{folder}"' in text or f"{folder}/" in text
+        return False
     stack = [data]
     while stack:
         item = stack.pop()
@@ -171,7 +175,10 @@ def names_folder(state: Path, folder: Path) -> bool:
         elif isinstance(item, list):
             stack.extend(item)
         elif isinstance(item, str) and item.startswith("/"):
-            path = Path(item).resolve()
+            try:
+                path = Path(item).resolve()
+            except (OSError, ValueError, RuntimeError):
+                return True
             if path == folder or folder in path.parents:
                 return True
     return False
@@ -414,8 +421,12 @@ def teardown(root: Path, batch: str) -> int:
     for state in sorted((root / ".claude").glob("r5-active-*.json")):
         if names_folder(state, folder):
             raise GateError(f"{state} names {folder}; archive that gate first")
+    # a crashed write_inputs leaves its .inputs.json.<pid>.tmp: ours, removable
+    ours = {INPUTS_FILE, *members}
+    stale = [p for p in folder.iterdir()
+             if p.name.startswith(f".{INPUTS_FILE}.") and p.name.endswith(".tmp")]
     leftover = sorted(p.name for p in folder.iterdir()
-                      if p.name not in members and p.name != INPUTS_FILE)
+                      if p.name not in ours and p not in stale)
     if leftover:
         raise GateError(f"{folder} also holds {', '.join(leftover)}, which this tool "
                         "did not make; remove them, then tear down")
@@ -430,6 +441,8 @@ def teardown(root: Path, batch: str) -> int:
         # a worktree whose directory is already gone is still registered;
         # prune it, or the next build of this batch is refused
         git(root / member, "worktree", "prune")
+    for tmp in stale:
+        tmp.unlink()
     (folder / INPUTS_FILE).unlink(missing_ok=True)
     folder.rmdir()
     print(f"eco-gate: removed {folder}", file=sys.stderr)
