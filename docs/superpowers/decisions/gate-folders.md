@@ -60,6 +60,14 @@ SHAs.**
   inputs.json          {repo: sha} for every input
 ```
 
+The lane builds the folder at kickoff and works in it, instead of a separate
+`eco-worktree.sh` worktree, so the branch is checked out once and never has
+to be handed over (git refuses a second worktree on the same branch). If
+nthlayer-common releases mid-gate and the floor is bumped in the branch, the
+folder's common worktree is moved to the released commit, `inputs.json` is
+rewritten, and round 0 runs again; the verdict names the inputs in force when
+it is recorded, and the audit trail keeps the earlier ones.
+
 Every relative path in the table above then resolves inside the gate's own
 folder, so the sibling layout that CLAUDE.md protects still holds:
 `../nthlayer-common` from the branch is the pinned common, and `parents[2]`
@@ -88,7 +96,10 @@ What changes:
    `r5-active-*.json` are keyed by the batch bead, and the parallel-block
    hook keeps one reviewer in flight per gate. R5's sequential rule (fix
    between passes) is about passes within one gate, and it is unchanged.
-   Two gates in one repo then run at the same time (opensrm-d7ky.6).
+   Two gates in one repo then run at the same time (opensrm-d7ky.6). A
+   session runs one gate at a time, so the hook matches a dispatch to the
+   session's gate; r5-supervise and epic-executor stay mutually exclusive,
+   now per gate rather than per repo.
 
 ## Parallel gates, serial merges
 
@@ -99,16 +110,24 @@ merges without its combination with newer commits ever being tested
 (opensrm-z1ru's collision, 2026-12-17). Parallel gates make it more frequent,
 so they ship with a merge queue that closes it (opensrm-d7ky.8):
 
-1. A per-repo merge lock, held only while a batch merges.
+1. A per-repo merge lock, held from step 2 through the merge in step 5, with
+   a lease and a manual escape like the gate lock's, so a crash frees it.
 2. If current `main` is an ancestor of the gated head, the merge adds
    nothing the gate did not see, and it merges as today. "`main` has not
    moved since the gate started" is not enough: a branch cut before `main`
    moved is gated from its older merge-base.
 3. Otherwise the batch updates its branch onto current `main`, and its own
    change must be unchanged: the gated diff and the updated diff, each taken
-   as `git diff -U0` with the `index` lines removed and every hunk header
+   as `git diff -U0` with the `index` lines removed (kept for binary files,
+   where they are the only record of the content) and every hunk header
    reduced to `@@` (line numbers and git's function context both go), must
-   be byte-identical. A conflict resolution, a re-indent or any
+   be byte-identical, with two exceptions. Lockfiles (`uv.lock`, `*.lock`)
+   are left out: after the update they are regenerated with the repo's tool,
+   and round 0 runs with `--frozen`, so a stale lock fails there. And a gated
+   hunk that `main` now contains byte for byte may drop out of the updated
+   diff: `main` already holds it, gated where it landed. That keeps the
+   routine case, two batches making the same nthlayer-common floor bump, from
+   forcing a re-gate. A conflict resolution, a re-indent or any
    other edit to the branch's lines, or a dropped line of `main`'s, makes
    them differ, and that is a full re-gate. Not `git patch-id`: it ignores
    whitespace, so a re-indent in Python passes it, and it hashes context
@@ -118,13 +137,23 @@ so they ship with a merge queue that closes it (opensrm-d7ky.8):
    Python) runs on the updated tree, in a fresh gate folder pinned to current
    `main`, and is recorded as `merge_verified`.
 5. The merge hook accepts a CLEAN verdict on the gated tree plus
-   `merge_verified` for the PR head, and the merge is bound to that head
-   with `--match-head-commit`, as today.
+   `merge_verified` for the PR head, and only while current `main` is an
+   ancestor of that head; the merge is bound to the head with
+   `--match-head-commit`, as today. Merges that never take the merge lock
+   still move `main`: release-please and dependabot PRs (exempt from the
+   gate) and the owner merging by hand. The ancestor check at merge time
+   sends the batch back to step 2 when that happens, rather than merging a
+   combination nobody tested.
 
 At lane kickoff and gate start, a check lists the files each in-flight
 branch in the repo changes and reports overlap with the new batch
 (opensrm-d7ky.9). It only steers batch formation away from collisions; the
 diff comparison is the guarantee.
+
+Goldens are compared like code: they are reviewed output. Two batches that
+change the same golden differently have changed one generator's output twice,
+and that re-gate is real; it is a cost of running such batches in parallel,
+which the kickoff check steers away from.
 
 What is left uncaught: a semantic clash that the full suite does not detect,
 across files or with `main`'s edits next to the branch's lines, which the
