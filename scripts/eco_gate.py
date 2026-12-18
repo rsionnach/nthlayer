@@ -34,7 +34,10 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import json
+import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -128,21 +131,50 @@ def read_inputs(folder: Path) -> dict:
 
 def write_inputs(folder: Path, data: dict) -> None:
     path = folder / INPUTS_FILE
-    tmp = path.with_suffix(".json.tmp")
+    tmp = folder / f".{INPUTS_FILE}.{os.getpid()}.tmp"  # unique per writer
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     tmp.replace(path)
 
 
 def resolve_commit(repo: Path, ref: str) -> str:
-    return git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip()
+    proc = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False)
+    if proc.returncode != 0:
+        raise GateError(f"{ref!r} is not a commit in {repo} (fetch first?)")
+    return proc.stdout.strip()
 
 
-def default_pin(repo: Path) -> str:
-    """The input's main checkout upstream as last fetched, else its local main."""
+def default_pin(repo: Path) -> tuple:
+    """(sha, source): the main checkout's upstream as last fetched, else its
+    local main, which may hold unpushed work, so that fallback is said aloud."""
     proc = git(repo, "rev-parse", "--verify", "--quiet", "main@{upstream}^{commit}", check=False)
     if proc.returncode == 0:
-        return proc.stdout.strip()
-    return resolve_commit(repo, "main")
+        return proc.stdout.strip(), "upstream"
+    print(f"eco-gate: {repo.name} main has no upstream; pinning local main", file=sys.stderr)
+    return resolve_commit(repo, "main"), "local-main"
+
+
+def names_folder(state: Path, folder: Path) -> bool:
+    """Whether a gate state file names the folder or a path inside it.
+
+    Every absolute path string in the JSON is resolved, so a spelling through a
+    symlinked root still matches; an unreadable file is matched as text."""
+    text = state.read_text(errors="replace")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return f'"{folder}"' in text or f"{folder}/" in text
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and item.startswith("/"):
+            path = Path(item).resolve()
+            if path == folder or folder in path.parents:
+                return True
+    return False
 
 
 def gate_env(folder: Path, members: list) -> dict:
@@ -269,10 +301,13 @@ def build(root: Path, args: argparse.Namespace) -> int:
     if folder.exists():
         raise GateError(f"{folder} already exists; tear it down first")
 
-    shas = {}
+    shas, sources = {}, {}
     for member in wanted:
         repo = root / member
-        shas[member] = resolve_commit(repo, pins[member]) if member in pins else default_pin(repo)
+        if member in pins:
+            shas[member], sources[member] = resolve_commit(repo, pins[member]), "pin"
+        else:
+            shas[member], sources[member] = default_pin(repo)
 
     (root / GATES_DIR).mkdir(exist_ok=True)
     try:
@@ -304,6 +339,7 @@ def build(root: Path, args: argparse.Namespace) -> int:
             "created": now(),
             "gated": {"repo": gated, "branch": args.branch},
             "inputs": shas,
+            "pin_sources": sources,
             "env": gate_env(folder, [gated, *wanted]),
             "history": [],
         })
@@ -325,7 +361,7 @@ def build(root: Path, args: argparse.Namespace) -> int:
 def print_env(root: Path, batch: str) -> int:
     data = read_inputs(folder_of(root, batch))
     for key, value in sorted(data.get("env", {}).items()):
-        print(f"export {key}='{value}'")
+        print(f"export {key}={shlex.quote(value)}")
     return EXIT_OK
 
 
@@ -335,6 +371,18 @@ def repin(root: Path, batch: str, member: str, ref: str, as_json: bool = False) 
     if member not in data["inputs"]:
         raise GateError(f"{member} is not a pinned input of {batch} "
                         f"(inputs: {', '.join(sorted(data['inputs']))})")
+    # one repin at a time per folder: the read-modify-write of inputs.json
+    lock = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _repin_locked(root, batch, folder, member, ref, as_json)
+    finally:
+        os.close(lock)
+
+
+def _repin_locked(root: Path, batch: str, folder: Path, member: str, ref: str,
+                  as_json: bool) -> int:
+    data = read_inputs(folder)
     worktree = folder / member
     if git(worktree, "status", "--porcelain").stdout.strip():
         raise GateError(f"{worktree} has uncommitted changes; refusing to move it")
@@ -350,15 +398,27 @@ def repin(root: Path, batch: str, member: str, ref: str, as_json: bool = False) 
 
 
 def teardown(root: Path, batch: str) -> int:
+    """Remove the folder's worktrees and the folder.
+
+    Every check runs before anything is removed, so a refusal leaves the folder
+    as it was. A folder with no inputs.json (a build interrupted before it
+    wrote one) is recovered from the member worktrees it holds."""
     folder = folder_of(root, batch)
-    data = read_inputs(folder)
-    states = sorted((root / ".claude").glob("r5-active-*.json"))
-    for state in states:
-        text = state.read_text(errors="replace")
-        # the folder itself, or a path inside it; not a sibling such as <batch>2
-        if f'"{folder}"' in text or f"{folder}/" in text:
+    if not folder.is_dir():
+        raise GateError(f"{folder} does not exist")
+    if (folder / INPUTS_FILE).exists():
+        data = read_inputs(folder)
+        members = [data["gated"]["repo"], *sorted(data["inputs"])]
+    else:
+        members = sorted(p.name for p in folder.iterdir() if p.name in MEMBERS)
+    for state in sorted((root / ".claude").glob("r5-active-*.json")):
+        if names_folder(state, folder):
             raise GateError(f"{state} names {folder}; archive that gate first")
-    members = [data["gated"]["repo"], *sorted(data["inputs"])]
+    leftover = sorted(p.name for p in folder.iterdir()
+                      if p.name not in members and p.name != INPUTS_FILE)
+    if leftover:
+        raise GateError(f"{folder} also holds {', '.join(leftover)}, which this tool "
+                        "did not make; remove them, then tear down")
     for member in members:
         path = folder / member
         if path.is_dir() and git(path, "status", "--porcelain").stdout.strip():
@@ -370,12 +430,9 @@ def teardown(root: Path, batch: str) -> int:
         # a worktree whose directory is already gone is still registered;
         # prune it, or the next build of this batch is refused
         git(root / member, "worktree", "prune")
-    (folder / INPUTS_FILE).unlink()
-    leftover = sorted(p.name for p in folder.iterdir())
-    if leftover:
-        raise GateError(f"{folder} still holds {', '.join(leftover)}; not removed")
+    (folder / INPUTS_FILE).unlink(missing_ok=True)
     folder.rmdir()
-    print(f"eco-gate: removed {folder}")
+    print(f"eco-gate: removed {folder}", file=sys.stderr)
     return EXIT_OK
 
 

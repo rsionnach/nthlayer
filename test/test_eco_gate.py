@@ -196,9 +196,8 @@ def test_repin_refuses_the_gated_repo(eco: Path) -> None:
 def test_env_prints_export_lines(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     lines = run(eco, "env", "b1").stdout.splitlines()
-    folder = eco / ".gates" / "b1"
-    assert f"export OPENSRM_SPEC_DIR='{folder / 'opensrm'}'" in lines
     assert len(lines) == 3
+    assert all(line.startswith("export ") for line in lines)
 
 
 def test_teardown_refuses_while_a_state_file_names_the_folder(eco: Path) -> None:
@@ -265,6 +264,51 @@ def test_teardown_ignores_a_state_naming_a_sibling_batch(eco: Path) -> None:
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": str(eco / ".gates" / "b12" / "nthlayer-workers")}))
     assert run(eco, "teardown", "b1").returncode == 0
+
+
+def test_teardown_with_a_stray_entry_refuses_and_changes_nothing(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    (folder / ".pytest_cache").mkdir()
+    assert run(eco, "teardown", "b1").returncode == 1
+    assert (folder / "inputs.json").is_file()
+    assert (folder / "opensrm").is_dir()
+    (folder / ".pytest_cache").rmdir()
+    assert run(eco, "teardown", "b1").returncode == 0
+    assert not folder.exists()
+
+
+def test_teardown_recovers_a_build_that_never_wrote_inputs(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    (eco / ".gates" / "b1" / "inputs.json").unlink()  # as if killed before write_inputs
+    assert run(eco, "teardown", "b1").returncode == 0
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+
+
+def test_teardown_sees_a_state_naming_the_folder_through_a_symlink(eco: Path, tmp_path: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    link = tmp_path / "link"
+    link.symlink_to(eco)
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"worktree": str(link / ".gates" / "b1" / "nthlayer-workers")}))
+    assert run(eco, "teardown", "b1").returncode == 1
+    assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_pin_sources_record_where_each_sha_came_from(eco: Path) -> None:
+    old = git(eco / "opensrm", "rev-parse", "HEAD")
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--pin", f"opensrm={old}").returncode == 0
+    assert inputs(eco, "b1")["pin_sources"] == {
+        "opensrm": "pin", "nthlayer-common": "local-main", "nthlayer": "local-main"}
+
+
+def test_env_lines_round_trip_through_the_shell(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    script = run(eco, "env", "b1").stdout + 'printf "%s" "$OPENSRM_SPEC_DIR"'
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout
+    assert out == inputs(eco, "b1")["env"]["OPENSRM_SPEC_DIR"]
 
 
 @pytest.mark.parametrize("batch", ["", "../x", ".hidden", "A", "a/b"])
