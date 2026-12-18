@@ -317,8 +317,11 @@ def test_text_verify_puts_a_failed_check_on_stderr(eco: Path) -> None:
     git(eco / ".gates" / "b1" / "nthlayer-workers", "checkout", "-q", "-b", "other")
     proc = run(eco, "verify", "b1")
     assert proc.returncode == 1
-    assert any(line.startswith("  FAIL") for line in proc.stderr.splitlines())
+    err = proc.stderr.splitlines()
+    assert any(line.startswith("  FAIL") for line in err)
+    assert err[-1].startswith("eco-gate:")  # the summary, after the checks
     assert "FAIL" not in proc.stdout
+    assert all(line.startswith("  ok") for line in proc.stdout.splitlines())
 
 
 def test_teardown_prunes_an_input_already_deleted(eco: Path) -> None:
@@ -376,6 +379,39 @@ def test_teardown_sees_a_state_naming_the_folder_itself_through_a_symlink(
     state.write_text(json.dumps({"gate_folder": str(link / ".gates" / "b1")}))
     assert refused(run(eco, "teardown", "b1"))
     assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_text_verify_of_a_clean_folder_writes_only_ok_lines_to_stdout(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    proc = run(eco, "verify", "b1")
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+    assert proc.stdout and all(line.startswith("  ok") for line in proc.stdout.splitlines())
+
+
+def test_a_root_given_through_a_symlink_is_resolved(eco: Path, tmp_path: Path) -> None:
+    # the shim builds --root from a logical pwd, which keeps a symlinked spelling
+    link = tmp_path / "link"
+    link.symlink_to(eco)
+    assert run(link, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    real = eco.resolve() / ".gates" / "b1"
+    data = inputs(eco, "b1")
+    assert data["folder"] == str(real)
+    assert data["env"]["NTHLAYER_ECOSYSTEM_ROOT"] == str(real)
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir()
+    state.write_text(json.dumps({"worktree": str(real / "nthlayer-workers")}))
+    assert refused(run(link, "teardown", "b1"))
+
+
+def test_an_annotated_tag_pin_records_its_commit(eco: Path) -> None:
+    opensrm = eco / "opensrm"
+    git(opensrm, "tag", "-a", "v2.0.0", "-m", "release")
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--pin", "opensrm=v2.0.0")
+    assert proc.returncode == 0, proc.stderr
+    pinned = inputs(eco, "b1")["inputs"]["opensrm"]
+    assert pinned == git(opensrm, "rev-parse", "v2.0.0^{commit}") != git(opensrm, "rev-parse", "v2.0.0")
 
 
 def test_teardown_sees_a_state_naming_the_folder_inside_a_command(eco: Path) -> None:
