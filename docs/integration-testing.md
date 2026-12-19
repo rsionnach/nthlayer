@@ -76,6 +76,16 @@ cross-reference.
   (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
   It also asserts the breach's SLO, value and target reach the prompt
   (opensrm-pf17.1).
+- `test/test_component_state_seam.py` — the component-state seam
+  (opensrm-gjf0, from opensrm-youu): the runner `nthlayer-workers serve`
+  builds, with every module it registers (a module with no entry in the
+  test, or an entry for a module no longer registered, fails it). Each
+  stateful module is given state shaped from its own `get_state()`, the
+  runner's shutdown save PUTs it to the real core app, a second runner's
+  restore GETs it into fresh modules, and their `get_state()` must equal
+  what was saved; a stateless module must save `{}`. No Docker. CI:
+  `.github/workflows/component-state-seam.yml`, siblings at `main`
+  (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_eval_harness.py` and `test/test_eval_grade.py` — the respond
   eval (opensrm-pf17.2, `eval/README.md`): case-file validation, decoys and
   change IDs; the sample cases run through the real core app and workers'
