@@ -49,8 +49,6 @@ CORE_URL="http://localhost:${CORE_PORT}"
 FRONTDOOR_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKSPACE_ROOT="$(cd "${FRONTDOOR_ROOT}/.." && pwd)"
 TEST_DIR="${FRONTDOOR_ROOT}/test"
-WORK_DIR="$(mktemp -d -t three-tier-XXXXXX)"
-STATE_DB="${WORK_DIR}/three-tier.db"
 SPECS_DIR="${FRONTDOOR_ROOT}/demo/specs"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 
@@ -83,6 +81,11 @@ tt_pass() { pass "$@"; }
 # Source the shared boot/teardown library (opensrm-saun.2.1).
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+# After the lib, which refuses a bad THREE_TIER_RELOCK before any work dir
+# exists (opensrm-ruhn).
+WORK_DIR="$(mktemp -d -t three-tier-XXXXXX)"
+STATE_DB="${WORK_DIR}/three-tier.db"
 
 # The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
 RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"

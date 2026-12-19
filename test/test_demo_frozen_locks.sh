@@ -187,6 +187,14 @@ if out="$(
 else
     fail "THREE_TIER_RELOCK=1 run failed: $out"
 fi
+for value in 0 ""; do
+    mode="$(export THREE_TIER_RELOCK="$value"; source "$LIB"; printf '%s' "$TT_UV_RUN")"
+    if [[ "$mode" == "uv run --frozen" ]]; then
+        pass "THREE_TIER_RELOCK='$value' runs frozen"
+    else
+        fail "THREE_TIER_RELOCK='$value' gave TT_UV_RUN='$mode', not frozen"
+    fi
+done
 for value in yes true 2; do
     if (export THREE_TIER_RELOCK="$value"; source "$LIB") 2>/dev/null; then
         fail "THREE_TIER_RELOCK=$value was accepted"
@@ -209,16 +217,110 @@ fi
 echo
 echo "=== Test: no harness runs uv against a sibling except frozen ==="
 # Each harness's sibling uv calls go through ${TT_UV_RUN} (the lib's switch)
-# or spell `uv run --frozen` (the harnesses no workflow runs). A uv in
-# command position on a non-comment line that is not `uv run --frozen` is a
-# call that can relock.
+# or spell --frozen (the harnesses no workflow runs). The checker reads every
+# `uv` word, wherever it stands (after NAME=value assignments, `env`,
+# `timeout 60`, a continuation line or another command on the same line),
+# and refuses a run/sync/lock/pip/add/remove/tool call whose options lack
+# --frozen. Comment lines are skipped; `uv` followed by anything but a
+# subcommand (require_cmd's list of commands) is not a call. The one
+# assignment allowed is the lib's relock arm, TT_UV_RUN="uv run".
+cat > "$WS/check_uv_frozen.py" <<'PY'
+import re, sys
+
+SUBCOMMANDS = {"run", "sync", "lock", "pip", "add", "remove", "tool"}
+VALUED = {"--directory", "--project", "--python", "-p", "--cache-dir",
+          "--config-file", "--extra", "--with", "--group"}
+STOP = {"&&", "||", "|", ";", "&", ")", "<<EOF", "<<'EOF'"}
+UV = re.compile(r"(?<![\w$.{/-])uv(?![\w-])")
+
+
+def logical_lines(text):
+    buf, start = "", None
+    for n, line in enumerate(text.splitlines(), 1):
+        if not buf and line.lstrip().startswith("#"):
+            continue
+        start = start or n
+        if line.endswith("\\"):
+            buf += line[:-1] + " "
+            continue
+        yield start, buf + line
+        buf, start = "", None
+    if buf:
+        yield start, buf
+
+
+def unfrozen(text, allow_relock_arm):
+    bad = []
+    for n, line in logical_lines(text):
+        for m in UV.finditer(line):
+            if allow_relock_arm and line[:m.start()].endswith('TT_UV_RUN="'):
+                continue
+            tokens = [tok.strip("\"'") for tok in line[m.end():].split()]
+            opts, sub, k = [], None, 0
+            while k < len(tokens) and tokens[k] not in STOP:
+                tok = tokens[k]
+                if tok.startswith("-"):
+                    opts.append(tok)
+                    k += 2 if tok in VALUED else 1
+                    continue
+                if sub is None:
+                    sub = tok
+                    k += 1
+                    continue
+                break
+            if sub in SUBCOMMANDS and "--frozen" not in opts:
+                bad.append(f"{n}: {line.strip()}")
+    return bad
+
+
+if sys.argv[1] == "--self-test":
+    must_flag = [
+        'uv run --directory "$W" python',
+        'PATH="$X:$PATH" uv run --directory "$W" python',
+        "FOO=1 uv run --directory w python",
+        "timeout 60 uv run --directory w python",
+        "env uv run --directory w python",
+        "nohup uv run --directory w python &",
+        "uv run --frozen --directory a python && uv run --directory b python",
+        "uv --directory w run python",
+        "PATH=a GIT_CONFIG_GLOBAL=/dev/null \\\n  uv run --directory w python",
+        "x=$(uv run --directory w python)",
+        "uv lock --directory w",
+        'TT_UV_RUN="uv run"',
+    ]
+    must_pass = [
+        'uv run --frozen --directory "$W" python',
+        "PATH=a GIT_CONFIG_GLOBAL=/dev/null \\\n  uv run --frozen --directory w python",
+        "${TT_UV_RUN} --directory w python",
+        'RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"',
+        "require_cmd docker uv curl python3 jq lsof",
+        "# uv run --directory w python",
+        "uv --directory w run --frozen python",
+    ]
+    errors = [f"not flagged: {s!r}" for s in must_flag if not unfrozen(s, False)]
+    errors += [f"flagged: {s!r}" for s in must_pass if unfrozen(s, False)]
+    if not unfrozen('    1)    TT_UV_RUN="uv run"', True) == []:
+        errors.append("the lib's relock arm was flagged")
+    print("\n".join(errors) or f"{len(must_flag)} flagged, {len(must_pass)} passed")
+    sys.exit(1 if errors else 0)
+
+path, allow = sys.argv[1], sys.argv[2] == "lib"
+found = unfrozen(open(path).read(), allow)
+print("\n".join(found))
+sys.exit(1 if found else 0)
+PY
+if out="$(python3 "$WS/check_uv_frozen.py" --self-test 2>&1)"; then
+    pass "the uv checker flags every unfrozen spelling and passes frozen ones ($out)"
+else
+    fail "the uv checker: $out"
+fi
 harnesses=(_three_tier_lib.sh integration-three-tier.sh integration-thresholds.sh
            e2e-test.sh learn-recommendations-integration.sh)
 for h in "${harnesses[@]}"; do
     [[ -f "$FRONTDOOR/test/$h" ]] || { fail "harness $h not found"; continue; }
-    bad="$(grep -nE "$uv_command" "$FRONTDOOR/test/$h" | grep -vE '^[0-9]+:[[:space:]]*#' \
-        | grep -v 'uv run --frozen' || true)"
-    if [[ -z "$bad" ]]; then
+    mode=other
+    [[ "$h" == _three_tier_lib.sh ]] && mode=lib
+    if bad="$(python3 "$WS/check_uv_frozen.py" "$FRONTDOOR/test/$h" "$mode" 2>&1)"; then
         pass "$h runs uv only frozen or through TT_UV_RUN"
     else
         fail "$h runs uv unfrozen: $bad"

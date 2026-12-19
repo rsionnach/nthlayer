@@ -86,7 +86,6 @@ TEST_DIR="${FRONTDOOR_ROOT}/test"
 FIXTURES_DIR="${TEST_DIR}/fixtures/thresholds"
 SPECS_DIR="${FIXTURES_DIR}/specs"
 EXPOSITION_DIR="${FIXTURES_DIR}/exposition"
-WORK_DIR="$(mktemp -d -t thresholds-XXXXXX)"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 
 
@@ -111,6 +110,10 @@ tt_pass() { pass "$@"; }
 
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+# After the lib, which refuses a bad THREE_TIER_RELOCK before any work dir
+# exists (opensrm-ruhn).
+WORK_DIR="$(mktemp -d -t thresholds-XXXXXX)"
 
 # The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
 RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
