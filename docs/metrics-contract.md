@@ -25,9 +25,9 @@ rule carries `service` and `slo`; the ratio rules also carry `objective`.
 | `slo:requests_total:{w}` | `sum(increase(http_requests_total{service="X"}[{w}]))` | Availability denominator |
 | `slo:requests_success:{w}` | `sum(increase(http_requests_total{service="X",status!~"5.."}[{w}]))` | Availability numerator |
 | `slo:availability:ratio` | success / total | Availability SLO ratio (good) |
-| `slo:latency_requests_total:{w}` | `sum(increase(http_request_duration_seconds_count{...}[{w}]))` | Latency denominator |
+| `slo:latency_requests_total:{w}` | `sum(increase(http_request_duration_seconds_count{...}[{w}]))` | Latency denominator. Not written for a latency SLO that declares its own good and total queries: its good query already holds the bound, so it gets only its `slo:sli:*` records and the p50/p95/p99 records below, and its budget reads `slo:sli:ratio` (opensrm-lkfh) |
 | `slo:latency_requests_fast:{w}` | `sum(increase(http_request_duration_seconds_bucket{...,le="<bound>"}[{w}]))` | Latency numerator: requests under the SLO's `threshold_ms`. With none declared the rule is still written, against a guessed bound (500ms, or srm/v1's `target`), and the SLO gets no budget |
-| `slo:latency:ratio` | fast / total | Latency SLO ratio (good) |
+| `slo:latency:ratio` | fast / total | Latency SLO ratio (good); like the two rules above, only for a latency SLO without its own queries |
 | `slo:error_requests_total:{w}`, `slo:error_requests_failed:{w}` | `sum(increase(http_requests_total{...}[{w}]))`, the same over `status=~"5.."` | Error-rate denominator and numerator |
 | `slo:error_rate:ratio` | failed / total | Error-rate SLO ratio (**bad**: the budget uses `1 - ratio`) |
 | `slo:sli_good:rate`, `slo:sli_total:rate` | the SLO's own good and total queries, as written | Only for an availability, latency or error_rate SLO that declares them (OpenSLO `ratioMetric`, or a legacy `indicators[]` `success_ratio`; a bad query becomes `total - bad`) |
