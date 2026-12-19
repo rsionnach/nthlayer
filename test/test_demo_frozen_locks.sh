@@ -225,6 +225,22 @@ if out="$(python3 "$FRONTDOOR/test/check_uv_frozen.py" --self-test 2>&1)"; then
 else
     fail "the uv checker: $out"
 fi
+# The scan itself, by exit code: a harness with one unfrozen call is refused
+# (exit 1), the same harness frozen is not (exit 0).
+printf '#!/usr/bin/env bash\nset -e\nuv run --frozen --directory a python\nuv run --directory b python\n' \
+    > "$WS/unfrozen-harness.sh"
+printf '#!/usr/bin/env bash\nset -e\nuv run --frozen --directory a python\n' > "$WS/frozen-harness.sh"
+set +e
+python3 "$FRONTDOOR/test/check_uv_frozen.py" "$WS/unfrozen-harness.sh" other >/dev/null 2>&1
+rc_bad=$?
+python3 "$FRONTDOOR/test/check_uv_frozen.py" "$WS/frozen-harness.sh" other >/dev/null 2>&1
+rc_good=$?
+set -e
+if [[ $rc_bad -eq 1 && $rc_good -eq 0 ]]; then
+    pass "the uv scan refuses a harness with an unfrozen call and passes a frozen one"
+else
+    fail "the uv scan exited $rc_bad on an unfrozen harness (want 1) and $rc_good on a frozen one (want 0)"
+fi
 harnesses=(_three_tier_lib.sh integration-three-tier.sh integration-thresholds.sh
            e2e-test.sh learn-recommendations-integration.sh)
 for h in "${harnesses[@]}"; do

@@ -94,6 +94,9 @@ if sys.argv[1] == "--self-test":
         "/usr/bin/uv sync --directory w",
         'subprocess.run(["uv","run","--directory",w])',
         "uv --with a,b run --directory w python",
+        'subprocess.run(["uv", "run"])',
+        "x=$(uv run)",
+        "uv \\\n  run --directory w python",
     ]
     must_pass = [
         'uv run --frozen --directory "$W" python',
@@ -110,6 +113,7 @@ if sys.argv[1] == "--self-test":
         'subprocess.run(["uv","run","--frozen","--directory",w])',
         'uv run --with "a,b" --frozen python',
         "uv run --with=a,b --frozen python",
+        '["uv","run","--directory",w,"--frozen"]',
     ]
     errors = [f"not flagged: {s!r}" for s in must_flag if not unfrozen(s, False)]
     errors += [f"flagged: {s!r}" for s in must_pass if unfrozen(s, False)]
