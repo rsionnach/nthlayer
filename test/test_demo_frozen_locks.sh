@@ -328,6 +328,76 @@ for h in "${harnesses[@]}"; do
 done
 
 echo
+echo "=== Test: the workflow-run harnesses take their uv commands from the switch ==="
+# The two harnesses integration-three-tier.yml runs must build every RUN_*
+# from TT_UV_RUN, so THREE_TIER_RELOCK=1 really relocks in the released leg;
+# a RUN_* hard-coded `uv run --frozen` would pass the frozen check above and
+# silently stop the leg relocking (opensrm-1uth). Each harness's own RUN_*
+# assignment lines are evaluated after the lib is sourced with the switch on:
+# every one must be plain `uv run --directory ...`, with no --frozen.
+declare -A want_runs=([integration-three-tier.sh]=3 [integration-thresholds.sh]=2)
+for h in "${!want_runs[@]}"; do
+    file="$FRONTDOOR/test/$h"
+    runs="$(grep -E '^RUN_(CORE|WORKERS|BENCH)=' "$file" || true)"
+    n="$(printf '%s\n' "$runs" | grep -c '^RUN_' || true)"
+    if [[ "$n" -ne "${want_runs[$h]}" ]]; then
+        fail "$h defines $n RUN_* commands, expected ${want_runs[$h]}"
+        continue
+    fi
+    if ! out="$(
+        export THREE_TIER_RELOCK=1 WORKSPACE_ROOT=/ws
+        # shellcheck disable=SC1090
+        source "$LIB"
+        eval "$runs"
+        for var in RUN_CORE RUN_WORKERS RUN_BENCH; do
+            [[ -n "${!var:-}" ]] || continue
+            [[ "${!var}" == "uv run --directory /ws/"* ]] \
+                || { echo "$var='${!var}' is not built from TT_UV_RUN"; exit 1; }
+        done
+    )"; then
+        fail "$h: $out"
+    else
+        pass "$h builds every RUN_* from TT_UV_RUN (relocks with the switch on)"
+    fi
+done
+
+echo
+echo "=== Test: a refused switch stops a harness before it makes anything ==="
+# Every harness that reads the switch sources the lib (or refuses it) before
+# it creates its work dir, so a bad THREE_TIER_RELOCK exits 2 and leaves
+# nothing in TMPDIR. Each runs only to that refusal: no stack starts.
+for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
+    tmp="$WS/tmpdir-$h"
+    mkdir -p "$tmp"
+    set +e
+    TMPDIR="$tmp" THREE_TIER_RELOCK=bogus bash "$FRONTDOOR/test/$h" >/dev/null 2>&1
+    rc=$?
+    set -e
+    left="$(find "$tmp" -mindepth 1 | head -3)"
+    if [[ $rc -eq 2 && -z "$left" ]]; then
+        pass "$h refuses THREE_TIER_RELOCK=bogus (exit 2) and makes no work dir"
+    else
+        fail "$h with THREE_TIER_RELOCK=bogus: exit $rc, left in TMPDIR: ${left:-nothing}"
+    fi
+done
+
+echo
+echo "=== Test: each harness that reads the switch reports its mode ==="
+# The ruling: the harness prints which mode it is in. Checked on the script,
+# not its output: after the lib is sourced, a non-comment line passes
+# TT_UV_MODE to the harness's info helper.
+for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
+    file="$FRONTDOOR/test/$h"
+    src="$(grep -nE '^source .*_three_tier_lib\.sh' "$file" | head -1 | cut -d: -f1)"
+    mode="$(grep -nE '^[[:space:]]*info .*\$\{TT_UV_MODE\}' "$file" | head -1 | cut -d: -f1)"
+    if [[ -n "$src" && -n "$mode" && "$mode" -gt "$src" ]]; then
+        pass "$h reports TT_UV_MODE after sourcing the lib"
+    else
+        fail "$h does not report TT_UV_MODE after sourcing the lib (source line ${src:-none}, report line ${mode:-none})"
+    fi
+done
+
+echo
 echo "=== Test: integration-three-tier.yml sets the switch on both jobs ==="
 # The released leg relocks against the released nthlayer-common
 # (opensrm-1uth); without THREE_TIER_RELOCK=1 the harness would run frozen
