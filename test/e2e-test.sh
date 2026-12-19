@@ -27,7 +27,7 @@ set -euo pipefail
 # the lib's frozen values) rather than ignore it (opensrm-ruhn, opensrm-f96t).
 case "${THREE_TIER_RELOCK:-}" in
     ""|0) ;;
-    *) echo "e2e-test.sh always runs uv --frozen; unset THREE_TIER_RELOCK" >&2
+    *) echo "e2e-test.sh always runs uv --frozen; unset THREE_TIER_RELOCK (got '${THREE_TIER_RELOCK}')" >&2
        exit 2 ;;
 esac
 

@@ -312,6 +312,7 @@ for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
             [[ "$dir" == "$siblings_root/nthlayer-"* && "$dir" != "$FRONTDOOR/"* ]] \
                 || { echo "$var aims at '$dir', not a sibling in $siblings_root"; exit 1; }
         done
+        # 2 is the smallest set: integration-thresholds.sh has no RUN_BENCH.
         [[ $n -ge 2 ]] || { echo "only $n RUN_* commands found"; exit 1; }
     )"; then
         fail "$h: $out"

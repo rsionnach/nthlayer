@@ -83,10 +83,10 @@ WORK_DIR="$(mktemp -d -t three-tier-XXXXXX)"
 STATE_DB="${WORK_DIR}/three-tier.db"
 
 # The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
-# Worker process runs from nthlayer-bench's venv so the assertions script
-# (which imports nthlayer_bench.sre.case_bench) and nthlayer_workers (which
-# the worker process needs) both resolve. nthlayer-bench depends on
-# nthlayer-common; we use uv --directory per-call to pick the right venv.
+# Each call names its own sibling's venv with uv --directory. The assertions
+# script runs through RUN_BENCH, from nthlayer-bench's venv, because it
+# imports nthlayer_bench.sre.case_bench; nthlayer-bench depends on
+# nthlayer-common.
 RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
 RUN_WORKERS="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-workers"
 RUN_BENCH="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-bench"

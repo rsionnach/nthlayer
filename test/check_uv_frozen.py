@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse a uv call that can relock a sibling's uv.lock (opensrm-ruhn).
+"""Refuse a uv call that can relock a sibling's uv.lock (opensrm-ruhn, opensrm-f96t).
 
 Used by test_demo_frozen_locks.sh on each three-tier harness:
 
@@ -13,8 +13,7 @@ not; a list split over several lines is not read). A run, sync, lock,
 pip, add, remove or tool call whose options lack --frozen is refused. Comment
 lines are skipped, and `uv` followed by anything but a subcommand (the lib's
 list of required commands) is not a call. `lib` allows the one assignment
-the lib needs, its relock arm TT_UV_RUN="uv run" (opensrm-f96t moved this
-out of a heredoc in the test).
+the lib needs, its relock arm TT_UV_RUN="uv run".
 """
 import re
 import sys

@@ -20,9 +20,11 @@ set -euo pipefail
 # (opensrm-ruhn, opensrm-f96t).
 case "${THREE_TIER_RELOCK:-}" in
     ""|0) ;;
-    *) echo "learn-recommendations-integration.sh always runs uv --frozen; unset THREE_TIER_RELOCK" >&2
+    *) echo "learn-recommendations-integration.sh always runs uv --frozen; unset THREE_TIER_RELOCK (got '${THREE_TIER_RELOCK}')" >&2
        exit 2 ;;
 esac
+# The same words as _three_tier_lib.sh's frozen arm; this harness does not
+# source the lib.
 TT_UV_MODE="frozen: siblings' uv.lock files are not rewritten"
 echo "uv: ${TT_UV_MODE}"
 
