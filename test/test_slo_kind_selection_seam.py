@@ -249,6 +249,9 @@ PROBES = {
                     '            pass\n', [(3, "f", False)]),
     "match_mapping": ('def f(d):\n    match d:\n        case {"slo_type": "a"}:\n'
                       '            pass\n', [(3, "f", False)]),
+    "bare_name_guard": ('from c import is_judgment_slo\ndef f(s):\n'
+                        '    return not is_judgment_slo(s) and s.slo_type == "a"\n',
+                        [(3, "f", True)]),
     "guard_in_nested_def": ('def f(s):\n    def g(x):\n        return x.is_judgment_slo()\n'
                             '    return s.slo_type\n', [(4, "f", False)]),
     "write": ('def f(s):\n    s.slo_type = "latency"\n', []),
