@@ -110,6 +110,44 @@ def test_anything_else_is_unclassified(line):
     assert eco_doctor.finding_class(line) == "unclassified"
 
 
+@pytest.mark.parametrize("classes, counts, count_line", [
+    (["range", "range"], {"range": 2, "currency": 0, "unclassified": 0},
+     "eco-doctor: 2 finding(s): 2 range."),
+    (["currency", "range", "currency"], {"range": 1, "currency": 2, "unclassified": 0},
+     "eco-doctor: 3 finding(s): 1 range, 2 currency."),
+    (["unclassified", "currency"], {"range": 0, "currency": 1, "unclassified": 1},
+     "eco-doctor: 2 finding(s): 1 currency, 1 unclassified."),
+])
+def test_the_count_line_counts_each_class_present(classes, counts, count_line):
+    """The counts are structured (class_counts); the line is footer_lines' own
+    return value, a function result, not captured output."""
+    sample = {"range": "STALE  r  x", "currency": "BEHIND  r  x", "unclassified": "ODD  r  x"}
+    findings = [sample[c] for c in classes]
+    assert eco_doctor.class_counts(findings) == counts
+    assert eco_doctor.footer_lines(findings)[0] == count_line
+
+
+def test_a_duplicate_name_finding_ends_with_its_action(tmp_path):
+    """Two distinct repositories declaring one name: the finding names both and
+    ends with the action clause, and it is still a range finding."""
+    repos = []
+    for d in ("one", "two"):
+        repo = tmp_path / d
+        repo.mkdir()
+        (repo / "pyproject.toml").write_text('[project]\nname = "shared"\nversion = "1.0.0"\n')
+        git = ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+        repos.append(repo)
+    findings = eco_doctor.duplicate_name_findings(repos)
+    assert len(findings) == 1
+    assert eco_doctor.finding_class(findings[0]) == "range"
+    assert findings[0].endswith(eco_doctor.DUPLICATE_NAME_ACTION)
+    named = findings[0][:-len(eco_doctor.DUPLICATE_NAME_ACTION)].split(" declared by ", 1)[1]
+    assert named.split(", ") == ["one", "two"]
+
+
 @pytest.mark.parametrize("classes, expected", [
     (["range"], ["range"]),
     (["currency"], ["currency"]),

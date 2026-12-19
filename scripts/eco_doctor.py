@@ -77,6 +77,10 @@ FOOTER_RANGE = ("eco-doctor: range: a path source hides these from `uv sync`; "
 FOOTER_CURRENCY = ("eco-doctor: currency: a checkout is behind its remote, or "
                    "could not be compared with it; pull or fetch to clear these. "
                    "A gate logs them and goes on.")
+# What a DUPLICATE-NAME finding asks of the operator, after the directories it
+# names. Since opensrm-bnal a repo and its worktrees are one identity, so the
+# finding is never a worktree false positive (opensrm-ttcr).
+DUPLICATE_NAME_ACTION = " (distinct repositories, not worktrees; rename or remove all but one)"
 FOOTER_UNCLASSIFIED = ("eco-doctor: unclassified: a prefix in neither class; "
                        "add it to RANGE_PREFIXES or CURRENCY_PREFIXES.")
 
@@ -99,11 +103,17 @@ def finding_class(line: str) -> str:
     return "unclassified"
 
 
-def footer_lines(findings: list[str]) -> list[str]:
-    """The summary under the findings: the counts, then one sentence per class present."""
+def class_counts(findings: list[str]) -> dict[str, int]:
+    """How many findings fall in each class, every class present as a key."""
     counts = {"range": 0, "currency": 0, "unclassified": 0}
     for line in findings:
         counts[finding_class(line)] += 1
+    return counts
+
+
+def footer_lines(findings: list[str]) -> list[str]:
+    """The summary under the findings: the counts, then one sentence per class present."""
+    counts = class_counts(findings)
     parts = [f"{n} {name}" for name, n in counts.items() if n]
     lines = [f"eco-doctor: {len(findings)} finding(s): {', '.join(parts)}."]
     for name, sentence in (("range", FOOTER_RANGE), ("currency", FOOTER_CURRENCY),
@@ -607,7 +617,7 @@ def duplicate_name_findings(repos: list[Path]) -> list[str]:
             dirs = ", ".join(sorted(by_identity.values()))
             out.append(
                 f"DUPLICATE-NAME   {'(workspace)':28} {name} declared by {dirs}"
-                f" (distinct repositories, not worktrees; rename or remove all but one)"
+                + DUPLICATE_NAME_ACTION
             )
     return out
 

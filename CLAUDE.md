@@ -149,9 +149,9 @@ examples, generator-specific scripts.
     in the ecosystem, deliberately: a checker that imported the packages
     it checks would fail exactly when they are broken. The workspace
     root's `.claude/bin/eco-doctor.sh` is a shim that execs this.
-    Public surface, all 20 module-level functions:
+    Public surface, all 21 module-level functions:
     - entry point — `main`
-    - summary — `finding_class`, `footer_lines` (opensrm-ttcr)
+    - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
     - discovery / reporting — `discover_repos`, `check_repo`,
       `check_currency`, `duplicate_name_findings`,
       `duplicate_script_findings`
