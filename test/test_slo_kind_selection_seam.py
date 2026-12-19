@@ -148,11 +148,13 @@ def _names_slo_type(node: ast.AST) -> bool:
 def _is_kind_read(node: ast.AST, classifiers: frozenset[str]) -> bool:
     if isinstance(node, ast.Attribute) and node.attr == "slo_type":
         return isinstance(node.ctx, ast.Load)
+    # A classifier named at all, called or passed as a value (key=slo_kind,
+    # map(slo_kind, ...), kind_of = slo_kind), is a kind read.
+    if isinstance(node, ast.Name) and node.id in classifiers:
+        return isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.Attribute) and node.attr in classifiers:
+        return isinstance(node.ctx, ast.Load)
     if isinstance(node, ast.Call):
-        func = node.func
-        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-        if name in classifiers:
-            return True
         return any(_names_slo_type(a) for a in node.args) or any(
             _names_slo_type(k.value) for k in node.keywords
         )
@@ -234,6 +236,11 @@ PROBES = {
                            [(3, "f", False)]),
     "sort_key": ('def f(slos):\n    return sorted(slos, key=lambda s: s.slo_type)\n',
                  [(2, "f", False)]),
+    "classifier_as_key": ('def f(slos):\n    return sorted(slos, key=slo_kind)\n',
+                          [(2, "f", False)]),
+    "classifier_mapped": ('def f(slos):\n    return list(map(slo_kind, slos))\n',
+                          [(2, "f", False)]),
+    "classifier_rebound": ('kind_of = slo_kind\n', [(1, "", False)]),
     "comprehension": ('def f(m):\n    return [s for s in m.slos if slo_kind(s) == "a"]\n',
                       [(2, "f", False)]),
     "module_level": ('PICKED = [s for s in SLOS if s.slo_type == "a"]\n', [(1, "", False)]),
