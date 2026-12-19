@@ -145,6 +145,79 @@ def test_rounds_follow_the_sequential_gate():
     assert r5_record.validate(out) == {"valid": True, "errors": [], "notes": []}
 
 
+def disputed_gate(actors, statuses=None, later=None):
+    """full_gate with its one fix round disputing the finding instead of fixing
+    it, the fixes_applied carrying ``actors`` as dispute_actors (left out when
+    None), and optionally a ``later`` fixes_applied in the same round."""
+    g = full_gate()
+    fp = g["audit_trail"][2]["findings"][0]["fingerprint"]
+    fx = g["audit_trail"][3]
+    assert fx["event"] == "fixes_applied"
+    fx["statuses"] = statuses if statuses is not None else {fp: "disputed"}
+    if actors is not None:
+        fx["dispute_actors"] = actors
+    if later is not None:
+        g["audit_trail"].insert(4, ev("03:01", "fixes_applied", **{"pass": "correctness", **later}))
+    return g
+
+
+def test_a_disputed_finding_records_who_ruled():
+    """opensrm-ra58: the actor logged with a dispute reaches the fix round,
+    beside the status, and the record validates."""
+    fp = "a" * 16
+    for actor in r5_record.DISPUTE_ACTORS:
+        out = r5_record.build(disputed_gate({fp: actor}))
+        assert out["rounds"][1]["fix"] == {"commit": FIX1, "statuses": {fp: "disputed"},
+                                           "scope_breaches": [], "dispute_actors": {fp: actor}}
+        assert r5_record.validate(out)["valid"]
+
+
+def test_a_dispute_with_no_actor_is_a_record_from_before_v1_21():
+    """The one archived disputed record names no actor: it builds and validates
+    with no dispute_actors key, as it did before."""
+    out = r5_record.build(disputed_gate(None))
+    assert "dispute_actors" not in out["rounds"][1]["fix"]
+    assert r5_record.validate(out)["valid"]
+
+
+def test_no_dispute_leaves_the_fix_round_unchanged():
+    out = r5_record.build(full_gate())
+    assert all("dispute_actors" not in r["fix"] for r in out["rounds"] if "fix" in r)
+
+
+def test_a_dispute_withdrawn_in_the_same_round_drops_its_actor():
+    """Statuses are the round's last word on each finding; the actor follows."""
+    fp = "a" * 16
+    out = r5_record.build(disputed_gate({fp: "service"}, later={"statuses": {fp: "fixed"}}))
+    assert out["rounds"][1]["fix"]["statuses"] == {fp: "fixed"}
+    assert "dispute_actors" not in out["rounds"][1]["fix"]
+    assert r5_record.validate(out)["valid"]
+
+
+def test_a_later_event_can_name_the_actor_of_an_earlier_dispute():
+    """A ruling that comes after the dispute was logged (Rob answering the
+    question) is its own fixes_applied in the same round, and it overrides."""
+    fp = "a" * 16
+    out = r5_record.build(disputed_gate({fp: "service"},
+                                        later={"statuses": {fp: "disputed"},
+                                               "dispute_actors": {fp: "human"}}))
+    assert out["rounds"][1]["fix"]["dispute_actors"] == {fp: "human"}
+
+
+def test_an_actor_for_an_undisputed_finding_is_not_carried():
+    fp, other = "a" * 16, "b" * 16
+    out = r5_record.build(disputed_gate({fp: "human", other: "human"},
+                                        statuses={fp: "disputed", other: "fixed"}))
+    assert out["rounds"][1]["fix"]["dispute_actors"] == {fp: "human"}
+
+
+@pytest.mark.parametrize("actors", [["human"], "human", {"a" * 16: 1}, {"a" * 16: None}])
+def test_a_malformed_actor_map_is_refused(actors):
+    with pytest.raises(r5_record.BuildRefused) as exc:
+        r5_record.build(disputed_gate(actors))
+    assert exc.value.reason == "bad_dispute_actors"
+
+
 def test_heads_move_with_fix_commits():
     """Round head is the HEAD the round ran against: the range head until a
     fix commit, then that commit. The top level ends there too."""
@@ -437,6 +510,8 @@ REFUSAL_CASES = {
     "preflight_verdict_mismatch": lambda: _gate_after(round0(verdict="PREFLIGHT_FAILED")),
     "round_after_preflight_failed": lambda: _gate_after(round0(suite_exit=1,
                                                                verdict="PREFLIGHT_FAILED")),
+    # opensrm-ra58: a dispute's actor map that is not fingerprint -> string.
+    "bad_dispute_actors": lambda: disputed_gate(["human"]),
     # opensrm-6kqs.6: the verdict_recorded event (spec section 6 verdict).
     "bad_verdict_event": lambda: _gate_with(verdict_ev(tree="AB" * 20)),
     "second_verdict": lambda: _gate_with(verdict_ev(), verdict_ev("10:40")),
@@ -526,6 +601,18 @@ def _errors(mutate) -> list:
      lambda o: o["rounds"][0]["lenses"]["correctness"].pop("unaccounted"), "unaccounted: missing"),
     ("unknown fixer status",
      lambda o: o["rounds"][1]["fix"]["statuses"].update(x="maybe"), "statuses"),
+    # opensrm-ra58 (spec section 6 v1.21): dispute_actors is optional, but when
+    # present it names human or service for findings the round left disputed.
+    ("unknown dispute actor",
+     lambda o: o["rounds"][1]["fix"].update(statuses={"a" * 16: "disputed"},
+                                            dispute_actors={"a" * 16: "robot"}), "dispute_actors"),
+    ("empty dispute actors",
+     lambda o: o["rounds"][1]["fix"].update(dispute_actors={}), "dispute_actors"),
+    ("dispute actors not a map",
+     lambda o: o["rounds"][1]["fix"].update(dispute_actors=["human"]), "dispute_actors"),
+    ("actor for a finding that is not disputed",
+     lambda o: o["rounds"][1]["fix"].update(dispute_actors={"a" * 16: "human"}),
+     "not disputed"),
     ("fix object on a review round",
      lambda o: o["rounds"][0].update(fix={"commit": None}), "fix object"),
     ("ended before started",

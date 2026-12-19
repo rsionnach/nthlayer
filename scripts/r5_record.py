@@ -237,6 +237,10 @@ MODES = ("review", "verify")
 LENS_STATUSES = ("ok", "UNAVAILABLE", "skipped")
 # r5-supervise Step 5's fixer statuses, plus Phase B bead 3's superseded.
 FIX_STATUSES = ("fixed", "fixed_in_passing", "superseded", "could_not_fix", "disputed")
+# Who ruled on a disputed finding (opensrm-ra58; spec section 6 v1.21): a person
+# (Rob answering a design question) or the supervisor itself, A1 section 4.2's
+# actor values. Optional: a record before v1.21 names no one.
+DISPUTE_ACTORS = ("human", "service")
 VERDICT_STATES = ("CLEAN", "ESCALATED", "PREFLIGHT_FAILED", "BUDGET")
 # The parser's lists on a lens entry (section 6), in the shape's order.
 PARSER_LISTS = ("findings", "closures", "closure_rejected", "unaccounted",
@@ -379,6 +383,7 @@ REFUSALS = {
                                   "checks and findings (or, before opensrm-6kqs.20, its "
                                   "results and findings)",
     "round_after_preflight_failed": "a round follows a round 0 that ended PREFLIGHT_FAILED",
+    "bad_dispute_actors": "a fix event's dispute_actors is not a map of fingerprints to strings",
     "bad_verdict_event": "a verdict_recorded event is not {state, tree_sha, head_sha} with "
                          "full SHAs and a section 6 state",
     "second_verdict": "audit_trail holds more than one verdict_recorded",
@@ -868,7 +873,8 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
 
     def open_fix(ts: Any) -> dict:
         rnd = {"kind": "fix", "head": None, "started": ts, "ended": ts, "lenses": {},
-               "fix": {"commit": None, "statuses": {}, "scope_breaches": []}, "_commits": []}
+               "fix": {"commit": None, "statuses": {}, "scope_breaches": []}, "_commits": [],
+               "_actors": {}}
         rounds.append(rnd)
         return rnd
 
@@ -953,6 +959,12 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             fix["ended"] = event.get("ts")
             if isinstance(statuses, dict):
                 fix["fix"]["statuses"].update(copy.deepcopy(statuses))
+            actors = event.get("dispute_actors")
+            if actors is not None:
+                if not (isinstance(actors, dict) and all(
+                        isinstance(k, str) and isinstance(v, str) for k, v in actors.items())):
+                    raise BuildRefused("bad_dispute_actors", repr(actors)[:120])
+                fix["_actors"].update(actors)
         elif name == COMMIT and (fix is not None or reviewed_since_dispatch):
             # Supervisors before 6kqs.3 often logged findings_received ->
             # commit_made -> reviewer_dispatched with no fixes_applied: a
@@ -975,6 +987,16 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
     for n, rnd in enumerate(rounds, 1):
         rnd["n"] = n
         commits = rnd.pop("_commits", None)
+        # A round's statuses are its last word on each finding, so its actors
+        # are too: one for a finding the round left disputed, none for a
+        # dispute it withdrew. Only a round with one carries the key, so a
+        # record with no dispute is unchanged from before v1.21.
+        actors = rnd.pop("_actors", None) or {}
+        if rnd.get("fix") is not None:
+            statuses = rnd["fix"]["statuses"]
+            kept = {fp: a for fp, a in actors.items() if statuses.get(fp) == "disputed"}
+            if kept:
+                rnd["fix"]["dispute_actors"] = kept
         # One commit is the round's commit. Several have no single one: null
         # (the audit trail keeps them all; section 6 has one commit
         # per round). Either way a single-repo round ends at its last commit.
@@ -1295,6 +1317,15 @@ def validate(record: Any) -> dict:
                     errors.append(f"{where}.fix.statuses: not a map to {FIX_STATUSES}")
                 if not isinstance(fx.get("scope_breaches"), list):
                     errors.append(f"{where}.fix.scope_breaches: not a list")
+                if "dispute_actors" in fx:
+                    da = fx["dispute_actors"]
+                    if not isinstance(da, dict) or not da \
+                            or any(v not in DISPUTE_ACTORS for v in da.values()):
+                        errors.append(f"{where}.fix.dispute_actors: not a non-empty map "
+                                      f"to {DISPUTE_ACTORS}")
+                    elif isinstance(st, dict) and any(st.get(fp) != "disputed" for fp in da):
+                        errors.append(f"{where}.fix.dispute_actors: names a finding "
+                                      f"whose status is not disputed")
                 if fx.get("commit") is None:
                     notes.append(f"{where}: fix round with no single commit")
         elif "fix" in rnd:

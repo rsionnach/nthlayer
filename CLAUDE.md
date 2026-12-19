@@ -264,6 +264,10 @@ examples, generator-specific scripts.
     `members`, `batch_size` and `dropped` (opensrm-thm6.3; spec section 6
     v1.20); a record without them is a single-bead gate, and a batch over the
     soft cap is a note.
+    A `fixes_applied` event's optional `dispute_actors` (fingerprint to
+    `human` or `service`) becomes the fix round's `dispute_actors`, kept for
+    the findings that round left `disputed` (opensrm-ra58; spec section 6
+    v1.21); a round with no actor has no key.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when
