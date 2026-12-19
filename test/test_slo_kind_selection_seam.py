@@ -57,13 +57,19 @@ JUDGMENT_GUARDS = frozenset({
     "get_judgment_slos",
 })
 
-# Why each unguarded read is safe, keyed (repo, module under src/, function).
+# Why each unguarded read is safe, keyed (repo, module under src/, qualified
+# function name: Class.method, outer.inner, "" at module level).
 # Categories: display (prints or serialises the kind, selects nothing);
 # not_an_slo (reads slo_type off a dict, a verdict's metadata or an
 # evaluation result, not an SLODefinition); never_judgment (compares only to
 # a kind a judgment SLO never carries); classifier (the kind function itself:
 # its callers are scanned); caller_guarded (every caller leaves judgment SLOs
-# out); open (a selection that includes judgment SLOs, tracked by a bead).
+# out); open (a selection that includes judgment SLOs, tracked by a bead
+# whose id starts the reason).
+CATEGORIES = frozenset({
+    "display", "not_an_slo", "never_judgment", "classifier", "caller_guarded", "open",
+})
+
 LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
     ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "_legacy_to_srm_v1"):
         ("never_judgment", "compares to latency only, and writes the type through"),
@@ -123,10 +129,6 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
 # The consumers' kind functions. A call to one is a kind read, so each
 # classifier's callers are scanned as its LEDGER entry says.
 CLASSIFIERS = frozenset({"slo_kind", "_classical_kind"})
-
-CATEGORIES = frozenset({
-    "display", "not_an_slo", "never_judgment", "classifier", "caller_guarded", "open",
-})
 
 assert LEDGER, "empty LEDGER"
 
@@ -282,8 +284,13 @@ def _scan(root: Path) -> dict[tuple[str, str, str], list[tuple[int, bool]]]:
     return found
 
 
-def test_every_kind_read_in_the_consumers_is_guarded_or_ledgered():
-    found = _scan(_root())
+@pytest.fixture(scope="module")
+def found():
+    """One scan of the consumers, shared, so the tests judge the same reads."""
+    return _scan(_root())
+
+
+def test_every_kind_read_in_the_consumers_is_guarded_or_ledgered(found):
     assert found, "no kind reads found in any consumer: the scan is not reading them"
 
     unplaced = sorted(
@@ -298,10 +305,9 @@ def test_every_kind_read_in_the_consumers_is_guarded_or_ledgered():
     )
 
 
-def test_every_ledger_entry_still_names_an_unguarded_read():
+def test_every_ledger_entry_still_names_an_unguarded_read(found):
     """A stale entry would quietly allow a new read in a function of the same
     name; one whose function now names a guard no longer needs its entry."""
-    found = _scan(_root())
 
     stale = sorted(
         key for key in LEDGER
@@ -310,7 +316,7 @@ def test_every_ledger_entry_still_names_an_unguarded_read():
     assert stale == [], f"remove these LEDGER entries: {stale}"
 
 
-def test_every_classifier_in_the_ledger_has_its_callers_scanned():
+def test_ledger_classifiers_match_CLASSIFIERS():
     """A classifier entry stands for "its callers are scanned", which holds
     only for a function in CLASSIFIERS."""
     ledgered = {qualname.rsplit(".", 1)[-1]
