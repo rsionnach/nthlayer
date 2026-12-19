@@ -144,6 +144,9 @@ def test_a_duplicate_name_finding_ends_with_its_action(tmp_path):
     assert len(findings) == 1
     assert eco_doctor.finding_class(findings[0]) == "range"
     assert findings[0].endswith(eco_doctor.DUPLICATE_NAME_ACTION)
+    # The clause opensrm-ttcr asked for, in the bead's own words, so the
+    # wording cannot drift while the test compares the constant with itself.
+    assert "distinct repositories, not worktrees" in eco_doctor.DUPLICATE_NAME_ACTION
     named = findings[0][:-len(eco_doctor.DUPLICATE_NAME_ACTION)].split(" declared by ", 1)[1]
     assert named.split(", ") == ["one", "two"]
 
