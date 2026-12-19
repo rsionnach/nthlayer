@@ -20,9 +20,12 @@ JUDGMENT_GUARDS, or be listed in LEDGER with why it is safe. A read the test
 cannot place, or a ledger entry with no read left, fails it, so a new
 selection by kind needs a decision and a stale entry cannot quietly allow one.
 
-Limits, stated rather than hidden: naming a guard anywhere in the function
-counts as guarding the whole function, and a read is judged by the function it
-is in, not by what reaches it. The ledger's reasons carry the rest.
+Limits, stated rather than hidden: naming a guard anywhere in a function's
+own body (not a nested def's) counts as guarding the whole function, even if
+the guard's result goes unused; a read is judged by the function it is in, not
+by what reaches it; and the name "slo_type" bound to a variable first
+(``K = "slo_type"; getattr(s, K)``) is not followed. The ledger's reasons
+carry the rest.
 
 Run from the ecosystem root with CI's command (.github/workflows/slo-kind-seam.yml).
 NTHLAYER_ECOSYSTEM_ROOT names the directory holding the consumer checkouts;
@@ -142,28 +145,52 @@ def _names_slo_type(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value == "slo_type"
 
 
-def _is_kind_read(node: ast.AST) -> bool:
+def _is_kind_read(node: ast.AST, classifiers: frozenset[str]) -> bool:
     if isinstance(node, ast.Attribute) and node.attr == "slo_type":
         return isinstance(node.ctx, ast.Load)
     if isinstance(node, ast.Call):
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-        if name in CLASSIFIERS:
+        if name in classifiers:
             return True
-        return any(_names_slo_type(a) for a in node.args)
+        return any(_names_slo_type(a) for a in node.args) or any(
+            _names_slo_type(k.value) for k in node.keywords
+        )
     if isinstance(node, ast.Subscript):
         return _names_slo_type(node.slice)
+    if isinstance(node, ast.MatchClass):
+        return "slo_type" in node.kwd_attrs
+    if isinstance(node, ast.MatchMapping):
+        return any(_names_slo_type(k) for k in node.keys)
     return False
 
 
+def _classifier_names(tree: ast.Module) -> frozenset[str]:
+    """CLASSIFIERS plus the local names a module imports one of them as."""
+    aliases = {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+        if alias.asname and alias.name.rsplit(".", 1)[-1] in CLASSIFIERS
+    }
+    return CLASSIFIERS | aliases
+
+
 def _names_a_guard(fn: ast.AST) -> bool:
-    for node in ast.walk(fn):
+    """Whether *fn*'s own body names a guard; a nested def's body is its own."""
+    pending = list(ast.iter_child_nodes(fn))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
         if isinstance(node, ast.Attribute) and node.attr in JUDGMENT_GUARDS:
             return True
         if isinstance(node, ast.Name) and node.id in JUDGMENT_GUARDS:
             return True
         if isinstance(node, ast.Constant) and node.value in JUDGMENT_GUARDS:
             return True
+        pending.extend(ast.iter_child_nodes(node))
     return False
 
 
@@ -171,6 +198,7 @@ def kind_reads(source: str) -> list[tuple[int, str, bool]]:
     """Each read of an SLO's kind in *source*: (line, qualified function name
     or "" at module level, whether that function names a judgment guard)."""
     tree = ast.parse(source)
+    classifiers = _classifier_names(tree)
     reads: list[tuple[int, str, bool]] = []
 
     def visit(node: ast.AST, scope: list[str], fn: ast.AST | None) -> None:
@@ -178,7 +206,7 @@ def kind_reads(source: str) -> list[tuple[int, str, bool]]:
             scope = [*scope, node.name]
             if not isinstance(node, ast.ClassDef):
                 fn = node
-        if _is_kind_read(node):
+        if _is_kind_read(node, classifiers):
             reads.append((node.lineno, ".".join(scope), fn is not None and _names_a_guard(fn)))
         for child in ast.iter_child_nodes(node):
             visit(child, scope, fn)
@@ -202,6 +230,20 @@ PROBES = {
     "guarded": ('def f(s):\n    return not s.is_judgment_slo() and s.slo_type == "a"\n',
                 [(2, "f", True)]),
     "method": ('class C:\n    def f(self, s):\n        return s.slo_type\n', [(3, "C.f", False)]),
+    "aliased_classifier": ('from m import slo_kind as kind_of\ndef f(s):\n    return kind_of(s)\n',
+                           [(3, "f", False)]),
+    "sort_key": ('def f(slos):\n    return sorted(slos, key=lambda s: s.slo_type)\n',
+                 [(2, "f", False)]),
+    "comprehension": ('def f(m):\n    return [s for s in m.slos if slo_kind(s) == "a"]\n',
+                      [(2, "f", False)]),
+    "module_level": ('PICKED = [s for s in SLOS if s.slo_type == "a"]\n', [(1, "", False)]),
+    "keyword_get": ('def f(d):\n    return d.get(key="slo_type")\n', [(2, "f", False)]),
+    "match_class": ('def f(s):\n    match s:\n        case SLODefinition(slo_type="a"):\n'
+                    '            pass\n', [(3, "f", False)]),
+    "match_mapping": ('def f(d):\n    match d:\n        case {"slo_type": "a"}:\n'
+                      '            pass\n', [(3, "f", False)]),
+    "guard_in_nested_def": ('def f(s):\n    def g(x):\n        return x.is_judgment_slo()\n'
+                            '    return s.slo_type\n', [(4, "f", False)]),
     "write": ('def f(s):\n    s.slo_type = "latency"\n', []),
     "keyword": ('def f():\n    return SLODefinition(slo_type="latency")\n', []),
 }
@@ -256,6 +298,15 @@ def test_every_ledger_entry_still_names_an_unguarded_read():
         if key not in found or all(guarded for _, guarded in found[key])
     )
     assert stale == [], f"remove these LEDGER entries: {stale}"
+
+
+def test_every_classifier_in_the_ledger_has_its_callers_scanned():
+    """A classifier entry stands for "its callers are scanned", which holds
+    only for a function in CLASSIFIERS."""
+    ledgered = {qualname.rsplit(".", 1)[-1]
+                for (_, _, qualname), (category, _) in LEDGER.items()
+                if category == "classifier"}
+    assert ledgered == CLASSIFIERS
 
 
 def test_every_ledger_entry_has_a_known_category_and_a_reason():
