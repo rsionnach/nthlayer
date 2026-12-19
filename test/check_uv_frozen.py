@@ -8,7 +8,8 @@ Used by test_demo_frozen_locks.sh on each three-tier harness:
 
 It reads every `uv` word, wherever it stands: after NAME=value assignments,
 `env` or `timeout 60`, on a continuation line, beside another command on the
-same line, by path, or as a quoted item in a Python list. A run, sync, lock,
+same line, by path, or as a quoted item in a one-line Python list (spaced or
+not; a list split over several lines is not read). A run, sync, lock,
 pip, add, remove or tool call whose options lack --frozen is refused. Comment
 lines are skipped, and `uv` followed by anything but a subcommand (the lib's
 list of required commands) is not a call. `lib` allows the one assignment
@@ -50,7 +51,7 @@ def unfrozen(text, allow_relock_arm):
         for m in UV.finditer(line):
             if allow_relock_arm and line[:m.start()].endswith('TT_UV_RUN="'):
                 continue
-            raw = line[m.end():].split()
+            raw = re.split(r"[\s,]+", line[m.end():])
             cut = next((k for k, tok in enumerate(raw) if tok in STOP), len(raw))
             tokens = [tok.strip(PUNCT) for tok in raw[:cut]]
             tokens = [tok for tok in tokens if tok]
@@ -88,6 +89,7 @@ if sys.argv[1] == "--self-test":
         'subprocess.run(["uv", "run", "--directory", w, "python"])',
         "~/.local/bin/uv run --directory w python",
         "/usr/bin/uv sync --directory w",
+        'subprocess.run(["uv","run","--directory",w])',
     ]
     must_pass = [
         'uv run --frozen --directory "$W" python',
@@ -101,6 +103,7 @@ if sys.argv[1] == "--self-test":
         "~/.local/bin/uv run --frozen --directory w python",
         "uv-lock-helper run --directory w",
         "$uv run --directory w",
+        'subprocess.run(["uv","run","--frozen","--directory",w])',
     ]
     errors = [f"not flagged: {s!r}" for s in must_flag if not unfrozen(s, False)]
     errors += [f"flagged: {s!r}" for s in must_pass if unfrozen(s, False)]
