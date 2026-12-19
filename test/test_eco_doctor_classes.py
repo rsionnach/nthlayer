@@ -23,6 +23,11 @@ assert _spec and _spec.loader
 eco_doctor = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(eco_doctor)
 
+# The parametrised tests below iterate these: guard them at import, so an
+# emptied constant fails collection instead of collecting nothing.
+assert len(sorted(eco_doctor.RANGE_PREFIXES)) == 8
+assert len(sorted(eco_doctor.CURRENCY_PREFIXES)) == 3
+
 PREFIX_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-")
 
 SENTENCES = {
