@@ -22,8 +22,9 @@ own keys. This file runs the seam itself, core and workers in one process:
 Each seed is shaped from its module's ``get_state()`` in nthlayer-workers
 (named per entry), not from what ``restore_state`` happens to accept; respond's
 incident and measure's threshold entry are built with the workers' own types
-and converters. A seed that did not take, so that the module saved what a fresh
-one would, fails the test rather than passing an empty round trip.
+and converters. Each seeded module must save exactly its seed before the
+restart, so a ``restore_state`` that drops part of a seed fails here rather
+than passing a round trip of what was left.
 
 CI: ``.github/workflows/component-state-seam.yml``, siblings at ``main``. By
 hand, from the ecosystem root:
@@ -64,7 +65,12 @@ STATELESS = frozenset({
 })
 
 _SLO = "fraud-detect:reversal_rate"
-_THRESHOLD = "fraud-detect:segments:0a1b2c3d4e5f"
+# measure/thresholds/phase.py keys an entry `{base}~{bounds_digest}` when two
+# entries share a base (phase.py:180), else by the base, threshold_key's
+# `service:type:hash`; the longer form is used here.
+_THRESHOLD_BASE = "fraud-detect:segments:0a1b2c3d4e5f"
+_THRESHOLD_DIGEST = "1a2b3c4d"
+_THRESHOLD = f"{_THRESHOLD_BASE}~{_THRESHOLD_DIGEST}"
 
 
 def _respond_seed() -> dict:
@@ -93,8 +99,8 @@ def _respond_seed() -> dict:
 
 def _measure_seed() -> dict:
     """MeasureModule.get_state (measure/worker.py): every key it saves. The
-    threshold entry is a KeyState plus its service, as restore_state requires,
-    and the ungoverned and governed keys name a breaching SLO and a stored
+    threshold entry is a KeyState plus the keys measure/thresholds/phase.py
+    writes beside it (phase.py:318), and the ungoverned and governed keys name a breaching SLO and a stored
     threshold, the only ones restore_state keeps."""
     return {
         "slo_status": {_SLO: "breach"},
@@ -107,6 +113,10 @@ def _measure_seed() -> dict:
         "threshold_state": {_THRESHOLD: {
             **KeyState(last_evaluable="breach", armed=False).to_dict(),
             "service": "fraud-detect",
+            "base": _THRESHOLD_BASE,
+            "bounds_digest": _THRESHOLD_DIGEST,
+            "last_signature": '{"bounds": [], "segments": [], "status": "breach", "type": "segments"}',
+            "last_emitted_at": 1766138400.0,
         }},
         "threshold_last_run": 1766138400.0,
         "threshold_governed": [_THRESHOLD],
@@ -133,13 +143,17 @@ SEEDS = {
         "expiry_cursor": "2026-12-18T10:00:00+00:00",
     },
     # LearnRetrospectiveModule.get_state (learn/worker.py): the cursor and the
-    # snapshots still waiting out their quiet period, by snapshot id.
+    # snapshots still waiting out their quiet period, by snapshot id. Each is
+    # the correlation_snapshot assessment as core returns it, which is what
+    # correlate posts (correlate/worker.py's `assessment`).
     "learn.retrospective": {
         "cursor": "2026-12-19T10:00:00+00:00",
         "pending": {"csn-fraud-detect-production-1a2b3c4d": {
             "id": "csn-fraud-detect-production-1a2b3c4d",
+            "created_at": "2026-12-19T10:00:00+00:00",
+            "kind": "correlation_snapshot",
             "service": "fraud-detect",
-            "first_seen": "2026-12-19T10:00:00+00:00",
+            "data": {"nl_summary": "Reversal rate breach on fraud-detect."},
         }},
     },
     "measure": _measure_seed(),
@@ -227,9 +241,9 @@ async def test_state_survives_a_restart_through_core(runners):
     for name, seed in SEEDS.items():
         await saving[name].restore_state(seed)
     saved = {name: await module.get_state() for name, module in saving.items()}
-    for name in SEEDS:
-        assert saved[name], f"{name}: seeded, but get_state() is empty"
-        assert saved[name] != fresh[name], f"{name}: the seed did not take"
+    for name, seed in SEEDS.items():
+        assert saved[name] == seed, f"{name}: get_state() is not the seed it was given"
+        assert saved[name] != fresh[name], f"{name}: a fresh module already saves this"
     for name in STATELESS:
         assert saved[name] == {}, f"{name}: no longer stateless; give it a seed"
 
