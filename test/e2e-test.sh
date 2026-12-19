@@ -23,20 +23,26 @@
 set -euo pipefail
 
 # No workflow runs this script, so nothing needs it to relock: it always runs
-# uv --frozen and refuses THREE_TIER_RELOCK rather than ignore it (opensrm-ruhn).
-if [[ -n "${THREE_TIER_RELOCK:-}" ]]; then
-    echo "e2e-test.sh always runs uv --frozen; unset THREE_TIER_RELOCK" >&2
-    exit 2
-fi
+# uv --frozen and refuses THREE_TIER_RELOCK=1 (or any value but unset and 0,
+# the lib's frozen values) rather than ignore it (opensrm-ruhn, opensrm-f96t).
+case "${THREE_TIER_RELOCK:-}" in
+    ""|0) ;;
+    *) echo "e2e-test.sh always runs uv --frozen; unset THREE_TIER_RELOCK" >&2
+       exit 2 ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Defaults / argument parsing
 # ---------------------------------------------------------------------------
 
-ECOSYSTEM_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TEST_DIR="${ECOSYSTEM_ROOT}/test"
+# The front door, and the workspace its sibling components sit in
+# (opensrm-f6t4: this was the front door alone, so the sibling paths below
+# named directories inside it and core never started).
+FRONTDOOR_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORKSPACE_ROOT="$(cd "${FRONTDOOR_ROOT}/.." && pwd)"
+TEST_DIR="${FRONTDOOR_ROOT}/test"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://localhost:9090}"
-SPECS_DIR="${SPECS_DIR:-${ECOSYSTEM_ROOT}/demo/specs}"
+SPECS_DIR="${SPECS_DIR:-${FRONTDOOR_ROOT}/demo/specs}"
 CORE_PORT="${CORE_PORT:-8000}"
 FAKE_PORT="${FAKE_PORT:-8001}"
 CORE_URL="http://localhost:${CORE_PORT}"
@@ -52,7 +58,6 @@ done
 WORK_DIR="$(mktemp -d -t e2e-XXXXXX)"
 STATE_DB="${WORK_DIR}/e2e.db"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
-
 
 CORE_PID=""
 WORKERS_PID=""
@@ -79,9 +84,9 @@ tt_fail() { printf '  ✗ FAIL: %s\n' "$*" >&2; exit 1; }
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
 
-RUN_CORE="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-core"
-RUN_WORKERS="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-workers"
-RUN_BENCH="${TT_UV_RUN} --directory ${ECOSYSTEM_ROOT}/nthlayer-bench"
+RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
+RUN_WORKERS="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-workers"
+RUN_BENCH="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-bench"
 info "uv: ${TT_UV_MODE}"
 
 # Run a step function and capture pass/fail without aborting the script.

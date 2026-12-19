@@ -286,9 +286,14 @@ is refused. `integration-three-tier.yml` sets it on both its jobs, because the
 nthlayer-common by letting uv relock (opensrm-1uth), on fresh checkouts. Set
 it locally only in a throwaway workspace: it rewrites the siblings' `uv.lock`.
 The two harnesses no workflow runs (`e2e-test.sh`,
-`learn-recommendations-integration.sh`) are always frozen; `e2e-test.sh`
-refuses the switch. The same test checks all of this, the workflow's two jobs
-included.
+`learn-recommendations-integration.sh`) are always frozen: each refuses
+`THREE_TIER_RELOCK` set to anything but unset or `0`, before it makes
+anything, and prints its mode (opensrm-f96t). The same test checks all of
+this, the workflow's two jobs included, and that each harness that boots the
+stack aims its `uv` calls at the front door's siblings, not at directories
+inside it (opensrm-f6t4). The frozen check itself is
+`test/check_uv_frozen.py`, which tests its own reading of each `uv` spelling
+first.
 
 ### Linux hosts
 

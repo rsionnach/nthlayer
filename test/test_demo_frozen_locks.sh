@@ -217,99 +217,10 @@ fi
 echo
 echo "=== Test: no harness runs uv against a sibling except frozen ==="
 # Each harness's sibling uv calls go through ${TT_UV_RUN} (the lib's switch)
-# or spell --frozen (the harnesses no workflow runs). The checker reads every
-# `uv` word, wherever it stands (after NAME=value assignments, `env`,
-# `timeout 60`, a continuation line or another command on the same line),
-# and refuses a run/sync/lock/pip/add/remove/tool call whose options lack
-# --frozen. Comment lines are skipped; `uv` followed by anything but a
-# subcommand (require_cmd's list of commands) is not a call. The one
-# assignment allowed is the lib's relock arm, TT_UV_RUN="uv run".
-cat > "$WS/check_uv_frozen.py" <<'PY'
-import re, sys
-
-SUBCOMMANDS = {"run", "sync", "lock", "pip", "add", "remove", "tool"}
-VALUED = {"--directory", "--project", "--python", "-p", "--cache-dir",
-          "--config-file", "--extra", "--with", "--group"}
-STOP = {"&&", "||", "|", ";", "&", ")", "<<EOF", "<<'EOF'"}
-UV = re.compile(r"(?<![\w$.{/-])uv(?![\w-])")
-
-
-def logical_lines(text):
-    buf, start = "", None
-    for n, line in enumerate(text.splitlines(), 1):
-        if not buf and line.lstrip().startswith("#"):
-            continue
-        start = start or n
-        if line.endswith("\\"):
-            buf += line[:-1] + " "
-            continue
-        yield start, buf + line
-        buf, start = "", None
-    if buf:
-        yield start, buf
-
-
-def unfrozen(text, allow_relock_arm):
-    bad = []
-    for n, line in logical_lines(text):
-        for m in UV.finditer(line):
-            if allow_relock_arm and line[:m.start()].endswith('TT_UV_RUN="'):
-                continue
-            tokens = [tok.strip("\"'") for tok in line[m.end():].split()]
-            opts, sub, k = [], None, 0
-            while k < len(tokens) and tokens[k] not in STOP:
-                tok = tokens[k]
-                if tok.startswith("-"):
-                    opts.append(tok)
-                    k += 2 if tok in VALUED else 1
-                    continue
-                if sub is None:
-                    sub = tok
-                    k += 1
-                    continue
-                break
-            if sub in SUBCOMMANDS and "--frozen" not in opts:
-                bad.append(f"{n}: {line.strip()}")
-    return bad
-
-
-if sys.argv[1] == "--self-test":
-    must_flag = [
-        'uv run --directory "$W" python',
-        'PATH="$X:$PATH" uv run --directory "$W" python',
-        "FOO=1 uv run --directory w python",
-        "timeout 60 uv run --directory w python",
-        "env uv run --directory w python",
-        "nohup uv run --directory w python &",
-        "uv run --frozen --directory a python && uv run --directory b python",
-        "uv --directory w run python",
-        "PATH=a GIT_CONFIG_GLOBAL=/dev/null \\\n  uv run --directory w python",
-        "x=$(uv run --directory w python)",
-        "uv lock --directory w",
-        'TT_UV_RUN="uv run"',
-    ]
-    must_pass = [
-        'uv run --frozen --directory "$W" python',
-        "PATH=a GIT_CONFIG_GLOBAL=/dev/null \\\n  uv run --frozen --directory w python",
-        "${TT_UV_RUN} --directory w python",
-        'RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"',
-        "require_cmd docker uv curl python3 jq lsof",
-        "# uv run --directory w python",
-        "uv --directory w run --frozen python",
-    ]
-    errors = [f"not flagged: {s!r}" for s in must_flag if not unfrozen(s, False)]
-    errors += [f"flagged: {s!r}" for s in must_pass if unfrozen(s, False)]
-    if not unfrozen('    1)    TT_UV_RUN="uv run"', True) == []:
-        errors.append("the lib's relock arm was flagged")
-    print("\n".join(errors) or f"{len(must_flag)} flagged, {len(must_pass)} passed")
-    sys.exit(1 if errors else 0)
-
-path, allow = sys.argv[1], sys.argv[2] == "lib"
-found = unfrozen(open(path).read(), allow)
-print("\n".join(found))
-sys.exit(1 if found else 0)
-PY
-if out="$(python3 "$WS/check_uv_frozen.py" --self-test 2>&1)"; then
+# or spell --frozen (the harnesses no workflow runs). test/check_uv_frozen.py
+# reads every uv call however it is spelt (its docstring lists how) and
+# proves that on itself first.
+if out="$(python3 "$FRONTDOOR/test/check_uv_frozen.py" --self-test 2>&1)"; then
     pass "the uv checker flags every unfrozen spelling and passes frozen ones ($out)"
 else
     fail "the uv checker: $out"
@@ -320,7 +231,7 @@ for h in "${harnesses[@]}"; do
     [[ -f "$FRONTDOOR/test/$h" ]] || { fail "harness $h not found"; continue; }
     mode=other
     [[ "$h" == _three_tier_lib.sh ]] && mode=lib
-    if bad="$(python3 "$WS/check_uv_frozen.py" "$FRONTDOOR/test/$h" "$mode" 2>&1)"; then
+    if bad="$(python3 "$FRONTDOOR/test/check_uv_frozen.py" "$FRONTDOOR/test/$h" "$mode" 2>&1)"; then
         pass "$h runs uv only frozen or through TT_UV_RUN"
     else
         fail "$h runs uv unfrozen: $bad"
@@ -362,11 +273,44 @@ for h in "${!want_runs[@]}"; do
 done
 
 echo
+echo "=== Test: each harness that boots the stack aims uv at the front door's siblings ==="
+# opensrm-f6t4: e2e-test.sh took the front door for the workspace, so its
+# RUN_* named <front door>/nthlayer-core and core never started. Each
+# harness's own root and RUN_* lines are evaluated as the harness would, with
+# its path for $0, and every --directory must be <front door's parent>/nthlayer-*.
+siblings_root="$(cd "$FRONTDOOR/.." && pwd)"
+for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
+    file="$FRONTDOOR/test/$h"
+    lines="$(grep -E '^(FRONTDOOR_ROOT|WORKSPACE_ROOT|RUN_(CORE|WORKERS|BENCH))=' "$file" \
+        | sed "s|\"\$0\"|\"$file\"|g" || true)"
+    if ! out="$(
+        unset THREE_TIER_RELOCK
+        # shellcheck disable=SC1090
+        source "$LIB"
+        eval "$lines"
+        n=0
+        for var in RUN_CORE RUN_WORKERS RUN_BENCH; do
+            [[ -n "${!var:-}" ]] || continue
+            n=$((n + 1))
+            dir="${!var##*--directory }"
+            [[ "$dir" == "$siblings_root/nthlayer-"* && "$dir" != "$FRONTDOOR/"* ]] \
+                || { echo "$var aims at '$dir', not a sibling in $siblings_root"; exit 1; }
+        done
+        [[ $n -ge 2 ]] || { echo "only $n RUN_* commands found"; exit 1; }
+    )"; then
+        fail "$h: $out"
+    else
+        pass "$h aims every RUN_* at a sibling of the front door"
+    fi
+done
+
+echo
 echo "=== Test: a refused switch stops a harness before it makes anything ==="
 # Every harness that reads the switch sources the lib (or refuses it) before
 # it creates its work dir, so a bad THREE_TIER_RELOCK exits 2 and leaves
 # nothing in TMPDIR. Each runs only to that refusal: no stack starts.
-for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
+for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh \
+         learn-recommendations-integration.sh; do
     tmp="$WS/tmpdir-$h"
     mkdir -p "$tmp"
     set +e
@@ -382,10 +326,38 @@ for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
 done
 
 echo
+echo "=== Test: the always-frozen harnesses accept the lib's frozen values ==="
+# e2e-test.sh and learn-recommendations-integration.sh refuse a switch they
+# cannot honour, but unset and 0 mean frozen in the lib, so they must pass
+# (opensrm-f96t). Their own refusal block (the first case statement on
+# THREE_TIER_RELOCK) is run on its own, so the harness itself never starts.
+for h in e2e-test.sh learn-recommendations-integration.sh; do
+    block="$(sed -n '/^case "\${THREE_TIER_RELOCK:-}" in$/,/^esac$/p' "$FRONTDOOR/test/$h")"
+    if [[ -z "$block" ]]; then
+        fail "$h has no THREE_TIER_RELOCK refusal block"
+        continue
+    fi
+    for value in 0 "" 1 yes; do
+        set +e
+        (export THREE_TIER_RELOCK="$value"; eval "$block") >/dev/null 2>&1
+        rc=$?
+        set -e
+        want=2
+        [[ "$value" == 0 || -z "$value" ]] && want=0
+        if [[ $rc -eq $want ]]; then
+            pass "$h: THREE_TIER_RELOCK='$value' exits $rc"
+        else
+            fail "$h: THREE_TIER_RELOCK='$value' exits $rc, want $want"
+        fi
+    done
+done
+
+echo
 echo "=== Test: each harness that reads the switch reports its mode ==="
 # The ruling: the harness prints which mode it is in. Checked on the script,
 # not its output: after the lib is sourced, a non-comment line passes
-# TT_UV_MODE to the harness's info helper.
+# TT_UV_MODE to the harness's info helper. The learn harness has no lib: it
+# must set TT_UV_MODE itself and echo it (opensrm-f96t).
 for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
     file="$FRONTDOOR/test/$h"
     src="$(grep -nE '^source .*_three_tier_lib\.sh' "$file" | head -1 | cut -d: -f1 || true)"
@@ -396,6 +368,13 @@ for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
         fail "$h does not report TT_UV_MODE after sourcing the lib (source line ${src:-none}, report line ${mode:-none})"
     fi
 done
+
+learn="$FRONTDOOR/test/learn-recommendations-integration.sh"
+if grep -qE '^TT_UV_MODE="frozen' "$learn" && grep -qE '^echo "uv: \$\{TT_UV_MODE\}"' "$learn"; then
+    pass "learn-recommendations-integration.sh reports its (frozen) mode"
+else
+    fail "learn-recommendations-integration.sh does not set and echo TT_UV_MODE"
+fi
 
 echo
 echo "=== Test: integration-three-tier.yml sets the switch on both jobs ==="
