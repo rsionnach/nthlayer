@@ -446,6 +446,12 @@ examples, generator-specific scripts.
     grader and `run_eval.py`, on the canned LLM stub, core and workers in
     one process, siblings at `main`; nightly, and on PRs/pushes touching
     `eval/`, the tests or the workflow (opensrm-pf17.2).
+  - `component-state-seam.yml` — `test/test_component_state_seam.py`:
+    every module `nthlayer-workers serve` registers saves its state to the
+    real core app and restores it into a fresh module unchanged, through
+    the runner's own save and restore, core and workers in one process,
+    siblings at `main`; nightly, and on PRs/pushes touching the test, the
+    workflow or `pyproject.toml` (opensrm-gjf0, from opensrm-youu).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.
