@@ -69,20 +69,25 @@ RANGE_PREFIXES = frozenset({
 })
 CURRENCY_PREFIXES = frozenset({"BEHIND", "FETCH-FAILED", "NO-UPSTREAM"})
 
-# The summary's sentence for each class. A path source hides range drift from
-# `uv sync`; it has nothing to do with a checkout behind its remote, which the
-# footer used to say it hid as well.
-FOOTER_RANGE = ("eco-doctor: range: a path source hides these from `uv sync`; "
-                "only `uv pip install --no-sources` surfaces them.")
+# The summary's sentence for each class. Only version drift is something a
+# path source hides from `uv sync` (it resolves whatever range is declared); a
+# checkout behind its remote, which the footer used to say it hid as well, and
+# the duplicate and missing-sibling findings are not (opensrm-ttcr).
+FOOTER_RANGE = ("eco-doctor: range: these abort a gate. A path source resolves "
+                "whatever range is declared, so `uv sync` does not show version "
+                "drift; only `uv pip install --no-sources` does.")
 FOOTER_CURRENCY = ("eco-doctor: currency: a checkout is behind its remote, or "
                    "could not be compared with it; pull or fetch to clear these. "
                    "A gate logs them and goes on.")
+FOOTER_UNCLASSIFIED = ("eco-doctor: unclassified: a prefix in neither class; "
+                       "add it to RANGE_PREFIXES or CURRENCY_PREFIXES and to the "
+                       "r5-supervise pre-flight table.")
+
 # What a DUPLICATE-NAME finding asks of the operator, after the directories it
 # names. Since opensrm-bnal a repo and its worktrees are one identity, so the
 # finding is never a worktree false positive (opensrm-ttcr).
-DUPLICATE_NAME_ACTION = " (distinct repositories, not worktrees; rename or remove all but one)"
-FOOTER_UNCLASSIFIED = ("eco-doctor: unclassified: a prefix in neither class; "
-                       "add it to RANGE_PREFIXES or CURRENCY_PREFIXES.")
+DUPLICATE_NAME_ACTION = (" (distinct repositories, not worktrees; rename project.name "
+                         "in all but one, or remove the extra checkouts)")
 
 _SPECIFIER = re.compile(r"(===|==|>=|<=|~=|!=|>|<)\s*(.+)$")
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(.*)$")

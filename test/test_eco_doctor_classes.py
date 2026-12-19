@@ -24,17 +24,33 @@ eco_doctor = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(eco_doctor)
 
 # The parametrised tests below iterate these: guard them at import, so an
-# emptied constant fails collection instead of collecting nothing.
+# emptied constant fails collection instead of collecting nothing. Each guard
+# repeats its parametrize argument, sorted(...) included, because that exact
+# expression is what r5_provenance_checks recognises as guarded.
 assert len(sorted(eco_doctor.RANGE_PREFIXES)) == 8
 assert len(sorted(eco_doctor.CURRENCY_PREFIXES)) == 3
 
 PREFIX_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-")
+
+# One finding line per class, for the footer tests.
+SAMPLE = {"range": "STALE  r  x", "currency": "BEHIND  r  x", "unclassified": "ODD  r  x"}
 
 SENTENCES = {
     "range": eco_doctor.FOOTER_RANGE,
     "currency": eco_doctor.FOOTER_CURRENCY,
     "unclassified": eco_doctor.FOOTER_UNCLASSIFIED,
 }
+
+
+def make_repo(repo: Path, name: str) -> Path:
+    """A one-commit git repository whose pyproject declares ``name``."""
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(f'[project]\nname = "{name}"\nversion = "1.0.0"\n')
+    git = ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    return repo
 
 
 def emitted_prefixes() -> set[str]:
@@ -121,8 +137,7 @@ def test_anything_else_is_unclassified(line):
 def test_the_count_line_counts_each_class_present(classes, counts, count_line):
     """The counts are structured (class_counts); the line is footer_lines' own
     return value, a function result, not captured output."""
-    sample = {"range": "STALE  r  x", "currency": "BEHIND  r  x", "unclassified": "ODD  r  x"}
-    findings = [sample[c] for c in classes]
+    findings = [SAMPLE[c] for c in classes]
     assert eco_doctor.class_counts(findings) == counts
     assert eco_doctor.footer_lines(findings)[0] == count_line
 
@@ -130,16 +145,7 @@ def test_the_count_line_counts_each_class_present(classes, counts, count_line):
 def test_a_duplicate_name_finding_ends_with_its_action(tmp_path):
     """Two distinct repositories declaring one name: the finding names both and
     ends with the action clause, and it is still a range finding."""
-    repos = []
-    for d in ("one", "two"):
-        repo = tmp_path / d
-        repo.mkdir()
-        (repo / "pyproject.toml").write_text('[project]\nname = "shared"\nversion = "1.0.0"\n')
-        git = ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t"]
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-        repos.append(repo)
+    repos = [make_repo(tmp_path / d, "shared") for d in ("one", "two")]
     findings = eco_doctor.duplicate_name_findings(repos)
     assert len(findings) == 1
     assert eco_doctor.finding_class(findings[0]) == "range"
@@ -159,8 +165,7 @@ def test_a_duplicate_name_finding_ends_with_its_action(tmp_path):
     (["range", "currency", "unclassified"], ["range", "currency", "unclassified"]),
 ])
 def test_the_footer_says_only_what_is_true_of_the_classes_present(classes, expected):
-    sample = {"range": "STALE  r  x", "currency": "BEHIND  r  x", "unclassified": "ODD  r  x"}
-    lines = eco_doctor.footer_lines([sample[c] for c in classes])
+    lines = eco_doctor.footer_lines([SAMPLE[c] for c in classes])
     assert lines[1:] == [SENTENCES[c] for c in expected]
     assert lines[0] not in SENTENCES.values()
 
@@ -168,14 +173,7 @@ def test_the_footer_says_only_what_is_true_of_the_classes_present(classes, expec
 def test_a_currency_only_run_prints_no_path_source_sentence(tmp_path):
     """End to end: a repo with no upstream gives NO-UPSTREAM under --fetch and
     nothing else, and the printed summary carries the currency sentence only."""
-    repo = tmp_path / "solo"
-    repo.mkdir()
-    (repo / "pyproject.toml").write_text('[project]\nname = "solo"\nversion = "1.0.0"\n')
-    git = ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t"]
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-
+    make_repo(tmp_path / "solo", "solo")
     run = subprocess.run([sys.executable, str(SCRIPT), "--fetch"], cwd=tmp_path,
                          capture_output=True, text=True, check=False)
     out = run.stdout.splitlines()
