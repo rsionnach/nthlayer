@@ -79,11 +79,6 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
         ("display", "a message for an SLO _is_objective already turned away"),
     ("nthlayer-generate", "nthlayer_generate/core/slo_kind.py", "slo_kind"):
         ("classifier", "generate's kind function; every call to it is scanned"),
-    ("nthlayer-generate", "nthlayer_generate/generators/backstage.py",
-     "_build_backstage_entity_from_manifest"):
-        ("display", "serialises sloType into the Backstage entity"),
-    ("nthlayer-generate", "nthlayer_generate/generators/docs.py", "_readme_slos_section"):
-        ("display", "a column of the README SLO table"),
     ("nthlayer-generate", "nthlayer_generate/generators/sloth.py",
      "_convert_slo_definition_to_sloth"):
         ("caller_guarded", "called only for SLOs sloth_skip_reason passed"),
