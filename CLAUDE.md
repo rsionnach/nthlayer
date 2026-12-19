@@ -358,6 +358,11 @@ examples, generator-specific scripts.
     and generate's deliberate skips pinned by bead (opensrm-zo0o). The
     test takes the ecosystem root from `NTHLAYER_ECOSYSTEM_ROOT`, which the
     workflow sets; a local run must set it too (opensrm-x7y2).
+  - `slo-kind-seam.yml` — `test/test_slo_kind_selection_seam.py`: every
+    read of an SLO's kind in generate, workers, core and bench src/ either
+    leaves judgment SLOs out (they load as `availability`, opensrm-5r2q) or
+    is in its `LEDGER` with a reason, and no entry is stale; consumer
+    source at `main`, nothing installed; nightly and on PRs (opensrm-gsln).
   - `demo-specs.yml` — `test/test_demo_specs_load.py`: every manifest in
     `demo/specs` loads through the published nthlayer-common; every demo
     SLO must declare `indicator.query`, and the loaded SLOs must be exactly
