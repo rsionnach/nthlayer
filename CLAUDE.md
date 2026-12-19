@@ -149,8 +149,9 @@ examples, generator-specific scripts.
     in the ecosystem, deliberately: a checker that imported the packages
     it checks would fail exactly when they are broken. The workspace
     root's `.claude/bin/eco-doctor.sh` is a shim that execs this.
-    Public surface, all 18 module-level functions:
+    Public surface, all 21 module-level functions:
     - entry point — `main`
+    - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
     - discovery / reporting — `discover_repos`, `check_repo`,
       `check_currency`, `duplicate_name_findings`,
       `duplicate_script_findings`
@@ -169,7 +170,10 @@ examples, generator-specific scripts.
     console script means a co-install's binary depends on install order.
 
     Finding classes (the `/r5-supervise` pre-flight classifies by prefix;
-    the authoritative list is `eco_doctor.py`'s module docstring):
+    the authoritative list is `eco_doctor.py`'s `RANGE_PREFIXES` and
+    `CURRENCY_PREFIXES`, which its docstring table and
+    `test/test_eco_doctor_classes.py` keep in step; the summary under the
+    findings says what is true of each class present, opensrm-ttcr):
     - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
       `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`,
       `SIBLING-MISSING`, `PARSE-ERROR`
@@ -260,6 +264,10 @@ examples, generator-specific scripts.
     `members`, `batch_size` and `dropped` (opensrm-thm6.3; spec section 6
     v1.20); a record without them is a single-bead gate, and a batch over the
     soft cap is a note.
+    A `fixes_applied` event's optional `dispute_actors` (fingerprint to
+    `human` or `service`) becomes the fix round's `dispute_actors`, kept for
+    the findings that round left `disputed` (opensrm-ra58; spec section 6
+    v1.21); a round with no actor has no key.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when
@@ -339,7 +347,8 @@ examples, generator-specific scripts.
   - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
     (opensrm-u5dw.1) and `eval/` (opensrm-pf17.2); the `test_eco_doctor.sh` regression suite
-    (opensrm-8hn3); `test/test_r5_baseline.py` (opensrm-6kqs.1);
+    (opensrm-8hn3); `test/test_eco_doctor_classes.py` (opensrm-ttcr);
+    `test/test_r5_baseline.py` (opensrm-6kqs.1);
     `test/test_r5_corpus.py` (opensrm-6kqs.2);
     `test/test_r5_findings.py` (opensrm-6kqs.3);
     `test/test_r5_record.py` (opensrm-6kqs.4);
