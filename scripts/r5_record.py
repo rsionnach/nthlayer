@@ -959,6 +959,12 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             fix["ended"] = event.get("ts")
             if isinstance(statuses, dict):
                 fix["fix"]["statuses"].update(copy.deepcopy(statuses))
+                # A status other than disputed withdraws the dispute, and its
+                # actor goes with it now, so a later re-dispute that names no
+                # one does not inherit the withdrawn ruling's actor.
+                for fp, status in statuses.items():
+                    if status != "disputed":
+                        fix["_actors"].pop(fp, None)
             actors = event.get("dispute_actors")
             if actors is not None:
                 if not (isinstance(actors, dict) and all(

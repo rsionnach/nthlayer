@@ -194,6 +194,19 @@ def test_a_dispute_withdrawn_in_the_same_round_drops_its_actor():
     assert r5_record.validate(out)["valid"]
 
 
+def test_a_re_dispute_after_a_withdrawal_does_not_inherit_the_old_actor():
+    """Disputed by a human, withdrawn, then disputed again naming no one: the
+    record names no actor rather than the withdrawn ruling's."""
+    fp = "a" * 16
+    g = disputed_gate({fp: "human"}, later={"statuses": {fp: "fixed"}})
+    g["audit_trail"].insert(5, ev("03:02", "fixes_applied",
+                                  **{"pass": "correctness", "statuses": {fp: "disputed"}}))
+    out = r5_record.build(g)
+    assert out["rounds"][1]["fix"]["statuses"] == {fp: "disputed"}
+    assert "dispute_actors" not in out["rounds"][1]["fix"]
+    assert r5_record.validate(out)["valid"]
+
+
 def test_a_later_event_can_name_the_actor_of_an_earlier_dispute():
     """A ruling that comes after the dispute was logged (Rob answering the
     question) is its own fixes_applied in the same round, and it overrides."""
