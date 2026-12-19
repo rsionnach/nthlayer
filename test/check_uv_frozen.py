@@ -51,7 +51,10 @@ def unfrozen(text, allow_relock_arm):
         for m in UV.finditer(line):
             if allow_relock_arm and line[:m.start()].endswith('TT_UV_RUN="'):
                 continue
-            raw = re.split(r"[\s,]+", line[m.end():])
+            # Commas separate items only when uv is itself a quoted list item;
+            # elsewhere they belong to a value (--with a,b).
+            listed = m.start() > 0 and line[m.start() - 1] in "\"'"
+            raw = re.split(r"[\s,]+" if listed else r"\s+", line[m.end():])
             cut = next((k for k, tok in enumerate(raw) if tok in STOP), len(raw))
             tokens = [tok.strip(PUNCT) for tok in raw[:cut]]
             tokens = [tok for tok in tokens if tok]
@@ -90,6 +93,7 @@ if sys.argv[1] == "--self-test":
         "~/.local/bin/uv run --directory w python",
         "/usr/bin/uv sync --directory w",
         'subprocess.run(["uv","run","--directory",w])',
+        "uv --with a,b run --directory w python",
     ]
     must_pass = [
         'uv run --frozen --directory "$W" python',
@@ -104,6 +108,8 @@ if sys.argv[1] == "--self-test":
         "uv-lock-helper run --directory w",
         "$uv run --directory w",
         'subprocess.run(["uv","run","--frozen","--directory",w])',
+        'uv run --with "a,b" --frozen python',
+        "uv run --with=a,b --frozen python",
     ]
     errors = [f"not flagged: {s!r}" for s in must_flag if not unfrozen(s, False)]
     errors += [f"flagged: {s!r}" for s in must_pass if unfrozen(s, False)]

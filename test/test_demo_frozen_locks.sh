@@ -333,8 +333,11 @@ echo "=== Test: the always-frozen harnesses accept the lib's frozen values ==="
 # THREE_TIER_RELOCK) is run on its own, so the harness itself never starts.
 for h in e2e-test.sh learn-recommendations-integration.sh; do
     block="$(sed -n '/^case "\${THREE_TIER_RELOCK:-}" in$/,/^esac$/p' "$FRONTDOOR/test/$h")"
-    if [[ -z "$block" ]]; then
-        fail "$h has no THREE_TIER_RELOCK refusal block"
+    # The block must end at its own unindented esac within a few lines, or the
+    # sed range ran on into the harness body and eval would run that.
+    if [[ -z "$block" || "$(printf '%s\n' "$block" | tail -1)" != esac \
+          || "$(printf '%s\n' "$block" | wc -l)" -gt 8 ]]; then
+        fail "$h has no THREE_TIER_RELOCK refusal block closed by esac within 8 lines"
         continue
     fi
     for value in 0 "" 1 yes; do
