@@ -88,7 +88,6 @@ SPECS_DIR="${FIXTURES_DIR}/specs"
 EXPOSITION_DIR="${FIXTURES_DIR}/exposition"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 
-
 BREACH_SERVICE="calibration-breach-gate"
 WITHIN_SERVICE="calibration-within-gate"
 ECE_BOUND="maximum_expected_calibration_error"

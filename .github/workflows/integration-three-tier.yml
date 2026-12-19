@@ -85,8 +85,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # Drop the harness's default --frozen: the released leg relocks
-      # against the released nthlayer-common (opensrm-1uth, opensrm-ruhn).
+      # Drop the harness's default --frozen in both legs. The released leg
+      # needs it: it relocks against the released nthlayer-common
+      # (opensrm-1uth, opensrm-ruhn). The main leg relocks against common's
+      # main, harmless here: every checkout is fresh and thrown away.
       THREE_TIER_RELOCK: "1"
     steps:
       - name: Checkout front-door (test harness lives here)
@@ -184,7 +186,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # As the three-tier job (opensrm-1uth, opensrm-ruhn).
+      # As the three-tier job: both legs relock, the released leg because it
+      # must (opensrm-1uth, opensrm-ruhn).
       THREE_TIER_RELOCK: "1"
     steps:
       - name: Checkout front-door (test harness lives here)
