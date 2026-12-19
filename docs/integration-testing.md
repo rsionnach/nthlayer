@@ -276,6 +276,20 @@ Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
 demo never rewrites a sibling's `uv.lock`, however stale a common release has
 made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
 
+The three-tier harnesses do the same by default (opensrm-ruhn): every `uv run`
+that `integration-three-tier.sh`, `integration-thresholds.sh`, `e2e-test.sh`,
+`learn-recommendations-integration.sh` and `_three_tier_lib.sh` aim at a
+sibling is `--frozen`, through the lib's `TT_UV_RUN`, and each run prints its
+mode. `THREE_TIER_RELOCK=1` drops `--frozen`; any value but `1`, `0` or unset
+is refused. `integration-three-tier.yml` sets it on both its jobs, because the
+`released` leg tests released components against the latest released
+nthlayer-common by letting uv relock (opensrm-1uth), on fresh checkouts. Set
+it locally only in a throwaway workspace: it rewrites the siblings' `uv.lock`.
+The two harnesses no workflow runs (`e2e-test.sh`,
+`learn-recommendations-integration.sh`) are always frozen; `e2e-test.sh`
+refuses the switch. The same test checks all of this, the workflow's two jobs
+included.
+
 ### Linux hosts
 
 The fake services, core and workers run on the host; Prometheus runs in a

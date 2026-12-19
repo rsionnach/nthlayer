@@ -86,15 +86,8 @@ TEST_DIR="${FRONTDOOR_ROOT}/test"
 FIXTURES_DIR="${TEST_DIR}/fixtures/thresholds"
 SPECS_DIR="${FIXTURES_DIR}/specs"
 EXPOSITION_DIR="${FIXTURES_DIR}/exposition"
-WORK_DIR="$(mktemp -d -t thresholds-XXXXXX)"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
 
-RUN_CORE="uv run --directory ${WORKSPACE_ROOT}/nthlayer-core"
-RUN_WORKERS="uv run --directory ${WORKSPACE_ROOT}/nthlayer-workers"
-# The assertion helper needs only nthlayer_common (none of these subcommands
-# imports nthlayer_bench), so it runs in the workers environment and this
-# test needs no bench checkout.
-RUN_ASSERT="${RUN_WORKERS}"
 
 BREACH_SERVICE="calibration-breach-gate"
 WITHIN_SERVICE="calibration-within-gate"
@@ -117,6 +110,19 @@ tt_pass() { pass "$@"; }
 
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+# After the lib, which refuses a bad THREE_TIER_RELOCK before any work dir
+# exists (opensrm-ruhn).
+WORK_DIR="$(mktemp -d -t thresholds-XXXXXX)"
+
+# The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
+RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
+RUN_WORKERS="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-workers"
+# The assertion helper needs only nthlayer_common (none of these subcommands
+# imports nthlayer_bench), so it runs in the workers environment and this
+# test needs no bench checkout.
+RUN_ASSERT="${RUN_WORKERS}"
+info "uv: ${TT_UV_MODE}"
 
 teardown() {
     local exit_code=$?
