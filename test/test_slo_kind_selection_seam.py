@@ -13,7 +13,8 @@ What it scans: every read of an SLO's kind in nthlayer-generate,
 nthlayer-workers, nthlayer-core and nthlayer-bench src/. A read is an
 ``.slo_type`` attribute load, the name ``"slo_type"`` passed to a call or used
 as a subscript (``getattr``, ``attrgetter``, ``d.get(...)``, ``d[...]``), or a
-call to generate's classifier ``slo_kind``. Each read must be in a function
+call to a consumer's kind function (CLASSIFIERS: generate's ``slo_kind``,
+measure's ``_classical_kind``). Each read must be in a function
 that leaves judgment SLOs out, which here means its body names one of
 JUDGMENT_GUARDS, or be listed in LEDGER with why it is safe. A read the test
 cannot place, or a ledger entry with no read left, fails it, so a new
@@ -116,6 +117,10 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
         ("not_an_slo", "copies slo_type from an evaluation's custom metadata"),
 }
 
+# The consumers' kind functions. A call to one is a kind read, so each
+# classifier's callers are scanned as its LEDGER entry says.
+CLASSIFIERS = frozenset({"slo_kind", "_classical_kind"})
+
 CATEGORIES = frozenset({
     "display", "not_an_slo", "never_judgment", "classifier", "caller_guarded", "open",
 })
@@ -141,7 +146,9 @@ def _is_kind_read(node: ast.AST) -> bool:
     if isinstance(node, ast.Attribute) and node.attr == "slo_type":
         return isinstance(node.ctx, ast.Load)
     if isinstance(node, ast.Call):
-        if isinstance(node.func, ast.Name) and node.func.id == "slo_kind":
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if name in CLASSIFIERS:
             return True
         return any(_names_slo_type(a) for a in node.args)
     if isinstance(node, ast.Subscript):
@@ -189,6 +196,9 @@ PROBES = {
     "dict_get": ('def f(d):\n    return d.get("slo_type")\n', [(2, "f", False)]),
     "subscript": ('def f(d):\n    return d["slo_type"]\n', [(2, "f", False)]),
     "classifier": ('def f(s):\n    return slo_kind(s) == "availability"\n', [(2, "f", False)]),
+    "measure_classifier": ('def f(s):\n    return _classical_kind(s) == "availability"\n',
+                           [(2, "f", False)]),
+    "module_classifier": ('def f(s):\n    return slo_kind_mod.slo_kind(s)\n', [(2, "f", False)]),
     "guarded": ('def f(s):\n    return not s.is_judgment_slo() and s.slo_type == "a"\n',
                 [(2, "f", True)]),
     "method": ('class C:\n    def f(self, s):\n        return s.slo_type\n', [(3, "C.f", False)]),
