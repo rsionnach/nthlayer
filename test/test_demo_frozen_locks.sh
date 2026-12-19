@@ -388,8 +388,8 @@ echo "=== Test: each harness that reads the switch reports its mode ==="
 # TT_UV_MODE to the harness's info helper.
 for h in integration-three-tier.sh integration-thresholds.sh e2e-test.sh; do
     file="$FRONTDOOR/test/$h"
-    src="$(grep -nE '^source .*_three_tier_lib\.sh' "$file" | head -1 | cut -d: -f1)"
-    mode="$(grep -nE '^[[:space:]]*info .*\$\{TT_UV_MODE\}' "$file" | head -1 | cut -d: -f1)"
+    src="$(grep -nE '^source .*_three_tier_lib\.sh' "$file" | head -1 | cut -d: -f1 || true)"
+    mode="$(grep -nE '^[[:space:]]*info .*\$\{TT_UV_MODE\}' "$file" | head -1 | cut -d: -f1 || true)"
     if [[ -n "$src" && -n "$mode" && "$mode" -gt "$src" ]]; then
         pass "$h reports TT_UV_MODE after sourcing the lib"
     else
