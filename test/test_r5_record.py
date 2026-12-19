@@ -224,7 +224,10 @@ def test_an_actor_for_an_undisputed_finding_is_not_carried():
     assert out["rounds"][1]["fix"]["dispute_actors"] == {fp: "human"}
 
 
-@pytest.mark.parametrize("actors", [["human"], "human", {"a" * 16: 1}, {"a" * 16: None}])
+# An actor outside DISPUTE_ACTORS is refused at build, as a malformed event,
+# not built into a record validate then rejects (edge-cases, opensrm-hc4o).
+@pytest.mark.parametrize("actors", [["human"], "human", {"a" * 16: 1}, {"a" * 16: None},
+                                    {"a" * 16: "Human"}, {"a" * 16: ""}, {"a" * 16: "rob"}])
 def test_a_malformed_actor_map_is_refused(actors):
     with pytest.raises(r5_record.BuildRefused) as exc:
         r5_record.build(disputed_gate(actors))

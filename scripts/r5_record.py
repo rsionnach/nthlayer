@@ -383,7 +383,8 @@ REFUSALS = {
                                   "checks and findings (or, before opensrm-6kqs.20, its "
                                   "results and findings)",
     "round_after_preflight_failed": "a round follows a round 0 that ended PREFLIGHT_FAILED",
-    "bad_dispute_actors": "a fix event's dispute_actors is not a map of fingerprints to strings",
+    "bad_dispute_actors": "a fix event's dispute_actors is not a map of fingerprints to "
+                          "human or service",
     "bad_verdict_event": "a verdict_recorded event is not {state, tree_sha, head_sha} with "
                          "full SHAs and a section 6 state",
     "second_verdict": "audit_trail holds more than one verdict_recorded",
@@ -968,7 +969,7 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             actors = event.get("dispute_actors")
             if actors is not None:
                 if not (isinstance(actors, dict) and all(
-                        isinstance(k, str) and isinstance(v, str) for k, v in actors.items())):
+                        isinstance(k, str) and v in DISPUTE_ACTORS for k, v in actors.items())):
                     raise BuildRefused("bad_dispute_actors", repr(actors)[:120])
                 fix["_actors"].update(actors)
         elif name == COMMIT and (fix is not None or reviewed_since_dispatch):
