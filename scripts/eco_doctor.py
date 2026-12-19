@@ -27,8 +27,9 @@ FINDING CLASSES — the /r5-supervise pre-flight classifies output by PREFIX
                DUPLICATE-SCRIPT  SIBLING-MISSING  PARSE-ERROR      -> abort
     currency   BEHIND  FETCH-FAILED  NO-UPSTREAM (--fetch only)    -> log, continue
 
-A new prefix must be added to this list AND to the pre-flight's table in
-``.claude/skills/r5-supervise/SKILL.md``; an unlisted prefix is unclassified.
+A new prefix must be added to this list, to RANGE_PREFIXES or CURRENCY_PREFIXES
+below, AND to the pre-flight's table in ``.claude/skills/r5-supervise/SKILL.md``;
+an unlisted prefix is unclassified, and the summary says so.
 
 WHICH SOURCE EACH FACT COMES FROM, AND WHY IT DIFFERS
 
@@ -59,12 +60,57 @@ EXIT_CLEAN = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 
+# The finding classes in the module docstring, as the /r5-supervise pre-flight
+# reads them: by a line's first token. Range findings abort a gate, currency
+# findings are logged and the gate goes on (opensrm-px23, opensrm-ttcr).
+RANGE_PREFIXES = frozenset({
+    "STALE", "LOCK<FLOOR", "SIBLING>CEILING", "NO-CEILING", "DUPLICATE-NAME",
+    "DUPLICATE-SCRIPT", "SIBLING-MISSING", "PARSE-ERROR",
+})
+CURRENCY_PREFIXES = frozenset({"BEHIND", "FETCH-FAILED", "NO-UPSTREAM"})
+
+# The summary's sentence for each class. A path source hides range drift from
+# `uv sync`; it has nothing to do with a checkout behind its remote, which the
+# footer used to say it hid as well.
+FOOTER_RANGE = ("eco-doctor: range: a path source hides these from `uv sync`; "
+                "only `uv pip install --no-sources` surfaces them.")
+FOOTER_CURRENCY = ("eco-doctor: currency: a checkout is behind its remote, or "
+                   "could not be compared with it; pull or fetch to clear these. "
+                   "A gate logs them and goes on.")
+FOOTER_UNCLASSIFIED = ("eco-doctor: unclassified: a prefix in neither class; "
+                       "add it to RANGE_PREFIXES or CURRENCY_PREFIXES.")
+
 _SPECIFIER = re.compile(r"(===|==|>=|<=|~=|!=|>|<)\s*(.+)$")
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(.*)$")
 _LOCK_PACKAGE = re.compile(
     r'^\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"\s*\nversion\s*=\s*"([^"]+)"',
     re.MULTILINE,
 )
+
+
+def finding_class(line: str) -> str:
+    """``range``, ``currency`` or ``unclassified``, from the line's first token."""
+    words = line.split(None, 1)
+    prefix = words[0] if words else ""
+    if prefix in RANGE_PREFIXES:
+        return "range"
+    if prefix in CURRENCY_PREFIXES:
+        return "currency"
+    return "unclassified"
+
+
+def footer_lines(findings: list[str]) -> list[str]:
+    """The summary under the findings: the counts, then one sentence per class present."""
+    counts = {"range": 0, "currency": 0, "unclassified": 0}
+    for line in findings:
+        counts[finding_class(line)] += 1
+    parts = [f"{n} {name}" for name, n in counts.items() if n]
+    lines = [f"eco-doctor: {len(findings)} finding(s): {', '.join(parts)}."]
+    for name, sentence in (("range", FOOTER_RANGE), ("currency", FOOTER_CURRENCY),
+                           ("unclassified", FOOTER_UNCLASSIFIED)):
+        if counts[name]:
+            lines.append(sentence)
+    return lines
 
 
 def canonical(name: str) -> str:
@@ -561,6 +607,7 @@ def duplicate_name_findings(repos: list[Path]) -> list[str]:
             dirs = ", ".join(sorted(by_identity.values()))
             out.append(
                 f"DUPLICATE-NAME   {'(workspace)':28} {name} declared by {dirs}"
+                f" (distinct repositories, not worktrees; rename or remove all but one)"
             )
     return out
 
@@ -744,8 +791,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if findings:
         print()
-        print(f"eco-doctor: {len(findings)} finding(s). A path source hides all of these")
-        print("eco-doctor: from `uv sync` — only `uv pip install --no-sources` surfaces them.")
+        for line in footer_lines(findings):
+            print(line)
         return EXIT_FINDINGS
 
     print(f"eco-doctor: {len(repos)} repo(s) checked, no drift found")

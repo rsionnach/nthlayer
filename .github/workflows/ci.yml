@@ -78,6 +78,11 @@ jobs:
       - name: eco-doctor regression test
         run: bash test/test_eco_doctor.sh
 
+      # eco-doctor's finding classes and summary footer (opensrm-ttcr). No 3.9
+      # leg: eco_doctor.py reads TOML with tomllib, so it needs 3.11.
+      - name: eco-doctor class tests
+        run: uv run --no-project --with pytest pytest -q test/test_eco_doctor_classes.py
+
       # r5_baseline's tests (opensrm-6kqs.1). Standard library plus pytest, over
       # synthetic fixtures, one per archive pattern (opensrm-6kqs.8); no network.
       - name: r5-baseline tests
