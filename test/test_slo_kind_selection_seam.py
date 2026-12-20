@@ -90,8 +90,6 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
     ("nthlayer-generate", "nthlayer_generate/recording_rules/manifest_builder.py",
      "ManifestRecordingRuleBuilder._build_standard_slo_rules"):
         ("caller_guarded", "called per SLO of get_standard_slos()"),
-    ("nthlayer-generate", "nthlayer_generate/slos/pipeline.py", "AlertPipeline.evaluate_service"):
-        ("open", "opensrm-krwu: budgets and alerts judgment SLOs as availability"),
     ("nthlayer-workers", "nthlayer_workers/correlate/prometheus.py", "verdict_to_event"):
         ("not_an_slo", "copies slo_type from a verdict's custom metadata"),
     ("nthlayer-workers", "nthlayer_workers/correlate/worker.py",
