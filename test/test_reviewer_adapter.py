@@ -475,7 +475,8 @@ def test_an_escape_counts_inside_the_window_too(escapes):
     """An escape is known when Rob confirms it, whether or not the wait is
     over; the window decides only silence."""
     escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
-    (o,), _ = _outcomes(gate(), now=VERDICT_AT + datetime.timedelta(days=1))
+    # Confirmed on day 7 of the 14: judged on day 8.
+    (o,), _ = _outcomes(gate(), now=VERDICT_AT + datetime.timedelta(days=8))
     assert o.value == "incorrect"
 
 
@@ -492,6 +493,24 @@ def test_an_escape_with_an_unreadable_time_is_undated(escapes, determined):
     outcomes, summary = _outcomes(gate())
     assert outcomes == []
     assert summary.skipped == {"outcome:escape_undated": 1}
+
+
+@pytest.mark.parametrize("determined", [
+    "2026-11-13T10:10:29+00:00",  # a second before the gate's verdict
+    "2026-11-27T10:10:31+00:00",  # a second after the time it is judged at (DUE)
+])
+def test_an_escape_confirmed_outside_its_gate_and_now_gives_no_outcome(escapes, determined):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=determined)
+    outcomes, summary = _outcomes(gate())
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_time_out_of_range": 1}
+
+
+@pytest.mark.parametrize("determined", ["2026-11-13T10:10:30+00:00", "2026-11-27T10:10:30+00:00"])
+def test_an_escape_confirmed_at_either_bound_counts(escapes, determined):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=determined)
+    (o,), _ = _outcomes(gate())
+    assert o.timestamp == _at(determined)
 
 
 def test_silence_past_the_window_is_a_correct_outcome_at_the_window_s_end(escapes):
@@ -652,7 +671,8 @@ def test_a_v2_duration_is_read(text, seconds):
     assert A.parse_duration(text) == datetime.timedelta(seconds=seconds)
 
 
-@pytest.mark.parametrize("text", ["0d", "1h30m", "1.5h", "14", "d", " 14d", "14D", "", None, 14])
+@pytest.mark.parametrize("text", ["0d", "1h30m", "1.5h", "14", "d", " 14d", "14D", "", None, 14,
+                                  "3000000d", "99999999999999d"])
 def test_anything_the_duration_pattern_refuses_or_zero_is_refused(text):
     with pytest.raises(ValueError):
         A.parse_duration(text)

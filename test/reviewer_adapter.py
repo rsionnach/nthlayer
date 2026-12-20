@@ -313,7 +313,14 @@ def parse_duration(text: object) -> datetime.timedelta:
     seconds = int(text[: match.start(1)]) * DURATION_UNITS[match.group(1)]
     if seconds <= 0:
         raise ValueError(f"an outcome window must be longer than zero: {text!r}")
-    return datetime.timedelta(seconds=seconds)
+    try:
+        window = datetime.timedelta(seconds=seconds)
+        # A window that cannot be added to a date in this era cannot be
+        # waited out either.
+        datetime.datetime(2000, 1, 1) + window
+    except OverflowError:
+        raise ValueError(f"an outcome window too long to add to a date: {text!r}") from None
+    return window
 
 
 def outcome_window(manifest: Path) -> datetime.timedelta:
@@ -368,7 +375,13 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
         if None in times:
             summary.skipped["outcome:escape_undated"] += 1
             return None
-        return Outcome(decision.id, INCORRECT, SOURCE_MARKED_ESCAPE, min(times), decision.bead)
+        determined = min(times)
+        if not decision.timestamp <= determined <= now:
+            # Confirmed before its gate ended, or in the future: a mistyped
+            # time, and an outcome stamped with it would misplace the escape.
+            summary.skipped["outcome:escape_time_out_of_range"] += 1
+            return None
+        return Outcome(decision.id, INCORRECT, SOURCE_MARKED_ESCAPE, determined, decision.bead)
     if any((bead, repo) in PENDING_ESCAPE_CANDIDATES
            for bead in _gate_beads(record) for repo in repos):
         summary.skipped["outcome:candidate_pending"] += 1
