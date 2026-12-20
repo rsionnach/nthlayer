@@ -72,7 +72,7 @@ jobs:
             echo "Auto-merge enabled — reason: $REASON"
             echo "GitHub will merge as soon as required checks pass."
           } >> "$GITHUB_STEP_SUMMARY"
-          gh pr merge --auto --squash "$PR_URL"
+          gh pr merge --auto --merge "$PR_URL"
 
       - name: Annotate when not eligible
         if: steps.decide.outputs.eligible != 'true'
