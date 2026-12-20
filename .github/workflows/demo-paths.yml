@@ -1,30 +1,113 @@
 name: Demo paths
 
-# Regression guard for demo/demo.sh path resolution (opensrm-oey5).
-# Runs in <5s. No Docker, no Python deps. Distinct from the
-# (currently broken) ci.yml — tracked separately for overhaul.
+# Guards two things: demo/demo.sh path resolution (opensrm-oey5), and that
+# demo.sh starts core with a console script and subcommand that core's main
+# declares, read from a sparse checkout of core (opensrm-92z3.1).
+# Nightly as well as on push/PR, so a rename on core's main shows here within
+# a day rather than on the next, unrelated front-door PR (opensrm-7bmn).
+# No Docker. Installs uv: Test 5 runs scenario-runner.py through it (opensrm-6qcb).
+# Also demo.sh's live view, `demo.sh demo` (opensrm-a5dh).
+# Distinct from the (currently broken) ci.yml — tracked separately for overhaul.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "15 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   demo-paths:
     runs-on: ubuntu-latest
     steps:
+      # The front door and core side by side, as on a dev machine:
+      # WORKSPACE_ROOT is the parent of the front door's checkout.
       - uses: actions/checkout@v7
+        with:
+          path: nthlayer
 
-      - name: Stub sibling component dirs at WORKSPACE_ROOT
-        # The test asserts WORKSPACE_ROOT contains nthlayer-{core,workers,
-        # bench,common}. In CI we only check out nthlayer/ itself; create
-        # empty placeholders at the workspace root so the existence
-        # contract is verified (we're catching path-resolution regressions,
-        # not runtime sibling-repo health — that's integration-three-tier's
-        # job).
-        run: |
-          mkdir -p ../nthlayer-core ../nthlayer-workers ../nthlayer-bench ../nthlayer-common
+      # Test 4 checks demo.sh's core start commands against the console
+      # scripts and subcommands core really declares [opensrm-92z3.1], and
+      # test_demo_live_view.sh reads core's health route from server.py
+      # [opensrm-4ex5]; these three files from core's main, nothing else.
+      - name: Checkout nthlayer-core's pyproject, CLI and routes
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+          sparse-checkout: |
+            pyproject.toml
+            src/nthlayer_core/cli.py
+            src/nthlayer_core/server.py
+          sparse-checkout-cone-mode: false
+
+      # test_demo_live_view.sh reads the bench command from bench's declared
+      # console script and CLI, and the error-budget series from common's
+      # slo_series.py, so the expectations trace to the components
+      # [opensrm-a5dh].
+      - name: Checkout nthlayer-bench's pyproject and CLI
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-bench
+          path: nthlayer-bench
+          ref: main
+          sparse-checkout: |
+            pyproject.toml
+            src/nthlayer_bench/cli.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout nthlayer-common's SLO series names
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+          sparse-checkout: |
+            src/nthlayer_common/manifest/slo_series.py
+          sparse-checkout-cone-mode: false
+
+      - name: Stub the other sibling component dirs at WORKSPACE_ROOT
+        # Test 3 asserts WORKSPACE_ROOT contains nthlayer-{core,workers,
+        # bench,common}; for these three only the directory matters
+        # (path resolution, not sibling health: that is
+        # integration-three-tier's job).
+        run: mkdir -p nthlayer-workers nthlayer-bench nthlayer-common
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Run demo-paths regression test
+        working-directory: nthlayer
         run: bash test/test_demo_paths.sh
+
+      # cmd_scenario against stubbed tools: a failed step fails the run
+      # (opensrm-8lnu). No Docker, no network.
+      - name: Run demo scenario exit-status test
+        working-directory: nthlayer
+        run: bash test/test_demo_scenario_exit.sh
+
+      # demo.sh demo: the live view is nthlayer-bench, Grafana and
+      # Prometheus, against stubs; no Docker [opensrm-a5dh].
+      - name: Run demo live-view test
+        working-directory: nthlayer
+        run: bash test/test_demo_live_view.sh
+
+      # demo.sh's `uv run` against a sibling never rewrites its uv.lock: a
+      # throwaway workspace of synthetic siblings with stale locks
+      # [opensrm-rav4].
+      - name: Run demo frozen-locks test
+        working-directory: nthlayer
+        run: bash test/test_demo_frozen_locks.sh
+
+      # demo.sh start fails while a Prometheus scrape target is down: a stub
+      # Prometheus serving the documented /api/v1/targets shape
+      # [opensrm-adza]. test_demo_generate.sh checks the real one.
+      - name: Run demo scrape-targets test
+        working-directory: nthlayer
+        run: bash test/test_demo_scrape_targets.sh

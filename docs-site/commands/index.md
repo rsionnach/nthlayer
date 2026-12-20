@@ -17,7 +17,7 @@ NthLayer provides a comprehensive CLI for managing your reliability stack.
 
 | Command | Description |
 |---------|-------------|
-| [`nthlayer verify`](verify.md) | Verify declared metrics exist (contract verification) |
+| [`nthlayer verify`](../runtime/workers.md) | Verify declared metrics exist (contract verification) |
 | [`nthlayer validate-spec`](validate-spec.md) | Validate service.yaml against OPA policies |
 | [`nthlayer validate-metadata`](validate-metadata.md) | Validate rule metadata (labels, annotations, URLs) |
 | [`nthlayer validate-slo`](validate-slo.md) | Validate SLO metrics exist in Prometheus |
@@ -28,8 +28,8 @@ NthLayer provides a comprehensive CLI for managing your reliability stack.
 
 | Command | Description |
 |---------|-------------|
-| [`nthlayer deps`](deps.md) | Show service dependencies |
-| [`nthlayer blast-radius`](blast-radius.md) | Calculate deployment blast radius |
+| [`nthlayer deps`](../runtime/workers.md) | Show service dependencies |
+| [`nthlayer blast-radius`](../runtime/workers.md) | Calculate deployment blast radius |
 | [`nthlayer ownership`](ownership.md) | Show service ownership attribution |
 | [`nthlayer identity`](identity.md) | Service identity resolution and management |
 
@@ -38,10 +38,10 @@ NthLayer provides a comprehensive CLI for managing your reliability stack.
 | Command | Description |
 |---------|-------------|
 | [`nthlayer slo`](slo.md) | SLO and error budget commands |
-| [`nthlayer portfolio`](portfolio.md) | View org-wide SLO health |
-| [`nthlayer check-deploy`](check-deploy.md) | Check deployment gate (error budget validation) |
-| [`nthlayer drift`](drift.md) | Analyze reliability drift for a service |
-| [`nthlayer scorecard`](scorecard.md) | Calculate per-service reliability scores |
+| [`nthlayer portfolio`](../runtime/workers.md) | View org-wide SLO health |
+| [`nthlayer check-deploy`](../runtime/workers.md) | Check deployment gate (error budget validation) |
+| [`nthlayer drift`](../runtime/workers.md) | Analyze reliability drift for a service |
+| [`nthlayer scorecard`](../runtime/workers.md) | Calculate per-service reliability scores |
 
 ## Alerts & Monitoring
 

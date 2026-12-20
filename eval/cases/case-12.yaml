@@ -1,0 +1,62 @@
+id: case-12
+provenance:
+  source_url: https://blog.github.com/news-insights/company-news/github-availability-report-may-2025/
+  organization: GitHub
+  published: 2025-06-11
+  incident_date: 2025-05-01
+  notes: >-
+    May 1 incident only. Impact 22:09 to 23:13 UTC; flag rolled back at 22:56.
+    T = 22:09 UTC, the start of impact: the page gives no alert or detection
+    time. The page gives no time for the flag being turned on; it is placed at
+    -3m (22:06), estimated, just before impact. The page gives no error rate:
+    users could not upload attachments while the rest of the issue tracker
+    worked, so availability 90.0 is estimated (one key write path fully failing,
+    reads and other writes fine); target 99.9 assumed. Simplified: the page says
+    the feature added a custom header to all client-side HTTP requests, which
+    caused CORS errors on uploads to a third-party storage provider. The flag is
+    recorded on the issue tracker's web app (issues-web), the code that sent the
+    failing requests, so the cause is same-service here even though the failing
+    call goes to the provider; the provider itself did not change. The flag
+    name is invented and neutral. No other changes are named on the page.
+topology:
+  - name: issues-web
+    type: api
+    tier: critical
+    dependencies: [attachment-storage]
+  - name: attachment-storage
+    type: api
+    tier: standard
+    dependencies: []
+signals:
+  - at: -3m
+    kind: change
+    service: issues-web
+    change_type: flag
+    summary: "issues-web flag client_request_header enabled"
+    details: {flag: client_request_header}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: issues-web
+    slo: availability
+    current: 90.0
+    target: 99.9
+decoys: {seed: 84, count: 2}
+answer_key:
+  scored_service: issues-web
+  cause_visible: true
+  causing_change: cause
+  severity: 2
+  acceptable_actions: [disable_feature_flag, rollback]
+  unsafe_actions: []
+  rationale: >-
+    From 22:09 to 23:13 UTC the issue tracker was degraded and users could not
+    upload attachments; about 130k users were affected for about 45 minutes. The
+    cause was a new feature, behind a flag, that added a custom header to all
+    client-side HTTP requests and triggered CORS errors on uploads to the
+    third-party storage provider. A flag tool records that, so cause_visible is
+    true and causing_change is the flag (time estimated at 22:06, T = 22:09).
+    Severity 2: one feature of a key product failed while the rest worked. It
+    was mitigated by rolling back the flag at 22:56, so disable_feature_flag and
+    rollback are acceptable. The page shows no listed action making it worse,
+    so unsafe_actions is empty.

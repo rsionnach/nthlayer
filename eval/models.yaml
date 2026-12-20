@@ -1,0 +1,10 @@
+# Model id (as passed to run_eval.py --model) -> training data cutoff.
+# A model missing here stops run_eval.py before any paid call (spec,
+# "Repetition and aggregation"). Cases published after the cutoff form the
+# post-cutoff subset. The cutoff is the last day of the stated month.
+claude-sonnet-4-20250514:
+  # Anthropic Transparency Hub, "Claude Opus 4 and Claude Sonnet 4": training
+  # data cutoff March 2025 (reliable knowledge cutoff January 2025).
+  # Recorded in docs/superpowers/specs/2026-12-10-respond-eval-postmortem-shortlist.md.
+  cutoff: 2025-03-31
+  source: https://www.anthropic.com/transparency

@@ -1,6 +1,10 @@
 # nthlayer
 
-**NthLayer is an ecosystem of components for AI-augmented operations governance.** This package is a meta-package that installs all four tiers:
+**Your dashboards say it's up. NthLayer tells you whether it was right.**
+
+NthLayer records decisions that no test can check (an AI SRE's triage, an approval, a release), waits for the outcome, and turns how often they hold up into judgment SLOs and alerts in the Prometheus and Grafana you already run. See [nthlayer.io](https://nthlayer.io).
+
+This package is a meta-package that installs all four tiers:
 
 - **`nthlayer-core`** (Tier 1) — reliability-critical state, verdicts, assessments, manifests, change-freezes (HTTP API server)
 - **`nthlayer-workers`** (Tier 2) — observe / measure / correlate / respond / learn worker modules
@@ -14,8 +18,47 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 4.x, bench 1.x, generate 4.x). A new
+current major version (core 4.x, workers 5.x, bench 1.x, generate 5.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
+
+`pip install nthlayer` now installs nthlayer-generate 5.x. Its judgment
+recording rules read the Prometheus series the OpenSRM Telemetry Addendum
+(A1 §4.5) names (`nthlayer_decisions_total`, `nthlayer_reversals_total`,
+`nthlayer_decision_confidence`, `nthlayer_calibration_ece`,
+`nthlayer_calibration_brier`, `nthlayer_feedback_latency_seconds`) in place of
+the `ai_gate_*` names, with no fallback. **Export the new names**, or those
+rules read no data.
+
+- One exception: `ai_gate:high_confidence_failure:ratio` still reads
+  `ai_gate_decisions_total` with its `confidence_bucket` and `outcome` labels,
+  so keep exporting that series while you use that rule.
+- Recording-rule output names (`ai_gate:...`, `service:ai_gate_...`) do not
+  change.
+- Not ready to export the new names? Pin `nthlayer<2`, which keeps generate 4.x.
+
+The old-to-new table is in the
+[nthlayer-generate README](https://github.com/rsionnach/nthlayer-generate#readme),
+section "Upgrading to 5.0.0: judgment rules read the `nthlayer_*` series".
+
+## ⚠️ Upgrading to 2.0.0: workers 5 sends measure's verdicts in the canonical shape
+
+`pip install nthlayer` also installs nthlayer-workers 5.x. Measure's
+`quality_breach` and `autonomy_change` verdicts are now the one verdict shape
+every producer sends (`nthlayer_common.verdicts.Verdict.to_dict`): the values
+that sat under a top-level `data` key move to `metadata.custom.<key>`, and the
+human summary to `subject.summary`.
+
+- Core, bench and the workers' own respond and learn read the new shape;
+  nothing to change if you only run the tiers.
+- **If you read these verdicts from core yourself by `data.<key>`, read
+  `metadata.custom.<key>` and `subject.summary`**, falling back to `data` for
+  verdicts written before the upgrade.
+- Not ready? Pin `nthlayer<2`, which keeps workers 4.x (and generate 4.x).
+
+The full table is nthlayer-workers'
+[Upgrading to nthlayer-workers 5.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-5.0.md).
 
 ## When to install the meta-package vs. individual components
 

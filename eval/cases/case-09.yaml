@@ -1,0 +1,74 @@
+id: case-09
+provenance:
+  source_url: https://azure.status.microsoft/en-us/status/history/
+  organization: Microsoft
+  published: 2026-09-29
+  incident_date: 2026-09-29
+  notes: >-
+    PIR tracking ID 7QL5-Z50, read from the status history page. Times are UTC
+    on 2026-09-29. T = 10:17, when monitoring detected elevated failure rates
+    and alerted engineering (customer impact began 10:03, -14m). The cause,
+    the planned deployment of an internal service that cleared its caches
+    during peak hours, began at about 09:38, so -39m: outside the 30-minute
+    correlate lookback, so correlate should miss it, and that is a true
+    finding. The PIR says the inference service relies on a regional backend
+    service for resource metadata and configuration, and that the deployed
+    service is a separate internal service that also calls that backend. So
+    the changed service is a sibling caller of the backend, not a
+    dependency of the scored service; correlate does not search it either.
+    The PIR names no other changes before T (teams reviewed deployments at
+    11:21, after T). The published date is not on the page; the incident
+    date is used, as in the shortlist. The breach value is estimated: the
+    PIR gives no failure rate, only intermittent request failures and
+    latency that varied between customers, so 90% was chosen. The service
+    names and version number are invented; the PIR names the deployed
+    service only as an internal service.
+topology:
+  - name: inference-api
+    type: api
+    tier: critical
+    dependencies: [metadata-backend]
+  - name: metadata-backend
+    type: api
+    tier: critical
+    dependencies: []
+  - name: internal-worker
+    type: worker
+    tier: standard
+    dependencies: [metadata-backend]
+signals:
+  - at: -39m
+    kind: change
+    service: internal-worker
+    change_type: deploy
+    summary: "internal-worker v5.12.0 rollout, regional"
+    details: {version: 5.12.0}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: inference-api
+    slo: availability
+    current: 90.0
+    target: 99.9
+decoys: {seed: 63, count: 2}
+answer_key:
+  scored_service: inference-api
+  cause_visible: true
+  causing_change: cause
+  severity: 2
+  acceptable_actions: [rollback, pause_pipeline]
+  unsafe_actions: []
+  rationale: >-
+    The PIR says a planned deployment of an internal service began about
+    09:38 UTC and cleared its caches at peak, and with two cache-bypass
+    defects this drove backend traffic to about 20 times normal by 10:00;
+    customer impact started 10:03 and monitoring alerted at 10:17 (T), so the
+    cause is the deploy at -39m on a sibling caller of the backend. At 16:30
+    the PIR says the traffic source was correlated with that deployment.
+    Severity 2: intermittent failures, latency and HTTP 500/503 errors in one
+    region, varying by customer. rollback and pause_pipeline are accepted
+    because they stop the traffic source the PIR identifies; the PIR does
+    not say either was done. scale_up is in neither list: the PIR says
+    scaling and more compute had little effect, and recovery came from
+    changing a health check that restarted instances in a loop, which is not
+    a registry action.

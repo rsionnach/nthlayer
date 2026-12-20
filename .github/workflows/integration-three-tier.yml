@@ -1,4 +1,5 @@
-# Three-tier integration test (opensrm-saun.1, P5.1).
+# Three-tier integration test (opensrm-saun.1, P5.1), and the judgment-
+# threshold integration test (opensrm-x0r9, job `thresholds`).
 #
 # Boots the full nthlayer-core + nthlayer-workers + fake-service + Prometheus
 # stack and asserts the verdict chain (observe -> measure -> correlate ->
@@ -15,36 +16,59 @@
 # The test script computes WORKSPACE_ROOT = <front-door>/.. and resolves
 # sibling repos relative to that.
 #
-# Security note: this workflow does NOT consume any untrusted GitHub event
-# input (no issue/PR/comment data flows into shell commands). Triggered by
-# workflow_dispatch and cron only.
+# Security note: this workflow consumes no GitHub event data (no issue, PR or
+# comment text reaches a shell). Its one input, `refs`, is typed by someone
+# with write access on workflow_dispatch; it reaches the resolver through an
+# env var, never through ${{ }} in a shell line, and the resolver refuses any
+# component name it does not know and any ref that is not the exact name of a
+# tag or branch of that component's own repo. Never a commit SHA: GitHub
+# serves a fork PR's commits from the base repo, so a SHA could run a
+# stranger's code here. And no build cache (setup-uv `enable-cache: false`),
+# so nothing a run checks out can poison a later run (CodeQL
+# actions/cache-poisoning; Rob's ruling 2026-11-29, opensrm-1uth).
 #
-# Repo pinning trade-off (v1.5 phase):
-#   We checkout each implementation repo at `main`. This is correct for v1.5
-#   because the components are still co-evolving rapidly and a nightly run
-#   against latest-main is the early-warning signal we want.
-#   Once v1.0 releases stabilise, switch the `ref` fields below to released
-#   versions (e.g. `v1.5.0`) so the test exercises a known, shippable
-#   combination rather than a moving target.
+# Two legs per job (opensrm-1uth, Rob's ruling 2026-11-29). Each job runs
+# twice, side by side, with fail-fast off so one leg never cancels the other:
+#   - `main`: every component at its `main`. The early-warning signal for a
+#     cross-repo break before anything is released.
+#   - `released`: every component at its latest published release (drafts
+#     and prereleases excluded), resolved at run time by
+#     scripts/three_tier_refs.py, so this file needs no edit per release.
+#     Core, workers and bench name nthlayer-common as a path source
+#     (`[tool.uv.sources]`, `../nthlayer-common`), and both jobs set
+#     THREE_TIER_RELOCK=1, which drops the harness's default --frozen, so in
+#     this leg uv relocks and each runs its released code against the latest
+#     RELEASED common, not the common its own lockfile names. The leg depends
+#     on that switch: without it the harness runs --frozen (opensrm-ruhn),
+#     which keeps a local run from rewriting a sibling's uv.lock.
+# The harness itself (this repo) is at the workflow's own ref in both legs.
+# Each leg writes a table to the job summary: per component, the ref, its
+# commit, how many commits main is ahead of it, and how many it has that main
+# lacks (a release tagged off main). Reading a red:
+#   - `main` red: a break on main; nothing released is affected yet.
+#   - `released` red, a component's main ahead: a release may be owed (the
+#     harness can assert behaviour that is merged but not yet released).
+#   - `released` red, a ref off main: main's state says nothing about it.
+#   - `released` red, neither: the released combination is broken.
+# The `released` leg was deferred until the components had stable releases;
+# Rob ruled on 2026-11-29 that the 1.6.0 releases of 2026-05-10 were those.
 #
 # Trigger policy:
-#   - workflow_dispatch: manual run
-#   - cron 04:00 UTC nightly: latest-main soak signal
-#   - NOT on push/PR — the test takes ~5 min and boots Docker
-#
-# Known blockers (auto-failure expected until these land):
-#   - opensrm-saun.1.2 — CloudEvents envelope contract mismatch (respond
-#     verdicts get rejected by core with 422 missing_fields). The test reaches
-#     "Wait for respond -> triage verdict" and times out.
-#   - opensrm-saun.1.3 — AttributeError in RemediationAgent on canned-LLM
-#     responses. Caught by broad except, but degrades remediation.
-#   When you see this workflow fail in this window, check those beads first.
-#   Drop this section once both are closed.
+#   - cron 04:00 UTC nightly: both legs
+#   - workflow_dispatch: both legs, optionally with `refs` overriding single
+#     components in both, e.g. `workers=v4.4.0 common=main`
+#   - NOT on push/PR: the test takes ~5 min and boots Docker
 
 name: integration-three-tier
 
 on:
   workflow_dispatch:
+    inputs:
+      refs:
+        description: "component=ref pairs, space-separated, applied to both legs (e.g. workers=v4.4.0); a ref older than the harness may fail"
+        required: false
+        default: ""
+        type: string
   schedule:
     - cron: "0 4 * * *"
 
@@ -53,50 +77,72 @@ permissions:
 
 jobs:
   three-tier:
+    name: three-tier (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [main, released]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Drop the harness's default --frozen in both legs. The released leg
+      # needs it: it relocks against the released nthlayer-common
+      # (opensrm-1uth, opensrm-ruhn). The main leg relocks against common's
+      # main, harmless here: every checkout is fresh and thrown away.
+      THREE_TIER_RELOCK: "1"
     steps:
       - name: Checkout front-door (test harness lives here)
         uses: actions/checkout@v7
         with:
           path: nthlayer
 
+      - name: Resolve component refs for this leg
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEG: ${{ matrix.leg }}
+          COMPONENTS: common,core,workers,bench
+          OVERRIDES: ${{ inputs.refs }}
+        run: >-
+          python3 nthlayer/scripts/three_tier_refs.py
+          --leg "$LEG" --components "$COMPONENTS" --overrides "$OVERRIDES"
+          >> "$GITHUB_OUTPUT"
+
       - name: Checkout nthlayer-common
         uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-common
           path: nthlayer-common
-          ref: main
+          ref: ${{ steps.refs.outputs.common }}
 
       - name: Checkout nthlayer-core
         uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-core
           path: nthlayer-core
-          ref: main
+          ref: ${{ steps.refs.outputs.core }}
 
       - name: Checkout nthlayer-workers
         uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-workers
           path: nthlayer-workers
-          ref: main
+          ref: ${{ steps.refs.outputs.workers }}
 
       - name: Checkout nthlayer-bench
         uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-bench
           path: nthlayer-bench
-          ref: main
+          ref: ${{ steps.refs.outputs.bench }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
 
       - name: Install jq (assertion helper uses it)
         run: sudo apt-get update -qq && sudo apt-get install -y jq
-
-      - name: Install fake-service Python deps
-        run: pip3 install prometheus-client
 
       - name: Run three-tier integration test
         working-directory: nthlayer
@@ -119,9 +165,100 @@ jobs:
 
       - name: Upload preserved logs
         if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: three-tier-debug-logs-${{ matrix.leg }}
+          path: /tmp/three-tier-debug-*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Judgment thresholds end to end (opensrm-x0r9): core serves a calibration
+  # judgment_threshold, workers' measure evaluates it against a gauge
+  # Prometheus scraped, and the evaluations and the quality_breach land on
+  # core. Own job: it does not wait on, or fail with, the verdict chain above.
+  # Needs no nthlayer-bench (its assertion helpers import nthlayer_common only).
+  thresholds:
+    name: thresholds (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [main, released]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # As the three-tier job: both legs relock, the released leg because it
+      # must (opensrm-1uth, opensrm-ruhn).
+      THREE_TIER_RELOCK: "1"
+    steps:
+      - name: Checkout front-door (test harness lives here)
+        uses: actions/checkout@v7
+        with:
+          path: nthlayer
+
+      - name: Resolve component refs for this leg
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEG: ${{ matrix.leg }}
+          COMPONENTS: common,core,workers
+          OVERRIDES: ${{ inputs.refs }}
+        run: >-
+          python3 nthlayer/scripts/three_tier_refs.py
+          --leg "$LEG" --components "$COMPONENTS" --overrides "$OVERRIDES"
+          >> "$GITHUB_OUTPUT"
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: ${{ steps.refs.outputs.common }}
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: ${{ steps.refs.outputs.core }}
+
+      - name: Checkout nthlayer-workers
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+          ref: ${{ steps.refs.outputs.workers }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Install jq (assertion helper uses it)
+        run: sudo apt-get update -qq && sudo apt-get install -y jq
+
+      - name: Run judgment-threshold integration test
+        working-directory: nthlayer
+        run: ./test/integration-thresholds.sh
+
+      - name: Preserve work dir on failure
+        if: failure()
+        run: |
+          echo "Threshold integration test failed — collecting preserved logs"
+          for d in /tmp/thresholds-debug-*; do
+            [ -d "$d" ] || continue
+            echo "=== $d/core.log (last 100 lines) ==="
+            tail -100 "$d/core.log" 2>/dev/null || true
+            echo "=== $d/workers.log (last 200 lines) ==="
+            tail -200 "$d/workers.log" 2>/dev/null || true
+            echo "=== $d/exposition.log (last 50 lines) ==="
+            tail -50 "$d/exposition.log" 2>/dev/null || true
+          done
+
+      - name: Upload preserved logs
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: three-tier-debug-logs
-          path: /tmp/three-tier-debug-*
+          name: thresholds-debug-logs-${{ matrix.leg }}
+          path: /tmp/thresholds-debug-*
           retention-days: 7
           if-no-files-found: ignore

@@ -1,0 +1,88 @@
+# Component-state seam (opensrm-gjf0).
+#
+# test/test_component_state_seam.py builds the runner `nthlayer-workers serve`
+# builds, with every module it registers, saves each module's state to the
+# real nthlayer-core app through the runner's own save, restores it into fresh
+# modules through the runner's own restore, and checks nothing changed. Core
+# once dropped every key the workers persist and neither side's tests saw it
+# (opensrm-youu); core and workers run in one process (ASGI transport, no
+# network, no Docker).
+#
+# Workspace layout (the local sibling layout, as in override-binding-smoke.yml):
+#   <workspace>/nthlayer/          — this repo (the test)
+#   <workspace>/nthlayer-common/   — core's and workers' path source
+#   <workspace>/nthlayer-core/     — the environment the test runs in
+#   <workspace>/nthlayer-workers/  — installed editable into it
+#
+# Siblings are checked out at `main`: an early warning on the seam as it
+# stands, not a published combination. Nightly as well as on PRs, because
+# what breaks it lands in core, workers or common, not here.
+#
+# Security note: no untrusted event input reaches a shell command.
+
+name: component-state-seam
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "55 4 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - test/test_component_state_seam.py
+      - pyproject.toml
+      - .github/workflows/component-state-seam.yml
+  push:
+    branches: [main]
+    paths:
+      - test/test_component_state_seam.py
+      - pyproject.toml
+      - .github/workflows/component-state-seam.yml
+
+permissions:
+  contents: read
+
+jobs:
+  component-state-seam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout front-door (the test lives here)
+        uses: actions/checkout@v7
+        with:
+          path: nthlayer
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+
+      - name: Checkout nthlayer-workers
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # Core's own environment (its uv.lock, common from ../nthlayer-common),
+      # with its dev extra for the locked pytest and pytest-asyncio, and
+      # workers from its sibling checkout. -rs and --strict-markers keep a
+      # skip or a stray marker visible.
+      - name: Run the component-state seam test
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          --with-editable ../nthlayer-workers
+          python -m pytest -rs --strict-markers -o asyncio_mode=auto
+          ../nthlayer/test/test_component_state_seam.py

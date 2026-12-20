@@ -1,0 +1,362 @@
+{
+ "supervisor": "r5-supervise",
+ "version": 2,
+ "target_bead": "fx-checkpointed-bead",
+ "started_at": "2000-01-01T00:00:00Z",
+ "dry_run": false,
+ "passes": [
+  "correctness",
+  "clarity",
+  "edge-cases",
+  "provenance"
+ ],
+ "advisory_passes": [
+  "excellence"
+ ],
+ "status": "completed",
+ "completed_passes": [
+  {
+   "name": "correctness",
+   "findings_count_initial": 11,
+   "findings_count_final": 0,
+   "fix_iterations": 2
+  },
+  {
+   "name": "clarity",
+   "findings_count_initial": 13,
+   "findings_count_final": 0,
+   "fix_iterations": 1
+  },
+  {
+   "name": "edge-cases",
+   "findings_count_initial": 12,
+   "findings_count_final": 0,
+   "fix_iterations": 2
+  },
+  {
+   "name": "provenance",
+   "findings_count_initial": 7,
+   "findings_count_final": 0,
+   "fix_iterations": 1
+  }
+ ],
+ "audit_trail": [
+  {
+   "ts": "2000-01-01T00:00:00Z",
+   "event": "pass_started",
+   "pass": "correctness"
+  },
+  {
+   "ts": "2000-01-01T00:00:01Z",
+   "event": "reviewer_dispatched",
+   "pass": "correctness",
+   "iteration": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:02Z",
+   "event": "findings_received",
+   "pass": "correctness",
+   "iteration": 1,
+   "counts": {
+    "critical": 1,
+    "important": 4,
+    "minor": 6
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:03Z",
+   "event": "fixes_applied",
+   "pass": "correctness"
+  },
+  {
+   "ts": "2000-01-01T00:00:04Z",
+   "event": "reviewer_dispatched",
+   "pass": "correctness",
+   "iteration": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:05Z",
+   "event": "findings_received",
+   "pass": "correctness",
+   "iteration": 2,
+   "counts": {
+    "critical": 0,
+    "important": 2,
+    "minor": 0
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:06Z",
+   "event": "reviewer_dispatched",
+   "pass": "correctness",
+   "iteration": 3
+  },
+  {
+   "ts": "2000-01-01T00:00:07Z",
+   "event": "findings_received",
+   "pass": "correctness",
+   "iteration": 3,
+   "counts": {
+    "critical": 0,
+    "important": 0,
+    "minor": 0
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:08Z",
+   "event": "pass_completed",
+   "pass": "correctness",
+   "fix_iterations": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:09Z",
+   "event": "pass_started",
+   "pass": "clarity"
+  },
+  {
+   "ts": "2000-01-01T00:00:10Z",
+   "event": "reviewer_dispatched",
+   "pass": "clarity",
+   "iteration": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:11Z",
+   "event": "findings_received",
+   "pass": "clarity",
+   "iteration": 1,
+   "counts": {
+    "critical": 0,
+    "important": 6,
+    "minor": 7
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:12Z",
+   "event": "fix_dispatched",
+   "pass": "clarity"
+  },
+  {
+   "ts": "2000-01-01T00:00:13Z",
+   "event": "fixes_applied",
+   "pass": "clarity"
+  },
+  {
+   "ts": "2000-01-01T00:00:14Z",
+   "event": "reviewer_dispatched",
+   "pass": "clarity",
+   "iteration": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:15Z",
+   "event": "findings_received",
+   "pass": "clarity",
+   "iteration": 2,
+   "counts": {
+    "critical": 0,
+    "important": 0,
+    "minor": 0
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:16Z",
+   "event": "pass_completed",
+   "pass": "clarity",
+   "fix_iterations": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:17Z",
+   "event": "pass_started",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:18Z",
+   "event": "reviewer_dispatched",
+   "pass": "edge-cases",
+   "iteration": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:19Z",
+   "event": "findings_received",
+   "pass": "edge-cases",
+   "iteration": 1,
+   "counts": {
+    "critical": 1,
+    "important": 3,
+    "minor": 8
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:20Z",
+   "event": "fix_dispatched",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:21Z",
+   "event": "fixes_applied",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:22Z",
+   "event": "reviewer_dispatched",
+   "pass": "edge-cases",
+   "iteration": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:23Z",
+   "event": "findings_received",
+   "pass": "edge-cases",
+   "iteration": 2,
+   "counts": {
+    "critical": 0,
+    "important": 1,
+    "minor": 2
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:24Z",
+   "event": "fix_dispatched",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:25Z",
+   "event": "fixes_applied",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:26Z",
+   "event": "reviewer_dispatched",
+   "pass": "edge-cases",
+   "iteration": 3
+  },
+  {
+   "ts": "2000-01-01T00:00:27Z",
+   "event": "findings_received",
+   "pass": "edge-cases",
+   "iteration": 3,
+   "counts": {
+    "critical": 0,
+    "important": 0,
+    "minor": 1
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:28Z",
+   "event": "fix_dispatched",
+   "pass": "edge-cases"
+  },
+  {
+   "ts": "2000-01-01T00:00:29Z",
+   "event": "pass_completed",
+   "pass": "edge-cases",
+   "fix_iterations": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:30Z",
+   "event": "pass_started",
+   "pass": "provenance"
+  },
+  {
+   "ts": "2000-01-01T00:00:31Z",
+   "event": "reviewer_dispatched",
+   "pass": "provenance",
+   "iteration": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:32Z",
+   "event": "findings_received",
+   "pass": "provenance",
+   "iteration": 1,
+   "counts": {
+    "critical": 3,
+    "important": 0,
+    "minor": 4
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:33Z",
+   "event": "fix_dispatched",
+   "pass": "provenance"
+  },
+  {
+   "ts": "2000-01-01T00:00:34Z",
+   "event": "fixes_applied",
+   "pass": "provenance"
+  },
+  {
+   "ts": "2000-01-01T00:00:35Z",
+   "event": "reviewer_dispatched",
+   "pass": "provenance",
+   "iteration": 2
+  },
+  {
+   "ts": "2000-01-01T00:00:36Z",
+   "event": "findings_received",
+   "pass": "provenance",
+   "iteration": 2,
+   "counts": {
+    "critical": 0,
+    "important": 0,
+    "minor": 0
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:37Z",
+   "event": "pass_completed",
+   "pass": "provenance",
+   "fix_iterations": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:38Z",
+   "event": "reviewer_dispatched",
+   "pass": "excellence"
+  },
+  {
+   "ts": "2000-01-01T00:00:39Z",
+   "event": "advisory_pass_completed",
+   "pass": "excellence",
+   "counts": {
+    "critical": 0,
+    "important": 3,
+    "minor": 3
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:40Z",
+   "event": "reviewer_dispatched",
+   "pass": "scoped(correctness+edge)"
+  },
+  {
+   "ts": "2000-01-01T00:00:41Z",
+   "event": "findings_received",
+   "pass": "scoped(correctness+edge)",
+   "counts": {
+    "critical": 0,
+    "important": 3,
+    "minor": 7
+   }
+  },
+  {
+   "ts": "2000-01-01T00:00:42Z",
+   "event": "fix_dispatched"
+  },
+  {
+   "ts": "2000-01-01T00:00:43Z",
+   "event": "fixes_applied"
+  },
+  {
+   "ts": "2000-01-01T00:00:44Z",
+   "event": "reviewer_dispatched",
+   "pass": "scoped re-check"
+  },
+  {
+   "ts": "2000-01-01T00:00:45Z",
+   "event": "findings_received",
+   "pass": "scoped re-check",
+   "counts": {
+    "critical": 0,
+    "important": 0,
+    "minor": 1
+   }
+  }
+ ]
+}

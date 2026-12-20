@@ -1,0 +1,22 @@
+{
+ "supervisor": "r5-supervise",
+ "version": 1,
+ "target_bead": "fx-abandoned-unreviewed",
+ "started_at": "2000-01-01T00:00:00Z",
+ "dry_run": false,
+ "passes": [
+  "correctness",
+  "clarity",
+  "edge-cases",
+  "excellence"
+ ],
+ "status": "in_progress",
+ "completed_passes": [],
+ "audit_trail": [
+  {
+   "ts": "2000-01-01T00:00:00Z",
+   "event": "pass_started",
+   "pass": "correctness"
+  }
+ ]
+}

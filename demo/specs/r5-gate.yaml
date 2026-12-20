@@ -1,0 +1,38 @@
+apiVersion: opensrm.nthlayer.io/v2
+kind: ServiceManifest
+metadata:
+  name: r5-gate
+  labels:
+    tier: standard
+  description: >-
+    The R5 review gate's AI reviewer, measured as an ai-gate (opensrm-lw3j).
+    test/reviewer_adapter.py emits one nthlayer.decision per reviewer answer
+    (decision_type = the lens) and per gate verdict (decision_type = gate),
+    and one nthlayer.outcome per gate pass whose outcome is known, from the
+    archived gate records; `demo/demo.sh reviewer` replays them.
+spec:
+  service:
+    name: r5-gate
+    type: ai-gate
+  owner:
+    group: group:default/nthlayer
+  judgment_slo:
+    # A1 §4.5's outcomes ratio, incorrect over correct-or-incorrect outcomes
+    # (opensrm-qfdv, Rob 2026-12-19), the contract nthlayer-common builds and
+    # measure evaluates. It replaced the srm/v1 query that read marked
+    # escapes over every gate pass, because clean gates now get a `correct`
+    # outcome once outcome_signal.window passes with no escape: see
+    # test/reviewer_adapter.py for when each gate gets which outcome, and why
+    # none is emitted before the first confirmed escape (the SLO reads
+    # NO_DATA until then). Only gate passes get outcomes.
+    - judgment_type: outcomes
+      outcome_signal:
+        # Rob's escape vetting (KNOWN_ESCAPES in scripts/r5_corpus.py).
+        source: escape-vetting
+        # How long a clean gate waits with no escape found before its
+        # silence counts as `correct`. Read by test/reviewer_adapter.py.
+        window: 14d
+      target:
+        desired_outcome_rate: 0.95
+      measurement:
+        window: 30d

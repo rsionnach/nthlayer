@@ -4,6 +4,7 @@
 # Sourced by:
 #   - test/integration-three-tier.sh  (P5.1 acceptance test)
 #   - test/e2e-test.sh                (P5.2 9-step walk-through)
+#   - test/integration-thresholds.sh  (judgment thresholds, opensrm-x0r9)
 #
 # Goal: keep the boot/teardown boilerplate that both scripts share in one
 # place. When a fix lands (new pre-flight check, changed Prometheus
@@ -27,6 +28,32 @@
 #     where in the boot sequence the failure happened.
 #   - All stdout/stderr writes use `printf` (no `echo -e` portability
 #     trap on macOS); colour and emoji are the caller's choice.
+
+# ---------------------------------------------------------------------------
+# uv against sibling checkouts (opensrm-ruhn)
+# ---------------------------------------------------------------------------
+
+# Every `uv run` a harness aims at a sibling checkout (core, workers, bench,
+# common) goes through TT_UV_RUN. It is `uv run --frozen` by default: a plain
+# `uv run` relocks a sibling whose uv.lock is stale against the editable
+# ../nthlayer-common, which every common release makes it, and a local run
+# then leaves a rewritten uv.lock in that sibling's main checkout, which
+# leaks into every other lane's gate (seen 2026-12-18 in core and bench).
+#
+# THREE_TIER_RELOCK=1 drops --frozen. integration-three-tier.yml sets it on
+# both its jobs: their `released` leg tests each released component against
+# the latest released nthlayer-common by letting uv relock against it
+# (opensrm-1uth), on fresh checkouts where a rewritten lock is thrown away.
+# Declared, never inferred from the environment. Unset or 0 is frozen; any
+# other value is refused.
+case "${THREE_TIER_RELOCK:-}" in
+    ""|0) TT_UV_RUN="uv run --frozen"
+          TT_UV_MODE="frozen: siblings' uv.lock files are not rewritten" ;;
+    1)    TT_UV_RUN="uv run"
+          TT_UV_MODE="relock (THREE_TIER_RELOCK=1): uv may rewrite siblings' uv.lock files" ;;
+    *)    printf 'THREE_TIER_RELOCK must be 1, 0 or unset, not %q\n' "${THREE_TIER_RELOCK}" >&2
+          return 2 ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Output helpers (intentionally minimal — callers can override)
@@ -98,13 +125,24 @@ preflight_port_conflicts() {
 # Boot
 # ---------------------------------------------------------------------------
 
+# tt_valid_quiet_minutes <value>: 0 when <value> is a plain decimal number of
+# at least 0.5. The floor is the harness's 30 s latency budget: with a
+# shorter quiet period learn could close an incident's retrospective before
+# respond's case exists (opensrm-mtxr). awk does the arithmetic; the pattern
+# keeps out what awk would read as 0 ("abc") or accept in other notations.
+tt_valid_quiet_minutes() {
+    awk -v m="$1" 'BEGIN { exit !(m ~ /^[0-9]+(\.[0-9]+)?$/ && m + 0 >= 0.5) }'
+}
+
 # boot_three_tier_stack WORK_DIR TEST_DIR SPECS_DIR \
 #                       CORE_PORT FAKE_PORT CORE_URL PROMETHEUS_URL \
 #                       RUN_CORE RUN_WORKERS RUN_BENCH ASSERTIONS \
 #                       [INSTANCE_ID]
 #
 # Brings up the full stack:
-#   1. docker compose up -d prometheus → poll /-/ready (60s deadline).
+#   1. docker compose up -d prometheus otel-collector → poll /-/ready
+#      (60s deadline). The collector counts fake-service's OTLP events
+#      into the nthlayer_* series the fraud-detect manifest reads.
 #   2. fake-service.py for fraud-detect → poll /health (15s deadline).
 #   3. nthlayer-core serve on CORE_PORT → poll /health (30s deadline)
 #      and sanity-check /manifests returns ≥1.
@@ -134,8 +172,8 @@ boot_three_tier_stack() {
     local state_db="${work_dir}/state.db"
     local deadline
 
-    tt_log "Bring up Docker (Prometheus only)"
-    (cd "${test_dir}" && docker compose up -d prometheus >/dev/null)
+    tt_log "Bring up Docker (Prometheus + OTel Collector)"
+    (cd "${test_dir}" && docker compose up -d prometheus otel-collector >/dev/null)
     DOCKER_UP="true"
 
     deadline=$(( $(date +%s) + 60 ))
@@ -146,7 +184,21 @@ boot_three_tier_stack() {
     tt_pass "Prometheus ready"
 
     tt_log "Start fake-service (fraud-detect on ${fake_port})"
-    python3 "${test_dir}/fake-service.py" --name fraud-detect --type ai-gate --port "${fake_port}" \
+    # ai-gate events go through nthlayer_common.telemetry (otel extra), a
+    # sibling of the front door, as nthlayer-core etc. are (opensrm-s4ui).
+    local workspace_root
+    workspace_root="$(cd "${test_dir}/../.." && pwd)"
+    # Resolve the environment first, so the health deadline below times
+    # the service, not a cold uv install.
+    ${TT_UV_RUN} --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
+        python -c "import nthlayer_common.telemetry, prometheus_client" \
+        || tt_fail "fake-service environment (nthlayer-common[otel] + prometheus-client) did not resolve"
+    # The collector's gRPC host port follows docker-compose.yml's
+    # NTHLAYER_TEST_OTLP_GRPC_PORT, so a caller that remaps it still gets
+    # fake-service's events (and does not send them to another stack's).
+    ${TT_UV_RUN} --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
+        python "${test_dir}/fake-service.py" --name fraud-detect --type ai-gate --port "${fake_port}" \
+        --otlp-endpoint "http://localhost:${NTHLAYER_TEST_OTLP_GRPC_PORT:-4317}" \
         >"${work_dir}/fake.log" 2>&1 &
     FAKE_PID=$!
     deadline=$(( $(date +%s) + 15 ))
@@ -174,7 +226,14 @@ boot_three_tier_stack() {
     [[ "${manifest_count}" -ge 1 ]] || tt_fail "core /manifests returned ${manifest_count} manifests (expected ≥1)"
     tt_pass "core has loaded ${manifest_count} manifests from ${specs_dir}"
 
-    tt_log "Start nthlayer-workers (NTHLAYER_LLM_STUB=canned, all intervals 5s)"
+    # learn writes an incident's retrospective once its verdict chain has been
+    # quiet this long and no unresolved case anchors on it (opensrm-91pa).
+    # 0.5 minutes, not less: the pipeline's latency budget is 30 s, and a
+    # shorter quiet period could close before respond's case exists.
+    RETROSPECTIVE_QUIET_MINUTES="${RETROSPECTIVE_QUIET_MINUTES:-0.5}"
+    tt_valid_quiet_minutes "${RETROSPECTIVE_QUIET_MINUTES}" \
+        || tt_fail "RETROSPECTIVE_QUIET_MINUTES must be a number of at least 0.5, got '${RETROSPECTIVE_QUIET_MINUTES}'"
+    tt_log "Start nthlayer-workers (NTHLAYER_LLM_STUB=canned, all intervals 5s, retrospective quiet ${RETROSPECTIVE_QUIET_MINUTES} min)"
     NTHLAYER_LLM_STUB=canned \
     ${run_workers} nthlayer-workers serve \
         --core-url "${core_url}" \
@@ -185,14 +244,15 @@ boot_three_tier_stack() {
         --correlate-interval 5 \
         --respond-interval 5 \
         --retrospective-interval 5 \
+        --retrospective-quiet-minutes "${RETROSPECTIVE_QUIET_MINUTES}" \
         --outcome-interval 10 \
         >"${work_dir}/workers.log" 2>&1 &
     WORKERS_PID=$!
 
     tt_log "Wait for first worker heartbeat"
-    ${run_bench} python "${assertions}" wait-heartbeat \
+    ${run_bench} python "${assertions}" wait-heartbeat --expect-health healthy \
         --core-url "${core_url}" --timeout 30 --interval 1 >/dev/null \
-        || tt_fail "no heartbeat in 30s; see ${work_dir}/workers.log"
+        || tt_fail "no healthy heartbeat in 30s; see ${work_dir}/workers.log"
     tt_pass "workers ready (pid ${WORKERS_PID})"
 }
 

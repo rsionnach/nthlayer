@@ -1,27 +1,54 @@
-version: "3.8"
-
 services:
   prometheus:
     image: prom/prometheus:v2.51.0
+    # Host ports default to the demo's; a harness that must not collide with
+    # a running stack overrides them (test/integration-thresholds.sh).
     ports:
-      - "9090:9090"
+      - "${NTHLAYER_TEST_PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./rules:/etc/prometheus/rules:ro
+      # nthlayer-generate's recording rules: demo/demo.sh start points this at
+      # the rules it generates from demo/specs; anything else gets the empty
+      # tracked directory [opensrm-oj7a].
+      - ${NTHLAYER_GENERATED_RULES_DIR:-./generated-rules}:/etc/prometheus/generated:ro
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # A zero at each counter's created time, so increase() over a window
+      # counts a series' first burst (a replay of the R5 gate records is
+      # one): without it the outcomes SLO's A1 ratio reads no data
+      # (opensrm-qfdv). test_otel_collector.py's Prometheus runs the same.
+      - --enable-feature=created-timestamp-zero-ingestion
       - --web.enable-lifecycle
       - --web.cors.origin=.*
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  otel-collector:
+    # A1 §4.5 counters from NthLayer's OTLP log events [opensrm-s4ui]:
+    # gRPC 4317 (nthlayer_common.telemetry), HTTP 4318, Prometheus 8889.
+    # The pin is read by test/test_otel_collector.py too: change it here only.
+    image: otel/opentelemetry-collector-contrib:0.163.2
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+    ports:
+      - "${NTHLAYER_TEST_OTLP_GRPC_PORT:-4317}:4317"
+      - "${NTHLAYER_TEST_OTLP_HTTP_PORT:-4318}:4318"
+      - "${NTHLAYER_TEST_OTEL_METRICS_PORT:-8889}:8889"
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:11.0.0
     ports:
-      - "3000:3000"
+      - "${NTHLAYER_TEST_GRAFANA_PORT:-3000}:3000"
     environment:
+      # demo.sh loads nthlayer-generate's dashboards as this admin
+      # (NTHLAYER_GRAFANA_ADMIN_PASSWORD there too) [opensrm-ama5].
+      - GF_SECURITY_ADMIN_PASSWORD=${NTHLAYER_GRAFANA_ADMIN_PASSWORD:-admin}
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
       - GF_SECURITY_ALLOW_EMBEDDING=true

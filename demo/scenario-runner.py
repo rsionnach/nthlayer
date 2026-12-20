@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyyaml>=6"]
+# ///
 """
 scenario-runner.py — Drives fake services through scripted incident phases.
 
 Reads a scenario YAML and POSTs to fake service /control and /reset endpoints.
 NthLayer detects and responds on its own — this script does NOT invoke NthLayer.
 
+Its dependencies are declared in the script block above, so run it with uv,
+which provides them; demo.sh does (opensrm-6qcb).
+
 Usage:
-    python demo/scenario-runner.py --scenario demo/scenario-cascading-failure.yaml [--base-url http://localhost]
+    uv run --script demo/scenario-runner.py --scenario demo/scenario-cascading-failure.yaml [--base-url http://localhost]
 """
 
 import argparse
@@ -20,7 +27,7 @@ import urllib.request
 try:
     import yaml
 except ImportError:
-    print("pyyaml is required: pip install pyyaml")
+    print("pyyaml is required: run this with uv run --script demo/scenario-runner.py")
     sys.exit(1)
 
 # ---------------------------------------------------------------------------

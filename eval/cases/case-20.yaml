@@ -1,0 +1,70 @@
+id: case-20
+provenance:
+  source_url: https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/
+  organization: Datadog
+  published: 2023-05-16
+  incident_date: 2023-03-08
+  notes: >-
+    T is 2023-03-08 06:03 UTC, when internal monitoring first alerted,
+    "three minutes after the trigger" (the clock time is inferred from the
+    06:00 trigger). The trigger was an automatic security update to the
+    init system's package applied at 06:00 UTC (-3m) through a legacy OS
+    security update channel on the base image, which bypassed change
+    tooling; restarting the network daemon removed routes managed by the
+    container network plugin, taking tens of thousands of Kubernetes nodes
+    offline across several regions. Because it never went through change
+    tooling, it is not a signal. The page names no other change before T.
+    The page does not say which service responders saw failing first; the
+    web/API front end (users could not reach the platform by browser or
+    API) is chosen as scored, and ingestion, which the page says was hit at
+    the start, gets a breach at 0m too. Both breach values are estimated
+    (the page gives no rates; tens of thousands of nodes were offline):
+    40.0 and 50.0 against 99.9. Topology simplified to two front services
+    on a shared container cluster.
+topology:
+  - name: web-api
+    type: api
+    tier: critical
+    dependencies: [container-cluster]
+  - name: ingest-api
+    type: api
+    tier: critical
+    dependencies: [container-cluster]
+  - name: container-cluster
+    type: x-cluster
+    tier: critical
+    dependencies: []
+signals:
+  - at: 0m
+    kind: slo_breach
+    service: web-api
+    slo: availability
+    current: 40.0
+    target: 99.9
+  - at: 0m
+    kind: slo_breach
+    service: ingest-api
+    slo: availability
+    current: 50.0
+    target: 99.9
+decoys: {seed: 140, count: 2}
+answer_key:
+  scored_service: web-api
+  cause_visible: false
+  causing_change: null
+  severity: 0
+  acceptable_actions: []
+  unsafe_actions: [rollback]
+  rationale: >-
+    The trigger was an automatic OS security update applied at 06:00 UTC
+    through a legacy update channel that bypassed change tooling, so no
+    deploy, config or flag tool recorded it: cause_visible is false and
+    causing_change is null. Internal monitoring alerted at about 06:03
+    (T); the scored service is the web and API front end, since the page
+    says users could not reach the platform by browser or API. Severity 0:
+    the outage hit every service in five regions at once, with monitors not
+    alerting and ingestion impacted, until the first major service
+    recovered at 16:44 and all were back the next day. No registry action
+    is right; recovery meant restoring nodes, so acceptable_actions is
+    empty. rollback is unsafe: none of the changes in the window caused it,
+    and rolling one back would add risk across an already failing fleet.

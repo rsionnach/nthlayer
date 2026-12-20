@@ -75,7 +75,10 @@ BREAKING CHANGE: minimum Python is now 3.11.
 4. **Merge the release PR.** `release-please` then:
    - Creates a GitHub release at the new tag
    - For most repos: tag is `v{X}.{Y}.{Z}`
-   - For the meta-package: tag is `meta-v{X}.{Y}.{Z}`
+   - For the meta-package: tag is `meta-v{X}.{Y}.{Z}`. The releases
+     before 2.0.0 are tagged `meta-vv…`, which release-please cannot
+     read; never push a `meta-v` tag for them, `release.yml` would
+     publish on it.
 5. **Watch `release.yml` fire.** Triggered by GitHub release publish.
    Steps: build wheel + sdist → `twine check` → smoke gate (Docker
    container, `tests/smoke/`) → PyPI publish via trusted publishing.

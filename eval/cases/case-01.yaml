@@ -1,0 +1,80 @@
+id: case-01
+provenance:
+  source_url: https://blog.cloudflare.com/18-november-2025-outage/
+  organization: Cloudflare
+  published: 2025-11-18
+  incident_date: 2025-11-18
+  notes: >-
+    T = 11:31 UTC, "The first automated test detected the issue at 11:31".
+    Cause: database access control change deployed 11:05 (-26m). The
+    timeline puts first customer errors at 11:28; the opening paragraph
+    says failures began at 11:20; neither is a responder-visible moment, so
+    T uses the 11:31 detection. Responders investigated the KV gateway from
+    11:32 (breach at +1m, unscored). The cause is two hops from the scored
+    proxy (proxy reads a feature file built by a job that queries the
+    database), kept two hops, so correlate is expected to miss it. Breach
+    values are estimated: the page gives no error rate, only "significant
+    failures to deliver core network traffic" and the majority of core
+    traffic not flowing, so proxy availability 75.0 and KV gateway 80.0
+    ("significantly elevated level of HTTP 5xx"). No other timed changes
+    are named before T; the ongoing proxy-version migration has no time and
+    is described as unrelated, so it is left out. Product names (bot
+    product, KV store, Access, the database engine) are replaced with
+    generic service names.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: [bot-feature-builder]
+  - name: bot-feature-builder
+    type: worker
+    tier: standard
+    dependencies: [analytics-db]
+  - name: analytics-db
+    type: database
+    tier: standard
+    dependencies: []
+  - name: kv-gateway
+    type: api
+    tier: critical
+    dependencies: [edge-proxy]
+signals:
+  - at: -26m
+    kind: change
+    service: analytics-db
+    change_type: config
+    summary: "analytics-db access grants: explicit grants on shard tables, gradual rollout"
+    details: {scope: distributed-query-users, rollout: gradual}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: availability
+    current: 75.0
+    target: 99.9
+  - at: 1m
+    kind: slo_breach
+    service: kv-gateway
+    slo: availability
+    current: 80.0
+    target: 99.9
+decoys: {seed: 7, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: true
+  causing_change: cause
+  severity: 0
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    The page says the outage "was triggered by a change to one of our
+    database systems' permissions" deployed at 11:05, which made the
+    feature-file query return duplicate rows; the proxy module reading that
+    file hit its feature limit and returned 5xx. The change is a recorded
+    access-control deployment, so cause_visible is true and the cause is the
+    11:05 change, 26 minutes before the 11:31 automated detection (T).
+    Severity 0: the page calls it the worst outage since 2019, with the
+    majority of core traffic not flowing. The fix was to stop generation and
+    restore a known-good earlier file (13:37 to 14:30), a rollback, so
+    rollback is acceptable. No action from the registry is shown to have
+    made things worse, so unsafe_actions is empty.

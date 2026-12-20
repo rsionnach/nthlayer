@@ -1048,12 +1048,17 @@ make_worktree "$SORT/nthlayer-common" "$SORT/aaa-common-wt"
 rc=0
 out="$(cd "$SORT" && run_doctor)" || rc=$?
 dupline="$(grep "DUPLICATE-NAME" <<<"$out" || true)"
-if [[ "$dupline" == *"nthlayer-common,"* || "$dupline" == *" nthlayer-common" ]]; then
+# The directories are the comma-separated field between "declared by " and the
+# trailing " (" clause (opensrm-ttcr); compare them as a list, not by line end.
+named="${dupline#* declared by }"
+named="${named%% (*}"
+IFS=',' read -r -a named_dirs <<<"${named//, /,}"
+if [[ "$dupline" == *" declared by "* ]] && printf '%s\n' "${named_dirs[@]}" | grep -qx "nthlayer-common"; then
     pass "names the parent checkout even though the worktree sorts first"
 else
     fail "a first-sorting worktree was named instead of the parent: '$dupline'"
 fi
-if [[ "$dupline" != *"aaa-common-wt"* ]]; then
+if ! printf '%s\n' "${named_dirs[@]}" | grep -qx "aaa-common-wt"; then
     pass "the first-sorting worktree bystander is not named"
 else
     fail "worktree bystander named: '$dupline'"

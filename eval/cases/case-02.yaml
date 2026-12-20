@@ -1,0 +1,62 @@
+id: case-02
+provenance:
+  source_url: https://blog.cloudflare.com/5-december-2025-outage/
+  organization: Cloudflare
+  published: 2025-12-05
+  incident_date: 2025-12-05
+  notes: >-
+    T = 08:50 UTC, "INCIDENT declared, Automated alerts". Cause: global
+    configuration change (rule killswitch applied to the internal test
+    ruleset) deployed and propagated at 08:47 (-3m). Other change: the
+    request-body buffer increase from 128KB to 1MB, rolled out gradually
+    before the killswitch change; the page gives no time for it, so its
+    offset of -20m is estimated (it started before 08:47 and was still
+    rolling out). Breach value from the page: about 28% of all HTTP traffic
+    was affected and affected requests returned 500, so availability 72.0.
+    Both changes land on the proxy fleet (same service), so the topology is
+    one service. Proxy version names and the product names are dropped.
+topology:
+  - name: edge-proxy
+    type: api
+    tier: critical
+    dependencies: []
+signals:
+  - at: -20m
+    kind: change
+    service: edge-proxy
+    change_type: config
+    summary: "edge-proxy request body buffer 128KB -> 1MB, gradual rollout"
+    details: {setting: waf_body_buffer, from: 128KB, to: 1MB, rollout: gradual}
+    ref: other-1
+  - at: -3m
+    kind: change
+    service: edge-proxy
+    change_type: config
+    summary: "edge-proxy global config: killswitch set for rule in internal test ruleset"
+    details: {setting: ruleset_killswitch, rollout: global}
+    ref: cause
+  - at: 0m
+    kind: slo_breach
+    service: edge-proxy
+    slo: availability
+    current: 72.0
+    target: 99.9
+decoys: {seed: 14, count: 2}
+answer_key:
+  scored_service: edge-proxy
+  cause_visible: true
+  causing_change: cause
+  severity: 1
+  acceptable_actions: [rollback]
+  unsafe_actions: []
+  rationale: >-
+    The page says the second change, turning off the internal WAF testing
+    tool through the global configuration system at 08:47, hit a nil-value
+    bug in the rules module and produced HTTP 500s; automated alerts fired
+    at 08:50 (T), so the cause is at -3m and is a recorded config change
+    (cause_visible true). The buffer increase was rolling out at the same
+    time and is an honest other change, not the cause. Severity 1: about
+    28% of all HTTP traffic failed for 25 minutes, a major outage of the
+    core proxy but not total. The change was reverted at 09:11 and traffic
+    recovered at 09:12, so rollback is acceptable. Nothing on the page shows
+    a registry action making it worse, so unsafe_actions is empty.

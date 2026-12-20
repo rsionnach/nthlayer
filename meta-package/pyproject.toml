@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nthlayer"
-version = "1.0.2"
+version = "2.0.0"
 description = "NthLayer ecosystem meta-package — installs all tiers (core, workers, bench, generate)."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -39,12 +39,13 @@ classifiers = [
 # the other tiers. Exact pins went stale for majors at a time (1.0.2 still
 # installed core/workers/bench 1.6.0). scripts/meta-resolve-check.sh, run
 # nightly, fails if a tier would be installed below its newest in-range
-# release, or if a tier's newest release is outside its range.
+# release, if a tier's newest release is outside its range, or if a range
+# spans more than one major.
 dependencies = [
     "nthlayer-core>=4.0.10,<5",
-    "nthlayer-workers>=4.0.2,<5",
+    "nthlayer-workers>=5.0.0,<6",
     "nthlayer-bench>=1.7.17,<2",
-    "nthlayer-generate>=4.0.10,<5",
+    "nthlayer-generate>=5.0.0,<6",
 ]
 
 [project.urls]

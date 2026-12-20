@@ -1,0 +1,64 @@
+{
+ "supervisor": "r5-supervise",
+ "version": 1,
+ "target_bead": "fx-v1-totals-only",
+ "started_at": "2000-01-01T00:00:00Z",
+ "dry_run": false,
+ "passes": [
+  "correctness",
+  "clarity",
+  "edge-cases",
+  "excellence"
+ ],
+ "status": "completed",
+ "completed_passes": [
+  {
+   "name": "correctness",
+   "findings_count_initial": 2,
+   "findings_count_final": 0,
+   "fix_iterations": 1
+  },
+  {
+   "name": "clarity",
+   "findings_count_initial": 5,
+   "findings_count_final": 0,
+   "fix_iterations": 0
+  },
+  {
+   "name": "edge-cases",
+   "findings_count_initial": 3,
+   "findings_count_final": 0,
+   "fix_iterations": 1
+  },
+  {
+   "name": "excellence",
+   "findings_count_initial": 0,
+   "findings_count_final": 0,
+   "fix_iterations": 0
+  }
+ ],
+ "audit_trail": [
+  {
+   "ts": "2000-01-01T00:00:00Z",
+   "event": "pass_completed",
+   "pass": "correctness",
+   "fix_iterations": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:01Z",
+   "event": "pass_completed",
+   "pass": "clarity"
+  },
+  {
+   "ts": "2000-01-01T00:00:02Z",
+   "event": "pass_completed",
+   "pass": "edge-cases",
+   "fix_iterations": 1
+  },
+  {
+   "ts": "2000-01-01T00:00:03Z",
+   "event": "pass_completed",
+   "pass": "excellence"
+  }
+ ]
+}

@@ -1,5 +1,12 @@
 # NthLayer Presentations
 
+> **Frozen archive.** These decks are kept for reference and are not
+> maintained. The Slidev toolchain is not updated, and its Dependabot
+> security alerts are dismissed as not used: they are development-only
+> dependencies with no lockfile tracked, and nothing here is built or deployed.
+> `public/` stays maintained, because the repository README's banner
+> (`public/nthlayer_dark_banner.png`) is served from it.
+
 **Presentation-as-code with Slidev**
 
 All NthLayer presentation decks, version-controlled and maintainable.

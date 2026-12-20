@@ -11,14 +11,25 @@ name: CI
 #
 # What CI does for the front-door now:
 #   - shell-syntax (this workflow): bash -n on every demo/ and test/ shell script.
-#   - python-lint  (this workflow): ruff check on the 5 root helpers (opensrm-u5dw.1).
+#   - python-lint  (this workflow): ruff check on test/, demo/, scripts/ (opensrm-u5dw.1) and eval/ (opensrm-pf17.2).
 #   - .github/workflows/error-budget-seam.yml: generate's error-budget rules vs
 #     measure's queries over real manifests (opensrm-h0at); nightly + PR.
+#   - .github/workflows/demo-specs.yml: demo/specs load through the published
+#     nthlayer-common (opensrm-gx3e) and migrate with the published
+#     nthlayer-generate (opensrm-jg1e); nightly + PR.
 #   - .github/workflows/meta-resolve.yml: every meta-package tier at its newest
 #     release, and that release in range (opensrm-z1kq); nightly + PR.
 #   - .github/workflows/docs.yml: mkdocs build --strict on docs-site/.
-#   - .github/workflows/demo-paths.yml: cmd_start path-resolution test (opensrm-oey5).
+#   - .github/workflows/demo-paths.yml: cmd_start path-resolution test (opensrm-oey5)
+#     and demo.sh's core start commands against core main (opensrm-92z3.1);
+#     nightly + PR.
 #   - .github/workflows/integration-three-tier.yml: nightly cross-repo smoke.
+#   - .github/workflows/override-binding-smoke.yml: core + override-adapter
+#     binding seam (test/test_jmy18_smoke.py, opensrm-qgmy); nightly + PR.
+#   - .github/workflows/retrospective-seam.yml: the three-tier harness's
+#     retrospective commands against the real core, and the harness library's
+#     quiet-period floor (opensrm-mtxr); its content checks
+#     (opensrm-yze8); nightly + PR.
 #   - .github/workflows/release.yml: meta-v* tag publish to PyPI.
 #
 # Per-component Python testing remains the responsibility of each sibling repo.
@@ -57,8 +68,8 @@ jobs:
       - name: install uv
         uses: astral-sh/setup-uv@v6
 
-      - name: ruff check on test/, demo/ and scripts/ helpers
-        run: uvx ruff@0.15.15 check test/ demo/ scripts/
+      - name: ruff check on test/, demo/, scripts/ and eval/
+        run: uvx ruff@0.15.15 check test/ demo/ scripts/ eval/
 
       # eco-doctor's own regression test (opensrm-8hn3). Builds synthetic git
       # fixtures in a temp dir — no network, no Docker, a few seconds. Runs here
@@ -66,3 +77,110 @@ jobs:
       # dedicated workflows (demo-paths, demo-start-lock) exist for tests that do.
       - name: eco-doctor regression test
         run: bash test/test_eco_doctor.sh
+
+      # eco-doctor's finding classes and summary footer (opensrm-ttcr). No 3.9
+      # leg: eco_doctor.py reads TOML with tomllib, so it needs 3.11.
+      - name: eco-doctor class tests
+        run: uv run --no-project --with pytest pytest -q test/test_eco_doctor_classes.py
+
+      # r5_baseline's tests (opensrm-6kqs.1). Standard library plus pytest, over
+      # synthetic fixtures, one per archive pattern (opensrm-6kqs.8); no network.
+      - name: r5-baseline tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_baseline.py
+
+      # Again on 3.9: the workspace shim (.claude/bin/r5-baseline.sh) runs the
+      # system python3, and before 3.11 fromisoformat cannot read a "Z"
+      # timestamp, so the script's own normalisation is exercised only here.
+      - name: r5-baseline tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_baseline.py
+
+      # r5_corpus's tests (opensrm-6kqs.2): synthetic git repos, archive
+      # records and private-archive files built in tmp_path; no network. On
+      # 3.9 too, since it imports r5_baseline and runs under the same shim.
+      - name: r5-corpus tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_corpus.py
+      - name: r5-corpus tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_corpus.py
+
+      # r5_findings's tests (opensrm-6kqs.3): the section 6 finding parser
+      # r5-supervise runs on every reviewer report, and the normaliser r5_corpus
+      # imports. Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: r5-findings tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_findings.py
+      - name: r5-findings tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_findings.py
+
+      # r5_record's tests (opensrm-6kqs.4): the section 6 round record derived
+      # from r5-state.json's audit_trail, its validator, and the archive sweep.
+      # Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: r5-record tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_record.py
+      - name: r5-record tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_record.py
+
+      # reviewer_adapter's tests (opensrm-lw3j): the R5 gate records as A1
+      # §4.1 nthlayer.decision events, over synthetic records built with
+      # test_r5_record.py's fixtures and r5_findings' parser; no network, no
+      # collector (the emitting path needs nthlayer-common[otel] and runs in
+      # `demo/demo.sh reviewer`). On 3.11, nthlayer-common's floor, as the
+      # adapter runs under common in demo.sh (it uses datetime.UTC).
+      - name: reviewer-adapter tests
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+
+      # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
+      # over synthetic git repos built in tmp_path, the runtime ones running a
+      # tiny pytest project with the current interpreter; no network.
+      # Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: r5-provenance-checks tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_provenance_checks.py
+      - name: r5-provenance-checks tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_provenance_checks.py
+
+      # shell_scan's tests (opensrm-o930): the shell scanner both R5 hooks
+      # (the merge check and r5_state's guard) read a command with. Standard
+      # library plus pytest; on 3.9 too, as the shims run.
+      - name: shell-scan tests
+        run: uv run --no-project --with pytest pytest -q test/test_shell_scan.py
+      - name: shell-scan tests (Python 3.9, as the shims run)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_shell_scan.py
+
+      # r5_merge_check's tests (opensrm-6kqs.6): the PR merge check behind the
+      # gh pr merge hook, with gh stubbed (in-process and as a script on PATH);
+      # no network. Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: r5-merge-check tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_merge_check.py
+      - name: r5-merge-check tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_check.py
+
+      # r5_pull_check's tests (opensrm-pt22): the pull guard behind the
+      # r5-pull-gate hook, over a throwaway ecosystem of real git repos and a
+      # linked worktree in tmp_path. Standard library plus pytest and git; on
+      # 3.9 too, as the shim runs.
+      - name: r5-pull-check tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_pull_check.py
+      - name: r5-pull-check tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_pull_check.py
+
+      # r5_state's tests (opensrm-flni): the guarded writer of a gate's
+      # r5-active-<repo>.json, over a synthetic lock and state in tmp_path.
+      # Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: r5-state tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_state.py
+      - name: r5-state tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_state.py
+
+      # three_tier_refs' tests (opensrm-1uth): the ref resolver behind
+      # integration-three-tier.yml's main and released legs, with gh stubbed
+      # (in-process and as a script on PATH); no network.
+      - name: three-tier-refs tests
+        run: uv run --no-project --with pytest pytest -q test/test_three_tier_refs.py
+      - name: three-tier-refs tests (Python 3.9)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_three_tier_refs.py
+
+      # The meta-package's next release tag, as release-please builds and reads
+      # it (opensrm-j6ou): meta-v<version>, not meta-vv<version>, matched by
+      # release.yml.
+      - name: release-please tag tests
+        run: uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
+      - name: release-please tag tests (Python 3.9)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_release_please_tags.py
