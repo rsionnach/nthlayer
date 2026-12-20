@@ -1,0 +1,357 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "NthLayer system map",
+  "locale": "en",
+  "output": "system-map.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "index.html",
+  "views": [
+   {
+    "id": "loop",
+    "label": "The decision loop",
+    "focus": [
+     "agent",
+     "core",
+     "store",
+     "adapter",
+     "overrides",
+     "workers"
+    ],
+    "note": "Decisions in, outcomes back, verdicts kept by one writer."
+   },
+   {
+    "id": "build",
+    "label": "Build time: the compiler",
+    "focus": [
+     "manifests",
+     "generate",
+     "prom",
+     "viz"
+    ],
+    "note": "One manifest compiles into the rules, alerts and dashboards you already run."
+   },
+   {
+    "id": "slo",
+    "label": "How a judgment SLO is measured",
+    "focus": [
+     "agent",
+     "adapter",
+     "otel",
+     "prom",
+     "workers"
+    ],
+    "note": "Decision and reversal events become counters; measure reads the ratio."
+   },
+   {
+    "id": "operator",
+    "label": "The operator's view",
+    "focus": [
+     "bench",
+     "core",
+     "workers",
+     "llm"
+    ],
+    "note": "Respond proposes; a human approves or rejects in bench."
+   }
+  ]
+ },
+ "layout": {
+  "mode": "auto"
+ },
+ "components": [
+  {
+   "id": "agent",
+   "type": "external",
+   "icon": "bot",
+   "label": "Your decision-makers",
+   "sublabel": "AI SRE, rule engines, approvers",
+   "explanation": "Anything that makes a call no test can check: an AI SRE suppressing an alert, a rule engine, a human approving a release. They post each decision to NthLayer and keep making decisions exactly as before; NthLayer sits beside the loop, not inside it."
+  },
+  {
+   "id": "overrides",
+   "type": "external",
+   "icon": "webhook",
+   "label": "Override sources",
+   "sublabel": "Webhook, batch or HTTP",
+   "explanation": "Any tool that can send a webhook (Slack or Jira automations included) via a configured field mapping. nthlayer-override-adapter routes/webhook.py, routes/canonical.py."
+  },
+  {
+   "id": "manifests",
+   "type": "database",
+   "icon": "doc",
+   "label": "OpenSRM manifests",
+   "sublabel": "One YAML per service, in Git",
+   "explanation": "The single source of truth: what a service promises (SLOs, judgment SLOs, dependencies, owners). Written once, compiled by generate and read at runtime by core."
+  },
+  {
+   "id": "generate",
+   "type": "backend",
+   "icon": "terminal",
+   "label": "nthlayer-generate",
+   "sublabel": "Compiler CLI, runs in CI",
+   "explanation": "A stateless compiler. It turns a manifest into Prometheus recording rules and alerts, Grafana dashboards, Alertmanager routes and PagerDuty setup. Needs nothing deployed. Source: Commands include init, plan, apply, validate, migrate-manifest. Handlers in nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py.",
+   "drilldowns": [
+    {
+     "href": "manifest-to-outputs.html",
+     "label": "From manifest to monitoring",
+     "diagram_type": "dataflow"
+    }
+   ]
+  },
+  {
+   "id": "core",
+   "type": "backend",
+   "icon": "server",
+   "label": "nthlayer-core",
+   "sublabel": "HTTP API, no LLM",
+   "emphasis": true,
+   "explanation": "The system of record. Every verdict, assessment and case goes in and out through its HTTP API. It never calls a model and never changes a verdict after it is written. Source: Starlette + Uvicorn on :8000. Resources: verdicts (+ outcome, override, lineage), assessments, cases, changes, change freezes, heartbeats, manifests, suppressions, component state. nthlayer-core/src/nthlayer_core/server.py:1294.",
+   "drilldowns": [
+    {
+     "href": "verdict-lifecycle.html",
+     "label": "The life of a verdict",
+     "diagram_type": "lifecycle"
+    }
+   ]
+  },
+  {
+   "id": "store",
+   "type": "database",
+   "label": "Verdict store",
+   "sublabel": "SQLite (WAL), core is sole writer",
+   "explanation": "Tables: verdicts, relations, lineage, assessments, cases, changes, change_freezes, heartbeats, component_state, suppressions. Retention: verdicts/cases 365d, assessments 90d, heartbeats 1d. nthlayer-core/src/nthlayer_core/store.py."
+  },
+  {
+   "id": "workers",
+   "type": "backend",
+   "icon": "sync",
+   "label": "nthlayer-workers",
+   "sublabel": "observe, measure, correlate, respond, learn",
+   "explanation": "One long-running process with five modules on timers. Observe tracks SLOs, measure scores judgment SLOs, correlate groups signals into situations, respond drafts incident actions, learn closes the loop by recording outcomes. Source: Module intervals: observe 60s, measure 60s, correlate 10s, respond 30s, learn 60s. nthlayer-workers/src/nthlayer_workers/cli.py:95.",
+   "drilldowns": [
+    {
+     "href": "inside-workers.html",
+     "label": "Inside nthlayer-workers",
+     "diagram_type": "architecture"
+    },
+    {
+     "href": "breach-to-incident.html",
+     "label": "From quality breach to incident",
+     "diagram_type": "sequence"
+    }
+   ]
+  },
+  {
+   "id": "bench",
+   "type": "frontend",
+   "icon": "terminal",
+   "label": "nthlayer-bench",
+   "sublabel": "Operator TUI",
+   "explanation": "Where a human works the queue: open cases, the situation board, and approve or reject what respond proposed. A rejection is recorded as an override, so it counts against the decision-maker.",
+   "drilldowns": [
+    {
+     "href": "breach-to-incident.html",
+     "label": "From quality breach to incident",
+     "diagram_type": "sequence"
+    }
+   ]
+  },
+  {
+   "id": "adapter",
+   "type": "backend",
+   "icon": "gateway",
+   "label": "Override adapter",
+   "sublabel": "Sidecar: masks, then binds",
+   "explanation": "Receives human overrides from other tools, strips private fields once, then records the override against the original verdict in core and emits a reversal event for the metrics. Source: nthlayer-override-adapter emission.py: OTel nthlayer.reversal event + POST /verdicts/{id}/override."
+  },
+  {
+   "id": "otel",
+   "type": "messagebus",
+   "label": "OTel collector",
+   "sublabel": "Events to counters"
+  },
+  {
+   "id": "prom",
+   "type": "external",
+   "brand": "prometheus",
+   "label": "Prometheus / Mimir",
+   "sublabel": "Your metrics stack"
+  },
+  {
+   "id": "viz",
+   "type": "external",
+   "label": "Grafana, Alertmanager, PagerDuty",
+   "sublabel": "Your dashboards and paging"
+  },
+  {
+   "id": "llm",
+   "type": "external",
+   "icon": "ai",
+   "label": "LLM provider",
+   "sublabel": "Anthropic or OpenAI-compatible",
+   "explanation": "Called through nthlayer_common.llm, model set by NTHLAYER_MODEL. Respond's four agents depend on it; correlate also asks it for a short summary of each correlation snapshot (5 second timeout, and the snapshot is written without it on failure). Measure's severity and governance never use it."
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "NthLayer runtime",
+   "wraps": [
+    "core",
+    "store",
+    "workers",
+    "bench",
+    "adapter"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Build time",
+   "wraps": [
+    "manifests",
+    "generate"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Your observability stack",
+   "wraps": [
+    "otel",
+    "prom",
+    "viz"
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "id": "post",
+   "from": "agent",
+   "to": "core",
+   "label": "POST decision as verdict",
+   "variant": "emphasis"
+  },
+  {
+   "id": "decevt",
+   "from": "agent",
+   "to": "otel",
+   "label": "Decision events",
+   "variant": "dashed"
+  },
+  {
+   "id": "ovin",
+   "from": "overrides",
+   "to": "adapter",
+   "label": "Human override"
+  },
+  {
+   "id": "bind",
+   "from": "adapter",
+   "to": "core",
+   "label": "Bind override to verdict",
+   "variant": "emphasis"
+  },
+  {
+   "id": "revevt",
+   "from": "adapter",
+   "to": "otel",
+   "label": "Reversal events",
+   "variant": "dashed"
+  },
+  {
+   "id": "counters",
+   "from": "otel",
+   "to": "prom",
+   "label": "Decision and reversal counters"
+  },
+  {
+   "id": "write",
+   "from": "core",
+   "to": "store",
+   "label": "Append only",
+   "variant": "emphasis"
+  },
+  {
+   "id": "wwrite",
+   "from": "workers",
+   "to": "core",
+   "label": "Write assessments, verdicts, cases"
+  },
+  {
+   "id": "wread",
+   "from": "core",
+   "to": "workers",
+   "label": "Manifests, verdicts, changes"
+  },
+  {
+   "id": "promq",
+   "from": "workers",
+   "to": "prom",
+   "label": "Query SLO and judgment series"
+  },
+  {
+   "id": "agents",
+   "from": "workers",
+   "to": "llm",
+   "label": "Respond agents, correlate summary",
+   "variant": "dashed"
+  },
+  {
+   "id": "benchc",
+   "from": "bench",
+   "to": "core",
+   "label": "Read cases; approve or reject"
+  },
+  {
+   "id": "compile",
+   "from": "manifests",
+   "to": "generate",
+   "label": "Compile"
+  },
+  {
+   "id": "rules",
+   "from": "generate",
+   "to": "prom",
+   "label": "Recording rules, alerts"
+  },
+  {
+   "id": "dash",
+   "from": "generate",
+   "to": "viz",
+   "label": "Dashboards, routes, services"
+  },
+  {
+   "id": "load",
+   "from": "manifests",
+   "to": "core",
+   "label": "Loaded at startup"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "One writer",
+   "items": [
+    "Only core opens the store. Workers, bench and the adapter all go through its HTTP API.",
+    "Verdicts are never edited: outcomes and overrides are new child records linked to the original."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Respond proposes, a human decides",
+   "items": [
+    "Remediation waits for approval in bench.",
+    "Running approved actions is off by default (RESPOND_APPROVED_ACTIONS)."
+   ]
+  },
+  {
+   "dot": "slate",
+   "title": "Shared library",
+   "items": [
+    "Every Python component depends on nthlayer-common: models, manifest parser, core client, LLM wrapper."
+   ]
+  }
+ ]
+}

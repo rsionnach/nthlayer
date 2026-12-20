@@ -1,0 +1,227 @@
+{
+ "schema_version": 1,
+ "diagram_type": "dataflow",
+ "meta": {
+  "title": "From manifest to monitoring",
+  "locale": "en",
+  "output": "manifest-to-outputs.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "index.html"
+ },
+ "stages": [
+  {
+   "label": "Declare"
+  },
+  {
+   "label": "Parse"
+  },
+  {
+   "label": "Decide"
+  },
+  {
+   "label": "Generate"
+  },
+  {
+   "label": "Your stack"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "manifest",
+   "type": "external",
+   "icon": "doc",
+   "label": "Manifest",
+   "sublabel": "OpenSRM YAML",
+   "stage": 0,
+   "explanation": "One OpenSRM file per service: its SLOs (classical and judgment), judgment thresholds, dependencies, observability and ownership. It lives in your repo next to the service."
+  },
+  {
+   "id": "env",
+   "type": "external",
+   "label": "Environment",
+   "sublabel": "--env flag",
+   "stage": 0,
+   "explanation": "An optional environment name. The parser applies that environment's overrides when it loads the manifest. Source: nthlayer-generate orchestrator.py load_manifest(environment=...)."
+  },
+  {
+   "id": "load",
+   "type": "backend",
+   "label": "load_manifest",
+   "sublabel": "nthlayer-common",
+   "stage": 1,
+   "explanation": "The shared parser in nthlayer-common. Core and workers use the same parser, so all three read a manifest the same way. Source: nthlayer_common.manifest.load_manifest, called from orchestrator.py."
+  },
+  {
+   "id": "detect",
+   "type": "backend",
+   "label": "detect_resource_types",
+   "sublabel": "what to build",
+   "stage": 2,
+   "explanation": "Decides which outputs this manifest needs: SLOs give SLO specs, recording rules and a Backstage entity; judgment thresholds alone give recording rules; any dependency gives alerts and a dashboard; observability gives a dashboard; ownership.pagerduty gives PagerDuty config. Source: orchestrator.py detect_resource_types."
+  },
+  {
+   "id": "sloth",
+   "type": "backend",
+   "label": "SLO specs",
+   "sublabel": "sloth/",
+   "stage": 3,
+   "explanation": "Sloth-format SLO definitions. Source: orchestration/handlers.py SloHandler."
+  },
+  {
+   "id": "rules",
+   "type": "backend",
+   "label": "Recording rules",
+   "sublabel": "recording-rules.yaml",
+   "stage": 3,
+   "explanation": "Pre-computed SLI series, including the judgment ratio series that measure reads. Source: handlers.py RecordingRulesHandler, recording_rules/manifest_builder.py."
+  },
+  {
+   "id": "alerts",
+   "type": "backend",
+   "label": "Alert rules",
+   "sublabel": "alerts.yaml",
+   "stage": 3,
+   "explanation": "Prometheus alert rules for the service and its dependencies. apply --lint checks them with pint and fails on errors. Source: handlers.py AlertHandler; cli/apply.py."
+  },
+  {
+   "id": "dash",
+   "type": "backend",
+   "label": "Dashboard",
+   "sublabel": "dashboard.json",
+   "stage": 3,
+   "explanation": "A Grafana dashboard. Source: handlers.py DashboardHandler."
+  },
+  {
+   "id": "pd",
+   "type": "backend",
+   "label": "PagerDuty",
+   "sublabel": "config + alertmanager",
+   "stage": 3,
+   "explanation": "Without PAGERDUTY_API_KEY it writes pagerduty-config.json for you to apply. With the key it creates the PagerDuty resources and writes pagerduty-result.json and alertmanager.yaml. Source: handlers.py PagerDutyHandler."
+  },
+  {
+   "id": "prom",
+   "type": "external",
+   "brand": "prometheus",
+   "label": "Prometheus",
+   "sublabel": "or Mimir",
+   "stage": 4,
+   "explanation": "Loads the rule files. apply can push them to a Mimir ruler; otherwise you deploy the files the way you deploy any rules."
+  },
+  {
+   "id": "grafana",
+   "type": "external",
+   "label": "Grafana",
+   "sublabel": "dashboards",
+   "stage": 4,
+   "explanation": "apply pushes the dashboard only when Grafana push is on and NTHLAYER_GRAFANA_URL and NTHLAYER_GRAFANA_API_KEY are set; otherwise import dashboard.json yourself. Source: handlers.py _push_dashboard_to_grafana."
+  },
+  {
+   "id": "pdapi",
+   "type": "external",
+   "label": "PagerDuty",
+   "sublabel": "services, escalation",
+   "stage": 4,
+   "explanation": "Only called when PAGERDUTY_API_KEY is set."
+  }
+ ],
+ "flows": [
+  {
+   "id": "f1",
+   "from": "manifest",
+   "to": "load",
+   "label": "YAML",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f2",
+   "from": "env",
+   "to": "load",
+   "label": "overrides"
+  },
+  {
+   "id": "f3",
+   "from": "load",
+   "to": "detect",
+   "label": "manifest model",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f4",
+   "from": "detect",
+   "to": "sloth",
+   "label": "has SLOs"
+  },
+  {
+   "id": "f5",
+   "from": "detect",
+   "to": "rules",
+   "label": "SLOs or thresholds",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f6",
+   "from": "detect",
+   "to": "alerts",
+   "label": "has dependencies"
+  },
+  {
+   "id": "f7",
+   "from": "detect",
+   "to": "dash",
+   "label": "observability or deps"
+  },
+  {
+   "id": "f8",
+   "from": "detect",
+   "to": "pd",
+   "label": "ownership.pagerduty"
+  },
+  {
+   "id": "f9",
+   "from": "rules",
+   "to": "prom",
+   "label": "rule file",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f10",
+   "from": "alerts",
+   "to": "prom",
+   "label": "rule file"
+  },
+  {
+   "id": "f11",
+   "from": "dash",
+   "to": "grafana",
+   "label": "push if configured",
+   "variant": "dashed"
+  },
+  {
+   "id": "f12",
+   "from": "pd",
+   "to": "pdapi",
+   "label": "if API key set",
+   "variant": "dashed"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "A compiler, not a service",
+   "items": [
+    "generate runs at build time and writes files to generated/<service>/. It never talks to nthlayer-core.",
+    "plan shows what apply would write, without writing it."
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "Also written",
+   "items": [
+    "backstage.json, a catalog entity for services with SLOs.",
+    "Policy rules in the manifest are evaluated and reported, not written."
+   ]
+  }
+ ]
+}
