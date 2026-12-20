@@ -123,7 +123,7 @@ All open source. Each repo keeps its own changelog, and an integration test acro
 | [`nthlayer-core`][core] | **Tier 1.** Verdict store, case management and the HTTP API. | Implemented, running in evaluation deployments |
 | [`nthlayer-workers`][workers] | **Tier 2.** Five runtime modules: `observe` and `measure` assess SLOs and judgment SLOs against Prometheus, `correlate` groups related events into situations, `respond` proposes actions for a human to approve and run, and `learn` resolves outcomes and proposes manifest changes for human review. | Implemented. `respond` proposes only: execution, notifications and escalation are not wired yet. |
 | [`nthlayer-bench`][bench] | **Tier 3.** Terminal UI for the moments that need a human. | Usable against a running core |
-| [`nthlayer-override-adapter`][adapter] | Ingests human overrides from Slack, Jira, a review UI or any webhook, and binds each one to its verdict by decision ID. | Early. HTTP, batch and webhook ingestion work. |
+| [`nthlayer-override-adapter`][adapter] | Ingests human overrides over HTTP (single, batch, or any tool's webhook through a configured field mapping, so a Slack or Jira automation can send them) and binds each one to its verdict by decision ID. | Early. HTTP, batch and webhook ingestion work. |
 
 ## What's in this repo
 
