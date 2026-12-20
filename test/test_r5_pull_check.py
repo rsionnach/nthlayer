@@ -498,6 +498,9 @@ def test_cd_minus_p_is_unknown_even_toward_a_worktree(eco):
 def test_cd_double_dash_ends_the_options_and_bare_cd_is_home(eco, monkeypatch):
     lock(eco, "nthlayer-generate")
     assert run(eco, "cd -- ../nthlayer-common && git pull", eco / "nthlayer-common-wip") == 2
+    # after --, a word starting with - is the directory, not an option
+    (eco / "nthlayer-common-wip" / "-P").mkdir()
+    assert run(eco, "cd -- -P && git pull", eco / "nthlayer-common-wip") == 0
     monkeypatch.setenv("HOME", str(eco / "nthlayer-common"))
     assert run(eco, "cd && git pull", eco / "nthlayer-common-wip") == 2
     monkeypatch.setenv("HOME", str(eco / "nthlayer-common-wip"))
