@@ -417,11 +417,6 @@ def no_correct_before_an_incorrect(outcomes: list[Outcome], summary: Summary) ->
     return []
 
 
-def load_decisions(records_dir: Path, summary: Summary) -> list[Decision]:
-    """Every decision in every archive under ``records_dir``, oldest first."""
-    return load(records_dir, summary)[0]
-
-
 def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None = None,
          now: datetime.datetime | None = None) -> tuple[list[Decision], list[Outcome]]:
     """Every decision and, given a window, every outcome in every archive
@@ -456,11 +451,11 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
     return decisions, outcomes
 
 
-def paced(decisions: list, rate: float) -> Iterator:
+def paced(events: list, rate: float) -> Iterator:
     """Yield the events at ``rate`` per second (0: as fast as possible)."""
     interval = 1.0 / rate if rate > 0 else 0.0
-    for d in decisions:
-        yield d
+    for event in events:
+        yield event
         if interval:
             time.sleep(interval)
 
@@ -470,7 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--records", type=Path, required=True,
                         help="directory holding the r5-state-*-completed.json archives")
     parser.add_argument("--rate", type=float, default=20.0,
-                        help="decisions emitted per second (default 20; 0 = no pacing)")
+                        help="events (decisions and outcomes) emitted per second"
+                             " (default 20; 0 = no pacing)")
     parser.add_argument("--otlp-endpoint", default="http://localhost:4317",
                         help="OTLP gRPC endpoint (default http://localhost:4317)")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST,

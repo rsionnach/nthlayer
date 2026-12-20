@@ -19,10 +19,10 @@ cross-reference.
   through the published nthlayer-common. Every SLO of an srm/v1 demo spec must declare
   `indicator.query`, and the loaded SLOs must be exactly the file's,
   each with that query unchanged as `indicator_query` (opensrm-gx3e).
+  The live counterpart of nthlayer-common's snapshot test (opensrm-t93o).
   `r5-gate.yaml` is v2: its one SLO, an `outcomes` judgment SLO, loads
   with no query of its own, and its `outcome_signal.window` is the one
-  `test/reviewer_adapter.py` reads (opensrm-qfdv). The live counterpart of nthlayer-common's snapshot
-  test (opensrm-t93o). Runs in <1s, no Docker.
+  `test/reviewer_adapter.py` reads (opensrm-qfdv). Runs in <1s, no Docker.
   CI: `.github/workflows/demo-specs.yml` (push/PR to main, nightly).
 - `test/test_demo_specs_migrate.py` — every srm/v1 manifest in `demo/specs`
   migrates with the published nthlayer-generate (`nthlayer

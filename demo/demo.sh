@@ -1251,7 +1251,7 @@ cmd_teardown() {
 # created time (test/docker-compose.yml).
 #
 # The collector counts each event when it arrives, so the replay is paced
-# (REVIEWER_RATE decisions a second, default 20) and its totals live for the
+# (REVIEWER_RATE events a second, default 20) and its totals live for the
 # collector's metric_expiration (60m). Replaying twice counts twice.
 # R5_RECORDS_DIR overrides where the gate records are read (default: the
 # workspace root's .claude/).

@@ -1183,6 +1183,13 @@ def test_verdict_accuracy_reversal_panel_shows_zero_before_any_reversal(promethe
 # evaluates for demo/specs/r5-gate.yaml, read from the published package.
 
 R5_SERVICE = "r5-gate"
+R5_SPEC = TEST_DIR.parent / "demo" / "specs" / "r5-gate.yaml"
+
+
+def _r5_gate_window():
+    """The outcomes SLO's measurement window, read from the manifest."""
+    (item,) = yaml.safe_load(R5_SPEC.read_text())["spec"]["judgment_slo"]
+    return item["measurement"]["window"]
 
 
 def _contract_ratio_query(window):
@@ -1227,7 +1234,7 @@ def test_r5_gate_outcomes_ratio_reads_a_replay_s_counts(collector, prometheus, t
     send(collector, payload({R5_SERVICE: [
         record("nthlayer.outcome", o.attributes(),
                int(o.timestamp.timestamp()) * 10**9) for o in outcomes]}))
-    query = _contract_ratio_query("30d")
+    query = _contract_ratio_query(_r5_gate_window())
     result = promql(prometheus, query, lambda r: bool(r), timeout=60)
     assert len(result) == 1, (query, result)
     assert abs(float(result[0]["value"][1]) - 3 / 10) < 1e-9, (query, result)
