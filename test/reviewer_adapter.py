@@ -35,9 +35,11 @@ gets an A1 §4.3 ``nthlayer.outcome``; a block and a lens answer get none.
   ``scripts/r5_corpus.py`` KNOWN_ESCAPES entry names the gate, at the entry's
   ``determined`` time. An entry without one gives no outcome.
 - ``correct`` (source ``escape_window_silence``, type ``none``) when the
-  manifest's ``outcome_signal.window`` has passed since the decision and no
+  manifest's ``outcome_signal.window`` has passed since the decision, no
   escape candidate on the gate awaits vetting (PENDING_ESCAPE_CANDIDATES),
-  at the decision's time plus the window: silence decides it then.
+  and the window ended before the last candidate sweep
+  (CANDIDATES_SWEPT_THROUGH), at the decision's time plus the window:
+  silence decides it then.
 - No ``correct`` at all while no ``incorrect`` exists: a replay before the
   first confirmed escape emits no outcome.
 
@@ -109,6 +111,13 @@ OUTCOME_TYPES = {INCORRECT: "defect", CORRECT: "none"}
 # candidate is traced and ruled on (moved to KNOWN_ESCAPES, or removed).
 # Candidates whose gates have no record (opensrm-pnmv, opensrm-wo62.1) give
 # no gate decision, so they are not listed.
+#
+# The table is only as current as the sweep that filled it. A bug found
+# after CANDIDATES_SWEPT_THROUGH is in no sweep yet, so a gate whose window
+# ends after that time could hold a candidate nobody has listed: it gets no
+# `correct` (ruling condition 2). A new sweep updates the table and moves
+# the time forward. Marked escapes are unaffected: they are confirmed.
+CANDIDATES_SWEPT_THROUGH = datetime.datetime(2026, 12, 7, tzinfo=datetime.UTC)
 PENDING_ESCAPE_CANDIDATES = {
     ("opensrm-2no9", "nthlayer-generate"): ("opensrm-qdem",),
     ("opensrm-b9m8", "nthlayer-generate"): ("opensrm-8vyl",),
@@ -367,6 +376,9 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
     due = decision.timestamp + window
     if due > now:
         summary.skipped["outcome:within_window"] += 1
+        return None
+    if due > CANDIDATES_SWEPT_THROUGH:
+        summary.skipped["outcome:window_after_candidate_sweep"] += 1
         return None
     return Outcome(decision.id, CORRECT, SOURCE_WINDOW_SILENCE, due, decision.bead)
 

@@ -509,6 +509,27 @@ def test_a_gate_still_inside_its_window_gets_no_outcome(escapes):
     assert summary.skipped == {"outcome:within_window": 1}
 
 
+def test_a_window_ending_after_the_candidate_sweep_gets_no_correct(escapes, monkeypatch):
+    """A bug found after the sweep is in no table yet (ruling condition 2)."""
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", DUE - datetime.timedelta(seconds=1))
+    outcomes, summary = _outcomes(gate(), now=DUE + datetime.timedelta(days=90))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:window_after_candidate_sweep": 1}
+
+
+def test_a_window_ending_at_the_sweep_is_covered_by_it(escapes, monkeypatch):
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", DUE)
+    (o,), _ = _outcomes(gate(), now=DUE)
+    assert o.value == "correct"
+
+
+def test_the_sweep_does_not_hold_a_confirmed_escape(escapes, monkeypatch):
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", VERDICT_AT)
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    (o,), _ = _outcomes(gate())
+    assert o.value == "incorrect"
+
+
 def test_a_pending_candidate_holds_the_gate_s_outcome(escapes):
     escapes.pending[("opensrm-fx.1", "nthlayer")] = ("opensrm-cand",)
     outcomes, summary = _outcomes(gate(), now=DUE + datetime.timedelta(days=90))
