@@ -31,7 +31,9 @@ Rob asked for the implementation that best matches industry practice.
   (`respond/worker.py:1-12`) and takes no lease, so a second process opens
   duplicate incidents (`respond/worker.py:258`, opensrm-8e06).
 - **Core already has the primitives this needs, for cases only:** an atomic
-  lease (`store.py:187-188`, `acquire_lease` at `:1017`) that Bench uses, WAL
+  lease (`store.py:187-188`, `acquire_lease` at `:1017`), exposed over HTTP but
+  called by no workers or bench code at main (only `nthlayer-common`'s
+  `api_client.py` wraps it), WAL
   mode with `BEGIN IMMEDIATE` writes (`store.py:271-288`), and
   `component_state` for checkpoints.
 
@@ -63,7 +65,10 @@ infrastructure.
      reconciles from current state). This is the situation-shaped trigger with
      a fallback for upstream degradation that the workers design already
      asks for.
-3. **Leases in core for modules.** Generalise the case lease: one lease per
+3. **Leases in core for modules.** Generalise the case lease, first fixing how it compares time: lease expiry
+   is stored as sent and compared as text, so a non-UTC offset grants a lease
+   twice (architecture review 2026-12-20; canonicalise with `utc_key`, as
+   `/changes` already does). Then: one lease per
    module (later per module and service shard) with an expiry and renewal,
    exposed as `POST /leases/{name}` acquire/renew and `DELETE` release. A
    module runs only while it holds its lease. Any number of workers processes
