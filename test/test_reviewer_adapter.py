@@ -322,8 +322,11 @@ def test_dry_run_prints_every_decision_oldest_first(tmp_path, capsys):
     summary = json.loads(err)
     assert summary["records"] == 3
     assert summary["records_with_decisions"] == 2
-    assert summary["skipped"] == {"record:not_an_object": 1}
+    # Both gates are past the manifest's window with no escape on either,
+    # and no escape is confirmed anywhere: neither gets its outcome.
+    assert summary["skipped"] == {"record:not_an_object": 1, "outcome:no_confirmed_escape_yet": 2}
     assert summary["decisions"]["gate:pass"] == 2
+    assert summary["outcomes"] == {}
 
 
 def test_summary_goes_to_the_named_file_and_stderr_stays_free(tmp_path, capsys):
@@ -341,7 +344,8 @@ def test_an_unreadable_record_is_skipped_and_the_rest_still_read(tmp_path, capsy
     _write(tmp_path, "z", gate())
     assert A.main(["--records", str(tmp_path), "--dry-run"]) == 0
     summary = json.loads(capsys.readouterr().err)
-    assert summary["skipped"] == {"record:unreadable": 1, "record:not_an_object": 1}
+    assert summary["skipped"] == {"record:unreadable": 1, "record:not_an_object": 1,
+                                  "outcome:no_confirmed_escape_yet": 1}
     assert summary["records_with_decisions"] == 1
 
 
@@ -405,3 +409,372 @@ def test_pacing_spaces_the_decisions(monkeypatch):
     slept.clear()
     list(A.paced(decisions, 0))
     assert slept == []
+
+
+# ------------------------------------------------------------ the outcomes
+# opensrm-qfdv, Rob's rulings of 2026-12-18 and 2026-12-19 (the bead's
+# description and notes). The escape entry has KNOWN_ESCAPES' own keys
+# (scripts/r5_corpus.py) plus the ``determined`` time its comment defines;
+# an outcome's attributes and time come from A1 §4.3 and its rule T1. The
+# window is an OpenSRM v2 Duration (spec/v2/schema.json), as the manifest's
+# outcome_signal.window is.
+
+WINDOW = datetime.timedelta(days=14)
+VERDICT_AT = _at("2026-11-13T10:10:30+00:00")  # verdict_ev's default time
+DUE = VERDICT_AT + WINDOW
+CONFIRMED = "2026-11-20T09:00:00+00:00"
+
+
+def _escape(determined: str | None = CONFIRMED) -> dict:
+    entry = {"lens": "provenance", "severity": "CRITICAL", "path": "src/x.py",
+             "start_line": 1, "end_line": 2, "at_commit": "abc1234",
+             "claim": "the predicate never fires for a real manifest"}
+    if determined is not None:
+        entry["determined"] = determined
+    return entry
+
+
+@pytest.fixture
+def escapes(monkeypatch):
+    """KNOWN_ESCAPES and PENDING_ESCAPE_CANDIDATES emptied, for a test to fill."""
+    known: dict = {}
+    pending: dict = {}
+    monkeypatch.setattr(A.r5_corpus, "KNOWN_ESCAPES", known)
+    monkeypatch.setattr(A, "PENDING_ESCAPE_CANDIDATES", pending)
+    return types.SimpleNamespace(known=known, pending=pending)
+
+
+def _outcomes(record: dict, now: datetime.datetime = DUE) -> tuple[list[A.Outcome], A.Summary]:
+    summary = A.Summary()
+    decisions = A.decisions_from_record(record, summary)
+    return A.outcomes_from_record(record, decisions, WINDOW, now, summary), summary
+
+
+def _gate_decision(record: dict) -> A.Decision:
+    (d,) = [d for d in _decide(record)[0] if d.type == A.GATE]
+    return d
+
+
+def test_a_marked_escape_is_an_incorrect_outcome_at_its_confirmation(escapes):
+    record = gate()
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    (o,), summary = _outcomes(record)
+    assert (o.decision_id, o.value, o.source) == (
+        _gate_decision(record).id, "incorrect", "marked_escape")
+    assert o.timestamp == _at(CONFIRMED)
+    assert o.attributes() == {
+        "nthlayer.outcome.decision_id": _gate_decision(record).id,
+        "nthlayer.outcome.value": "incorrect",
+        "nthlayer.outcome.source": "marked_escape",
+        "nthlayer.outcome.type": "defect",
+    }
+    assert summary.skipped == {}
+
+
+def test_an_escape_counts_inside_the_window_too(escapes):
+    """An escape is known when Rob confirms it, whether or not the wait is
+    over; the window decides only silence."""
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    # Confirmed on day 7 of the 14: judged on day 8.
+    (o,), _ = _outcomes(gate(), now=VERDICT_AT + datetime.timedelta(days=8))
+    assert o.value == "incorrect"
+
+
+def test_an_undated_escape_gives_no_outcome_and_never_a_correct(escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=None)
+    outcomes, summary = _outcomes(gate())
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_undated": 1}
+
+
+@pytest.mark.parametrize("determined", ["2026-11-20T09:00:00", "20 Nov", 7])
+def test_an_escape_with_an_unreadable_time_is_undated(escapes, determined):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=determined)
+    outcomes, summary = _outcomes(gate())
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_undated": 1}
+
+
+@pytest.mark.parametrize("determined", [
+    "2026-11-13T10:10:29+00:00",  # a second before the gate's verdict
+    "2026-11-27T10:10:31+00:00",  # a second after the time it is judged at (DUE)
+])
+def test_an_escape_confirmed_outside_its_gate_and_now_gives_no_outcome(escapes, determined):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=determined)
+    outcomes, summary = _outcomes(gate())
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_time_out_of_range": 1}
+
+
+@pytest.mark.parametrize("determined", ["2026-11-13T10:10:30+00:00", "2026-11-27T10:10:30+00:00"])
+def test_an_escape_confirmed_at_either_bound_counts(escapes, determined):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined=determined)
+    (o,), _ = _outcomes(gate())
+    assert o.timestamp == _at(determined)
+
+
+def test_silence_past_the_window_is_a_correct_outcome_at_the_window_s_end(escapes):
+    record = gate()
+    (o,), summary = _outcomes(record, now=DUE)
+    assert (o.decision_id, o.value, o.source, o.timestamp) == (
+        _gate_decision(record).id, "correct", "escape_window_silence", DUE)
+    assert o.attributes()["nthlayer.outcome.type"] == "none"
+    assert summary.skipped == {}
+
+
+def test_a_gate_still_inside_its_window_gets_no_outcome(escapes):
+    outcomes, summary = _outcomes(gate(), now=DUE - datetime.timedelta(seconds=1))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:within_window": 1}
+
+
+def test_a_window_ending_after_the_candidate_sweep_gets_no_correct(escapes, monkeypatch):
+    """A bug found after the sweep is in no table yet (ruling condition 2)."""
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", DUE - datetime.timedelta(seconds=1))
+    outcomes, summary = _outcomes(gate(), now=DUE + datetime.timedelta(days=90))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:window_after_candidate_sweep": 1}
+
+
+def test_a_window_ending_at_the_sweep_is_covered_by_it(escapes, monkeypatch):
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", DUE)
+    (o,), _ = _outcomes(gate(), now=DUE)
+    assert o.value == "correct"
+
+
+def test_the_sweep_does_not_hold_a_confirmed_escape(escapes, monkeypatch):
+    monkeypatch.setattr(A, "CANDIDATES_SWEPT_THROUGH", VERDICT_AT)
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    (o,), _ = _outcomes(gate())
+    assert o.value == "incorrect"
+
+
+def test_a_pending_candidate_holds_the_gate_s_outcome(escapes):
+    escapes.pending[("opensrm-fx.1", "nthlayer")] = ("opensrm-cand",)
+    outcomes, summary = _outcomes(gate(), now=DUE + datetime.timedelta(days=90))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:candidate_pending": 1}
+
+
+def test_a_candidate_in_another_repo_does_not_hold_it(escapes):
+    escapes.pending[("opensrm-fx.1", "nthlayer-generate")] = ("opensrm-cand",)
+    (o,), _ = _outcomes(gate())
+    assert o.value == "correct"
+
+
+def _grouped(record: dict) -> dict:
+    """gate() as an archived grouped gate: batch bead the target, its members
+    top-level, as r5_record.archive writes them (spec section 6 v1.20)."""
+    members = ["opensrm-fx.1", "opensrm-fx.2"]
+    record["target_bead"] = "opensrm-fx"
+    record["members"] = members
+    record["audit_trail"].insert(0, ev("00:00", "batch_declared", members=members, batch_size={
+        "members": 2, "changed_lines": 120, "excluded_paths": ["uv.lock"]}))
+    r5_record.build(record)
+    return record
+
+
+def test_a_member_s_escape_is_the_batch_gate_s_outcome(escapes):
+    escapes.known[("opensrm-fx.2", "nthlayer")] = _escape()
+    (o,), _ = _outcomes(_grouped(gate()))
+    assert o.value == "incorrect"
+
+
+def test_a_member_s_pending_candidate_holds_the_batch_gate(escapes):
+    escapes.pending[("opensrm-fx.2", "nthlayer")] = ("opensrm-cand",)
+    outcomes, summary = _outcomes(_grouped(gate()))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:candidate_pending": 1}
+
+
+def test_two_escapes_for_one_grouped_gate_give_no_outcome(escapes):
+    """r5_corpus refuses one gate matching two entries; so does this."""
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    escapes.known[("opensrm-fx", "nthlayer")] = _escape()
+    outcomes, summary = _outcomes(_grouped(gate()))
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_ambiguous": 1}
+
+
+@pytest.mark.parametrize("state_", REVIEWED_NON_CLEAN)
+def test_a_block_gets_no_outcome_even_with_an_escape(escapes, state_):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    outcomes, summary = _outcomes(gate(state_))
+    assert outcomes == []
+    assert summary.skipped == {}
+
+
+def test_lens_decisions_get_no_outcome(escapes):
+    outcomes, _ = _outcomes(gate(verdict=None))
+    assert outcomes == []
+
+
+def test_a_record_without_a_repo_gets_no_outcome(escapes):
+    record = gate()
+    record["diff_range"] = {}
+    outcomes, summary = _outcomes(record)
+    assert outcomes == []
+    assert summary.skipped == {"outcome:no_repo": 1}
+
+
+# Condition 1 runs over the whole replay: load() is where it applies.
+
+def _second_gate() -> dict:
+    record = gate()
+    record["target_bead"] = "opensrm-fx.2"
+    return record
+
+
+def test_no_correct_is_emitted_before_the_first_incorrect(tmp_path, escapes):
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _second_gate())
+    summary = A.Summary()
+    _, outcomes = A.load(tmp_path, summary, WINDOW, DUE)
+    assert outcomes == []
+    assert summary.skipped == {"outcome:no_confirmed_escape_yet": 2}
+    assert summary.outcomes == {}
+
+
+def test_one_confirmed_escape_lets_the_corrects_through(tmp_path, escapes):
+    escapes.known[("opensrm-fx.2", "nthlayer")] = _escape()
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _second_gate())
+    summary = A.Summary()
+    _, outcomes = A.load(tmp_path, summary, WINDOW, DUE)
+    assert [(o.bead, o.value, o.source) for o in outcomes] == [
+        ("opensrm-fx.2", "incorrect", "marked_escape"),  # confirmed first
+        ("opensrm-fx.1", "correct", "escape_window_silence"),
+    ]
+    assert summary.to_dict()["outcomes"] == {
+        "correct:escape_window_silence": 1, "incorrect:marked_escape": 1}
+    assert summary.skipped == {}
+
+
+def test_load_without_a_window_gives_no_outcomes(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    _write(tmp_path, "a", gate())
+    assert A.load(tmp_path, A.Summary())[1] == []
+
+
+def test_load_refuses_a_window_without_a_time_to_judge_at(tmp_path):
+    _write(tmp_path, "a", gate())
+    with pytest.raises(ValueError):
+        A.load(tmp_path, A.Summary(), WINDOW)
+
+
+# ------------------------------------------------------------ the window
+
+@pytest.mark.parametrize(("text", "seconds"), [
+    ("500ms", 0.5), ("30s", 30), ("5m", 300), ("1h", 3600), ("14d", 14 * 86400), ("2w", 1209600),
+])
+def test_a_v2_duration_is_read(text, seconds):
+    assert A.parse_duration(text) == datetime.timedelta(seconds=seconds)
+
+
+@pytest.mark.parametrize("text", ["0d", "1h30m", "1.5h", "14", "d", " 14d", "14D", "", None, 14,
+                                  "3000000d", "99999999999999d"])
+def test_anything_the_duration_pattern_refuses_or_zero_is_refused(text):
+    with pytest.raises(ValueError):
+        A.parse_duration(text)
+
+
+def _manifest(tmp_path: Path, items: list) -> Path:
+    path = tmp_path / "m.yaml"
+    path.write_text(json.dumps({"apiVersion": "opensrm.nthlayer.io/v2", "kind": "ServiceManifest",
+                                "metadata": {"name": "r5-gate"},
+                                "spec": {"judgment_slo": items}}))  # JSON is YAML
+    return path
+
+
+def _outcomes_item(**signal) -> dict:
+    return {"judgment_type": "outcomes", "outcome_signal": {"source": "escape-vetting", **signal},
+            "target": {"desired_outcome_rate": 0.95}}
+
+
+def test_the_window_is_the_manifest_s_outcome_signal_window(tmp_path):
+    path = _manifest(tmp_path, [{"judgment_type": "reversal_rate"}, _outcomes_item(window="3d")])
+    assert A.outcome_window(path) == datetime.timedelta(days=3)
+
+
+@pytest.mark.parametrize("items", [
+    [],
+    [_outcomes_item(window="3d"), _outcomes_item(window="4d")],
+    [{"judgment_type": "outcomes", "target": {"desired_outcome_rate": 0.95}}],
+    [_outcomes_item()],
+    [_outcomes_item(window="3 days")],
+])
+def test_a_manifest_without_one_readable_window_is_refused(tmp_path, items):
+    with pytest.raises(SystemExit):
+        A.outcome_window(_manifest(tmp_path, items))
+
+
+def test_a_missing_manifest_is_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        A.outcome_window(tmp_path / "absent.yaml")
+
+
+# ------------------------------------------------------------ emission
+
+def _escaped_records(tmp_path: Path, escapes) -> Path:
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    records = tmp_path / "records"
+    records.mkdir()
+    _write(records, "a", gate())
+    return _manifest(tmp_path, [_outcomes_item(window="14d")])
+
+
+def test_an_outcome_is_emitted_after_its_decision_at_its_own_time(tmp_path, monkeypatch, escapes):
+    manifest = _escaped_records(tmp_path, escapes)
+    calls = _fake_telemetry(monkeypatch, exporting=True)
+    assert A.main(["--records", str(tmp_path / "records"), "--rate", "0",
+                   "--manifest", str(manifest)]) == 0
+    emitted = calls[1:]
+    assert [name for name, _, _ in emitted] == ["nthlayer.decision"] * 5 + ["nthlayer.outcome"]
+    _, attrs, ts = emitted[-1]
+    assert ts == _at(CONFIRMED)
+    assert attrs["nthlayer.outcome.decision_id"] == emitted[4][1]["nthlayer.decision.id"]
+    assert attrs["nthlayer.outcome.value"] == "incorrect"
+
+
+def test_dry_run_prints_the_outcome_in_time_order(tmp_path, capsys, escapes):
+    manifest = _escaped_records(tmp_path, escapes)
+    assert A.main(["--records", str(tmp_path / "records"), "--dry-run",
+                   "--manifest", str(manifest)]) == 0
+    out, err = capsys.readouterr()
+    lines = [json.loads(line) for line in out.splitlines()]
+    assert [line["timestamp"] for line in lines] == EARLY_TIMES + [CONFIRMED]
+    assert lines[-1]["nthlayer.outcome.value"] == "incorrect"
+    assert json.loads(err)["outcomes"] == {"incorrect:marked_escape": 1}
+
+
+def test_the_outcome_id_is_stable_and_distinct_from_its_decision_s():
+    d = _gate_decision(gate())
+    a = A.Outcome(d.id, "correct", "escape_window_silence", DUE, d.bead)
+    b = A.Outcome(d.id, "correct", "escape_window_silence", DUE, d.bead)
+    assert a.id == b.id != d.id
+
+
+def test_main_waits_the_manifest_s_window(tmp_path, capsys, escapes):
+    """Ruling condition 3 at the entry point: a 1000-day window leaves a gate
+    of 2026-11-13 waiting, where a 14-day one would have resolved it."""
+    records = tmp_path / "records"
+    records.mkdir()
+    _write(records, "a", gate())
+    manifest = _manifest(tmp_path, [_outcomes_item(window="1000d")])
+    assert A.main(["--records", str(records), "--dry-run", "--manifest", str(manifest)]) == 0
+    assert json.loads(capsys.readouterr().err)["skipped"] == {"outcome:within_window": 1}
+
+
+def test_escapes_in_two_repos_of_one_gate_give_the_earlier_confirmation(escapes):
+    """A gate over two repos (records before the per-repo gate hold such
+    ranges, opensrm-ih0v's among them) with a dated escape in each: the
+    outcome is determined when the first was confirmed."""
+    record = gate()
+    record["diff_range"] = {"nthlayer": record["diff_range"]["nthlayer"],
+                            "nthlayer-common": record["diff_range"]["nthlayer"]}
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined="2026-11-22T09:00:00+00:00")
+    escapes.known[("opensrm-fx.1", "nthlayer-common")] = _escape(determined=CONFIRMED)
+    summary = A.Summary()
+    o = A.outcome_for_gate(record, _gate_decision(gate()), WINDOW, DUE, summary)
+    assert (o.value, o.timestamp) == ("incorrect", _at(CONFIRMED))
+    assert summary.skipped == {}

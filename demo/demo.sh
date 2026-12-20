@@ -1242,11 +1242,16 @@ cmd_teardown() {
 # (test/reviewer_adapter.py) into the collector `start` launched, then shows
 # what NthLayer now measures about the reviewer (demo/specs/r5-gate.yaml):
 # per lens, its decisions and its block share, as plain series; and the
-# gate's known escape rate SLO, which reads NO_DATA until there are gate
-# decisions and counts only the escapes Rob has marked (none are emitted yet).
+# gate's outcomes judgment SLO, A1's ratio of incorrect over resolved
+# outcomes, built by nthlayer-common's judgment_ratio_query as measure builds
+# it. Only gate passes get outcomes, and none is emitted before the first
+# escape Rob confirms, so the SLO reads NO_DATA until then (opensrm-qfdv).
+# The ratio reads increase() over its window; the demo Prometheus counts a
+# replay's first burst only because it ingests a zero at each series'
+# created time (test/docker-compose.yml).
 #
 # The collector counts each event when it arrives, so the replay is paced
-# (REVIEWER_RATE decisions a second, default 20) and its totals live for the
+# (REVIEWER_RATE events a second, default 20) and its totals live for the
 # collector's metric_expiration (60m). Replaying twice counts twice.
 # R5_RECORDS_DIR overrides where the gate records are read (default: the
 # workspace root's .claude/).
@@ -1283,34 +1288,35 @@ cmd_reviewer() {
 
     rm -f "$summary"
     # Counters are cumulative and outlive a replay by the collector's
-    # metric_expiration (60m): wait for this replay's decisions on top of
-    # whatever an earlier one left.
+    # metric_expiration (60m): wait for this replay's decisions and
+    # outcomes on top of whatever an earlier one left.
+    local events_q="sum(nthlayer_decisions_total{$svc}) + (sum(nthlayer_outcomes_total{$svc}) or vector(0))"
     local before
-    before=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}') || before=0
+    before=$(reviewer_promql "$events_q" "-" | awk '{print int($2)}') || before=0
     before=${before:-0}
     info "Gate records: $records_dir"
     info "Replaying the reviewer's decisions at $rate a second ..."
     $RUN_REVIEWER python "$TEST_DIR/reviewer_adapter.py" \
         --records "$records_dir" --rate "$rate" --summary "$summary"
     local want
-    want=$(jq '[.decisions[]] | add // 0' "$summary")
-    success "emitted $want decisions ($(jq -c .skipped "$summary") skipped)"
+    want=$(jq '[.decisions[], .outcomes[]] | add // 0' "$summary")
+    success "emitted $(jq '[.decisions[]] | add // 0' "$summary") decisions and $(jq '[.outcomes[]] | add // 0' "$summary") outcomes ($(jq -c .skipped "$summary") skipped)"
 
     info "Waiting for the collector's counts to reach Prometheus ..."
     local seen=0 i
     for i in $(seq 1 60); do
         # A failed poll is retried, not fatal under set -e.
-        seen=$(reviewer_promql "sum(nthlayer_decisions_total{$svc})" "-" | awk '{print int($2)}') || seen=0
+        seen=$(reviewer_promql "$events_q" "-" | awk '{print int($2)}') || seen=0
         [[ "${seen:-0}" -ge $((before + want)) ]] && break
         sleep 2
     done
     if [[ "${seen:-0}" -lt $((before + want)) ]]; then
-        error "Prometheus counts $(( ${seen:-0} - before )) of this replay's $want decisions after 120s"
+        error "Prometheus counts $(( ${seen:-0} - before )) of this replay's $want events after 120s"
         exit 1
     fi
     success "Prometheus counts all $want"
     if [[ "$before" -gt 0 ]]; then
-        warn "the totals below include $before decisions from an earlier replay (they expire 60m after it)"
+        warn "the totals below include $before events from an earlier replay (they expire 60m after it)"
     fi
 
     echo ""
@@ -1323,20 +1329,26 @@ cmd_reviewer() {
         | sort | while read -r lens v; do info "  $(awk -v l="$lens" -v v="$v" 'BEGIN { printf "%-12s %6.1f%%", l, v * 100 }')"; done
 
     echo ""
-    local query
-    query=$(curl -sf "$CORE_URL/manifests" \
-        | jq -r '.[] | select(.name=="r5-gate") | .slos[] | select(.name=="outcomes") | .indicator_query')
-    if [[ -z "$query" ]]; then
-        error "core does not serve r5-gate's outcomes SLO (demo/specs/r5-gate.yaml)"
+    # The SLO's window as core serves it; the ratio nthlayer-common builds
+    # from it is the one measure evaluates for an outcomes judgment SLO.
+    local window
+    window=$(curl -sf "$CORE_URL/manifests" \
+        | jq -r '.[] | select(.name=="r5-gate") | .slos[] | select(.judgment_type=="outcomes") | .window')
+    if [[ -z "$window" || "$window" == "null" ]]; then
+        error "core does not serve r5-gate's outcomes judgment SLO (demo/specs/r5-gate.yaml)"
         exit 1
     fi
-    local sli
-    sli=$(reviewer_promql "$query" "-" | awk '{print $2}')
-    info "Known escape rate of clean gates (r5-gate SLO 'outcomes', target 95% clean):"
-    if [[ -z "$sli" ]]; then
-        info "  NO_DATA (no gate decisions yet)"
+    local query
+    query=$($RUN_REVIEWER python -c 'import sys
+from nthlayer_common.manifest.judgment_series import judgment_ratio_query
+print(judgment_ratio_query("outcomes", "r5-gate", sys.argv[1]))' "$window")
+    local ratio
+    ratio=$(reviewer_promql "$query" "-" | awk '{print $2}')
+    info "Clean gates that held up (r5-gate outcomes SLO over $window, target 95%):"
+    if [[ -z "$ratio" ]]; then
+        info "  NO_DATA (no resolved outcome yet: none is emitted before the first confirmed escape)"
     else
-        info "  SLI $(awk -v v="$sli" 'BEGIN { printf "%.1f", v * 100 }')% — escapes count once Rob marks them"
+        info "  SLI $(awk -v v="$ratio" 'BEGIN { printf "%.1f", (1 - v) * 100 }')% — incorrect outcomes are escapes Rob confirmed"
     fi
     success "Reviewer measured. measure evaluates the SLO each cycle (60 s)."
 }
