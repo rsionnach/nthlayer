@@ -123,7 +123,7 @@ nav:
     - Environment Management: commands/environments.md
     - SLO Management: commands/slo.md
     - Configuration: commands/config.md
-    - Architecture: architecture.md
+    - Architecture: https://rsionnach.github.io/nthlayer/architecture/
 
 extra:
   social:

@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How NthLayer is built · NthLayer architecture</title>
+<meta name="description" content="The architecture of NthLayer: the decision loop, the components, and interactive diagrams for every level of detail.">
+<style>
+/* Fonts are self-hosted copies of nthlayer.io's (SIL OFL 1.1, see fonts/LICENSE-OFL.txt). */
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 400 600; font-display: swap; src: url('fonts/ibm-plex-sans-latin-var.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('fonts/instrument-serif-latin-400.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400 500; font-display: swap; src: url('fonts/jetbrains-mono-latin-var.woff2') format('woff2'); }
+
+/* Palette and type match nthlayer.io, so the two read as one product. */
+:root {
+  color-scheme: dark;
+  --bg: #0B1120; --bg-band: #0F1628; --bg-sunk: #080E1A; --bg-raised: #101827;
+  --line: #1E2A3A; --line-strong: #2A3A4E;
+  --text: #F0F0F3; --text-lede: #D8DEE9; --text-body: #A8B0BD; --text-muted: #7D8BA1;
+  --frost: #88C0D0; --frost-2: #81A1C1; --frost-3: #5E81AC;
+  --held: #A3BE8C; --bad: #D0737C; --warn: #EBCB8B; --purple: #B48EAD;
+  --serif: 'Instrument Serif', Georgia, serif;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --gutter: clamp(16px, 5vw, 48px);
+  --wrap: 1120px;
+  --section-gap: clamp(64px, 8vw, 104px);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body {
+  background: var(--bg);
+  background-image: radial-gradient(ellipse 80% 50% at 70% -10%, rgba(94,129,172,0.14), transparent 60%);
+  color: var(--text-body);
+  font: 400 1.0625rem/1.65 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--frost); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+code { font-family: var(--mono); font-size: 0.86em; color: #C9D1DC; background: var(--bg-sunk); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 var(--gutter); }
+.label { font: 500 0.75rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
+
+/* Nav */
+nav.top { position: sticky; top: 0; z-index: 10; background: rgba(11,17,32,0.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+nav.top .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
+nav.top .brand { font: 400 1.35rem/1 var(--serif); color: var(--text); }
+nav.top .brand span { color: var(--text-muted); font: 500 0.75rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; margin-left: 10px; }
+nav.top .links { margin-left: auto; display: flex; gap: 20px; font-size: 0.9rem; flex-wrap: wrap; }
+nav.top .links a { color: var(--text-body); }
+nav.top .links a:hover { color: var(--text); }
+
+/* Hero */
+header.hero { padding: clamp(56px, 9vw, 112px) 0 48px; }
+header.hero h1 { font: 400 clamp(2.6rem, 6vw, 4.4rem)/1.04 var(--serif); color: var(--text); letter-spacing: -0.01em; margin: 18px 0 22px; max-width: 16ch; }
+header.hero .lede { font-size: 1.2rem; color: var(--text-lede); max-width: 62ch; }
+header.hero .aside { margin-top: 22px; font-size: 0.95rem; color: var(--text-muted); max-width: 62ch; }
+
+/* Depth picker */
+.depths { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 16px; margin-top: 48px; }
+.depth { display: block; min-width: 0; padding: 22px 22px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised); transition: border-color .2s var(--ease), transform .2s var(--ease); }
+.depth:hover { border-color: var(--line-strong); transform: translateY(-2px); text-decoration: none; }
+.depth .who { display: flex; justify-content: space-between; gap: 12px; }
+.depth .time { font: 500 0.75rem/1 var(--mono); color: var(--frost); }
+.depth h2 { font: 400 1.6rem/1.15 var(--serif); color: var(--text); margin: 14px 0 8px; }
+.depth p { font-size: 0.95rem; color: var(--text-body); }
+.depth.lead { background: linear-gradient(160deg, rgba(94,129,172,0.16), var(--bg-raised) 60%); border-color: var(--line-strong); }
+
+/* Sections */
+section { padding-top: var(--section-gap); }
+.sec-head { display: grid; grid-template-columns: 64px 1fr; gap: 0 16px; margin-bottom: 32px; }
+.sec-head .num { font: 500 0.8rem/2.6 var(--mono); color: var(--frost-3); }
+.sec-head h2 { font: 400 clamp(1.9rem, 3.6vw, 2.6rem)/1.1 var(--serif); color: var(--text); }
+.sec-head p { grid-column: 2; margin-top: 10px; max-width: 64ch; color: var(--text-body); }
+
+/* Loop */
+.loop { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; counter-reset: step; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg-band); }
+.step { position: relative; padding: 24px 20px 22px; border-right: 1px solid var(--line); min-width: 0; }
+.step:last-child { border-right: 0; }
+.step::before { counter-increment: step; content: "0" counter(step); font: 500 0.75rem/1 var(--mono); color: var(--frost-3); }
+.step h3 { font: 600 1.05rem/1.3 var(--sans); color: var(--text); margin: 12px 0 6px; }
+.step p { font-size: 0.92rem; }
+.step .who { margin-top: 14px; font: 500 0.75rem/1.4 var(--mono); color: var(--frost); overflow-wrap: anywhere; }
+.step:not(:last-child)::after { content: ""; position: absolute; right: -7px; top: 28px; width: 12px; height: 12px; border-top: 1px solid var(--line-strong); border-right: 1px solid var(--line-strong); background: var(--bg-band); transform: rotate(45deg); z-index: 1; }
+.loop-back { margin-top: 14px; font: 500 0.8rem/1.5 var(--mono); color: var(--text-muted); }
+.loop-back b { color: var(--held); font-weight: 500; }
+
+/* Parts */
+.parts { display: grid; grid-template-columns: 1fr 2.2fr; gap: 16px; }
+.lane { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: var(--bg-band); }
+.lane > .label { display: block; margin-bottom: 14px; }
+.runtime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.part { min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 16px; background: var(--bg-raised); }
+.part.core { border-color: rgba(136,192,208,0.45); background: linear-gradient(170deg, rgba(136,192,208,0.10), var(--bg-raised) 55%); }
+.part .tier { font: 500 0.7rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--frost-2); }
+.part h3 { font: 500 1rem/1.3 var(--mono); color: var(--text); margin: 8px 0 6px; overflow-wrap: anywhere; }
+.part p { font-size: 0.92rem; }
+.part .never { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line-strong); font-size: 0.85rem; color: var(--text-muted); }
+.part .never b { color: var(--warn); font-weight: 500; font-family: var(--mono); font-size: 0.75rem; letter-spacing: .08em; text-transform: uppercase; margin-right: 6px; }
+.foundation { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.foundation .part { background: var(--bg-sunk); }
+
+/* Map preview */
+.map { display: block; border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; background: #0d1422; position: relative; }
+.map img { display: block; width: 100%; height: auto; }
+.map .cta { position: absolute; right: 16px; bottom: 16px; background: var(--frost); color: var(--bg); font: 600 0.9rem/1 var(--sans); padding: 12px 16px; border-radius: 8px; }
+.map:hover .cta { background: var(--text); text-decoration: none; }
+.map-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.map-notes div { min-width: 0; font-size: 0.92rem; padding-left: 14px; border-left: 2px solid var(--line-strong); }
+.map-notes b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+
+/* Deep dives */
+.dives { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.dive { display: block; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 18px; background: var(--bg-raised); }
+a.dive:hover { border-color: var(--line-strong); text-decoration: none; }
+.dive .kind { font: 500 0.7rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--purple); }
+.dive h3 { font: 600 1rem/1.35 var(--sans); color: var(--text); margin: 10px 0 6px; }
+.dive p { font-size: 0.9rem; }
+
+/* Table */
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th { text-align: left; font: 500 0.72rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); padding: 14px 16px; background: var(--bg-band); border-bottom: 1px solid var(--line); }
+td { padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: rgba(255,255,255,0.015); }
+td:first-child { font-family: var(--mono); font-size: 0.85rem; color: var(--text); white-space: nowrap; }
+td small { display: block; color: var(--text-muted); font-size: 0.82rem; }
+
+/* Glossary */
+dl.gloss { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; }
+dl.gloss div { padding: 16px 0; border-top: 1px solid var(--line); min-width: 0; }
+dl.gloss dt { font: 500 0.95rem/1.3 var(--mono); color: var(--text); margin-bottom: 4px; }
+dl.gloss dd { font-size: 0.93rem; }
+
+footer { margin-top: var(--section-gap); padding: 32px 0 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--text-muted); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; }
+
+/* Entrance */
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise .7s var(--ease) both; }
+  .rise.d1 { animation-delay: .06s } .rise.d2 { animation-delay: .12s } .rise.d3 { animation-delay: .18s }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+}
+
+@media (max-width: 900px) {
+  .depths, .parts, .map-notes { grid-template-columns: 1fr; }
+  .loop { grid-template-columns: 1fr; }
+  .step { border-right: 0; border-bottom: 1px solid var(--line); }
+  .step:last-child { border-bottom: 0; }
+  .step:not(:last-child)::after { display: none; }
+  dl.gloss { grid-template-columns: 1fr; }
+  .sec-head { grid-template-columns: 1fr; }
+  .sec-head p { grid-column: 1; }
+}
+@media (max-width: 560px) { .runtime, .foundation { grid-template-columns: 1fr; } nav.top .links a.hide-sm { display: none; } nav.top .brand span { display: none; } nav.top .links { gap: 14px; font-size: 0.85rem; flex-wrap: nowrap; } }
+</style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="https://nthlayer.io">NthLayer<span>Architecture</span></a>
+    <div class="links">
+      <a href="#loop" class="hide-sm">The loop</a>
+      <a href="#parts" class="hide-sm">Parts</a>
+      <a href="system-map.html">System map</a>
+      <a href="#dives" class="hide-sm">Deep dives</a>
+      <a href="../">Docs</a>
+      <a href="https://github.com/rsionnach/nthlayer">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="label rise">Architecture</div>
+    <h1 class="rise d1">How NthLayer is built.</h1>
+    <p class="lede rise d2">Agents, rules and people make calls that no test can check. NthLayer records each one, waits for the outcome, and turns how often they hold up into SLOs and alerts in the Prometheus and Grafana you already run. This page shows the machinery behind that.</p>
+    <p class="aside rise d3">New to NthLayer? The <a href="https://nthlayer.io">overview at nthlayer.io</a> explains why it exists, and its <a href="https://nthlayer.io/#status">status table</a> is the source of truth for how mature each part is. This page does not repeat either.</p>
+
+    <div class="depths">
+      <a class="depth lead rise d1" href="#loop">
+        <div class="who"><span class="label">Leadership</span><span class="time">2 min</span></div>
+        <h2>The loop and its four parts</h2>
+        <p>What happens to a decision from the moment it is made, and the hard lines each part never crosses.</p>
+      </a>
+      <a class="depth rise d2" href="system-map.html">
+        <div class="who"><span class="label">Architects</span><span class="time">10 min</span></div>
+        <h2>The interactive system map</h2>
+        <p>Every component and connection, with guided views and a plain-English explanation on each box.</p>
+      </a>
+      <a class="depth rise d3" href="#dives">
+        <div class="who"><span class="label">Engineers</span><span class="time">deep dives</span></div>
+        <h2>How each part behaves</h2>
+        <p>Focused diagrams for the compiler, the workers, the verdict lifecycle and the override path.</p>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="loop">
+  <div class="sec-head">
+    <div class="num">01</div>
+    <h2>The loop</h2>
+    <p>NthLayer sits beside your decision-makers, not inside them. They keep deciding exactly as before; NthLayer keeps score.</p>
+  </div>
+  <div class="loop">
+    <div class="step">
+      <h3>Declare</h3>
+      <p>Each service gets one OpenSRM manifest: its SLOs, and judgment SLOs for the decisions made about it.</p>
+      <div class="who">OpenSRM manifest</div>
+    </div>
+    <div class="step">
+      <h3>Compile</h3>
+      <p>The compiler turns the manifest into recording rules, alerts and dashboards for the stack you already run.</p>
+      <div class="who">nthlayer-generate</div>
+    </div>
+    <div class="step">
+      <h3>Record</h3>
+      <p>Every decision is posted as a verdict, an immutable record of who decided what, and how confident they were.</p>
+      <div class="who">nthlayer-core</div>
+    </div>
+    <div class="step">
+      <h3>Learn the outcome</h3>
+      <p>A human override, a confirmed fix or a timeout settles each verdict. The original is never edited.</p>
+      <div class="who">override adapter · bench · learn</div>
+    </div>
+    <div class="step">
+      <h3>Measure</h3>
+      <p>How often decisions hold up becomes a judgment SLO. A breach raises an alert and opens an incident.</p>
+      <div class="who">measure · correlate · respond</div>
+    </div>
+  </div>
+  <p class="loop-back">↻ <b>and back:</b> respond's proposals are decisions too, so they are recorded, settled and measured by the same loop.</p>
+</section>
+
+<section id="parts">
+  <div class="sec-head">
+    <div class="num">02</div>
+    <h2>Four parts, one record</h2>
+    <p>A compiler that runs in CI, and a runtime of three tiers plus one sidecar. Each part has a line it never crosses; those lines are what make the record trustworthy.</p>
+  </div>
+  <div class="parts">
+    <div class="lane">
+      <span class="label">Build time</span>
+      <div class="part">
+        <div class="tier">Compiler</div>
+        <h3>nthlayer-generate</h3>
+        <p>A CLI that turns manifests into Prometheus rules, Grafana dashboards, Alertmanager routes and PagerDuty setup. Start here: it needs nothing deployed.</p>
+        <div class="never"><b>Never</b>keeps state or runs as a service.</div>
+      </div>
+    </div>
+    <div class="lane">
+      <span class="label">Runtime</span>
+      <div class="runtime">
+        <div class="part core">
+          <div class="tier">Tier 1 · record</div>
+          <h3>nthlayer-core</h3>
+          <p>The HTTP API and the only process that opens the verdict store (SQLite). Verdicts, assessments and cases all pass through it.</p>
+          <div class="never"><b>Never</b>calls a model, or edits a verdict once written.</div>
+        </div>
+        <div class="part">
+          <div class="tier">Tier 2 · think</div>
+          <h3>nthlayer-workers</h3>
+          <p>One process, five modules on timers: observe, measure, correlate, respond and learn. They read and write only through core.</p>
+          <div class="never"><b>Never</b>touches the store directly, or acts without approval by default.</div>
+        </div>
+        <div class="part">
+          <div class="tier">Tier 3 · decide</div>
+          <h3>nthlayer-bench</h3>
+          <p>The operator's terminal UI: the case queue, the situation board, and approve or reject on what respond proposed.</p>
+          <div class="never"><b>Never</b>bypasses core: a rejection is recorded as an override.</div>
+        </div>
+        <div class="part">
+          <div class="tier">Sidecar · outcomes</div>
+          <h3>override adapter</h3>
+          <p>Takes human overrides from any tool that can send a webhook, masks private fields once, and binds each override to its verdict.</p>
+          <div class="never"><b>Never</b>stores overrides itself; core keeps the record.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="foundation">
+    <div class="part">
+      <div class="tier">Shared by every part</div>
+      <h3>nthlayer-common</h3>
+      <p>The library underneath: data models, the manifest parser, the core API client and the LLM wrapper.</p>
+    </div>
+    <div class="part">
+      <div class="tier">The format</div>
+      <h3>OpenSRM</h3>
+      <p>The open specification the manifests follow. NthLayer implements the v2 draft; <code>nthlayer migrate-manifest</code> upgrades v1.</p>
+    </div>
+  </div>
+</section>
+
+<section id="map">
+  <div class="sec-head">
+    <div class="num">03</div>
+    <h2>The system map</h2>
+    <p>Every component and connection on one canvas. Open it for guided views (the decision loop, build time, how a judgment SLO is measured, the operator's view) and an Explain button on each box.</p>
+  </div>
+  <a class="map" href="system-map.html">
+    <img src="system-map-dark.svg" alt="NthLayer system map: decision-makers post verdicts to nthlayer-core, which alone writes the SQLite verdict store; workers read and write through core and query Prometheus; the override adapter binds human overrides to verdicts and emits reversal events; generate compiles manifests into Prometheus rules and Grafana dashboards." loading="lazy">
+    <span class="cta">Open the interactive map →</span>
+  </a>
+  <div class="map-notes">
+    <div><b>Thick green arrows</b>are the path every decision takes: in through core, into the store.</div>
+    <div><b>Dashed arrows</b>are events and optional calls: decision and reversal events, and LLM calls.</div>
+    <div><b>Shaded regions</b>separate what NthLayer runs from what you already run.</div>
+  </div>
+</section>
+
+<section id="dives">
+  <div class="sec-head">
+    <div class="num">04</div>
+    <h2>Deep dives</h2>
+    <p>One question per diagram, each built from the source code and linked from the system map.</p>
+  </div>
+  <div class="dives">
+    <a class="dive" href="manifest-to-outputs.html"><div class="kind">Dataflow</div><h3>From manifest to monitoring</h3><p>What generate reads, how it decides what to build, and where each file lands.</p></a>
+    <a class="dive" href="inside-workers.html"><div class="kind">Architecture</div><h3>Inside nthlayer-workers</h3><p>The five modules, their timers, and what each one reads and writes.</p></a>
+    <a class="dive" href="verdict-lifecycle.html"><div class="kind">Lifecycle</div><h3>The life of a verdict</h3><p>Pending to confirmed, overridden or expired, and the records that settle it.</p></a>
+    <a class="dive" href="breach-to-incident.html"><div class="kind">Sequence</div><h3>From breach to incident</h3><p>A judgment SLO breaches; correlate, respond and an operator in bench take it from there.</p></a>
+  </div>
+</section>
+
+<section id="repos">
+  <div class="sec-head">
+    <div class="num">05</div>
+    <h2>Repositories and packages</h2>
+    <p>Each part is its own repository and PyPI package. <code>pip install nthlayer</code> installs generate, core, workers and bench; the override adapter installs separately.</p>
+  </div>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Package</th><th>Role</th><th>Runs as</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-generate">nthlayer-generate</a></td><td>Compiler from manifest to monitoring config<small>Commands: <code>nthlayer init</code>, <code>plan</code>, <code>apply</code>, <code>validate</code>, <code>migrate-manifest</code></small></td><td>CLI, in CI or locally</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-core">nthlayer-core</a></td><td>HTTP API and verdict store<small><code>nthlayer-core serve</code>, port 8000; container image in the repo</small></td><td>Long-running server</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-workers">nthlayer-workers</a></td><td>observe, measure, correlate, respond, learn<small><code>nthlayer-workers serve</code>; also <code>nthlayer-workers gate</code> for deploy gates</small></td><td>Long-running process</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-bench">nthlayer-bench</a></td><td>Operator terminal UI<small><code>nthlayer-bench</code>, against a running core</small></td><td>Interactive TUI</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-override-adapter">nthlayer-override-adapter</a></td><td>Override ingestion: HTTP, batch and webhooks</td><td>Sidecar HTTP service</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/nthlayer-common">nthlayer-common</a></td><td>Shared models, parser, API client, LLM wrapper</td><td>Library</td></tr>
+        <tr><td><a href="https://github.com/rsionnach/opensrm">opensrm</a></td><td>The OpenSRM specification</td><td>Spec, no code</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="glossary">
+  <div class="sec-head">
+    <div class="num">06</div>
+    <h2>Words used here</h2>
+  </div>
+  <dl class="gloss">
+    <div><dt>Manifest</dt><dd>One OpenSRM YAML file per service, declaring what it promises. The single input to both the compiler and the runtime.</dd></div>
+    <div><dt>Verdict</dt><dd>An immutable record of one decision: who made it, what they decided, and how confident they were. Its outcome starts as pending.</dd></div>
+    <div><dt>Outcome</dt><dd>How a verdict settled: confirmed, overridden, partial, superseded or expired. Recorded as a new linked record, never by editing the verdict.</dd></div>
+    <div><dt>Override</dt><dd>A human reversing a decision. It settles the verdict as overridden and counts against the decision-maker's judgment SLO.</dd></div>
+    <div><dt>Judgment SLO</dt><dd>An SLO on decision quality, such as "reversal rate under 5% over 7 days", measured in Prometheus like any other SLO.</dd></div>
+    <div><dt>Assessment</dt><dd>A worker's periodic reading of the world: SLO status, a judgment SLO evaluation, a correlation snapshot.</dd></div>
+    <div><dt>Case</dt><dd>An incident respond has opened for a human: the situation, the proposed actions and who holds it.</dd></div>
+    <div><dt>Quality breach</dt><dd>A verdict measure writes when a judgment SLO is breached. It can open an incident on its own.</dd></div>
+  </dl>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Diagrams are built from the source of each repository, December 2026.</span>
+    <span><a href="https://nthlayer.io">nthlayer.io</a> · <a href="../">Documentation</a> · <a href="https://github.com/rsionnach/nthlayer">GitHub</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
