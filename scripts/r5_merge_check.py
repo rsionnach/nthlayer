@@ -34,7 +34,7 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    commit subjects. Exempt, and allowed without a record:
    - doc-only: every changed file is a doc (``is_doc``): it ends ``.md``,
      ``.rst`` or ``.txt``, or it is a static asset (``.html``, ``.svg``,
-     ``.png``, ``.jpg``, ``.webp``, ``.woff2``) under ``docs-site/``, the
+     ``.png``, ``.jpg``, ``.gif``, ``.webp``, ``.woff2``) under ``docs-site/``, the
      MkDocs ``docs_dir`` published verbatim to GitHub Pages (opensrm-73q8).
      Doc-only PRs skip R5 and merge on green CI. Every renamed file's
      previous path must be a doc too (``gh api .../pulls/<n>/files``); a PR
@@ -105,7 +105,7 @@ DOC_SUFFIXES = (".md", ".rst", ".txt")
 # template a test reads) can be code, and mkdocs.yml changes the build
 # (opensrm-73q8).
 DOCS_SITE_DIR = "docs-site/"
-DOCS_SITE_ASSET_SUFFIXES = (".html", ".svg", ".png", ".jpg", ".webp", ".woff2")
+DOCS_SITE_ASSET_SUFFIXES = (".html", ".svg", ".png", ".jpg", ".gif", ".webp", ".woff2")
 EXEMPT_BRANCHES = ("release-please--", "dependabot/")
 # The words a parse failure must still see to refuse: gh, pr, merge in a row,
 # each possibly quoted ("gh" pr merge runs as gh pr merge does).
@@ -428,7 +428,8 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
     beads = beads_in(facts["subjects"])
     if not beads:
         raise Refused(f"{repo}#{number}: no opensrm-<id> in any commit subject, so no gate "
-                      "record to check (a doc-only PR changes only .md/.rst/.txt files)")
+                      "record to check (a doc-only PR changes only .md/.rst/.txt files, "
+                      "or static assets under docs-site/)")
     try:
         tree = head_tree(repo, facts["head"])
     except GhError as exc:

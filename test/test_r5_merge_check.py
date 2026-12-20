@@ -637,7 +637,7 @@ def test_the_docs_site_prefix_is_case_sensitive(tmp_path, stub, path):
 
 
 @pytest.mark.parametrize("files", [HUB, ("docs-site/img/a.png", "docs-site/img/b.JPG",
-                                         "docs-site/img/c.webp")],
+                                         "docs-site/img/c.webp", "docs-site/img/d.gif")],
                          ids=["architecture-hub", "images"])
 def test_static_assets_under_docs_site_are_doc_only(tmp_path, stub, files):
     stub["view"] = view(files=files, subjects=("no bead here",))
