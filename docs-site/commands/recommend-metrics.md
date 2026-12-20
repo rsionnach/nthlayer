@@ -1,206 +1,164 @@
 # nthlayer recommend-metrics
 
-Generate metric recommendations based on service type and runtime, following OpenTelemetry Semantic Conventions.
+`nthlayer recommend-metrics` (nthlayer-generate) lists the metrics a service of its type should expose, named by the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/). With `--check` it asks Prometheus which of them the service already exports and exits non-zero when some are missing.
 
-## Synopsis
+The list comes from a template chosen by `spec.service.type`. It does not read `spec.instrumentation.required_metrics`: the metrics a manifest declares there are not compared or reported. For the declared metrics, see [validate-slo](validate-slo.md) and [Shift-left validation](../concepts/shift-left.md).
 
-```bash
-nthlayer recommend-metrics <service-file> [options]
+## Templates
+
+`api`, `worker`, `gateway`, `grpc`, `cache`, `queue-consumer` and `database-client`, plus aliases (`http`, `web`, `rest`, `job`, `consumer`, `queue`, `db`, `proxy` and others). Any other type, including `ai-gate` and `stream`, gets the `api` template (opensrm-8sa6). See [Technology templates](../integrations/technologies.md).
+
+Templates can also add runtime metrics for the service's language, but the v2 parser never sets a language, so `runtime` is always `null` and `runtime_metrics` always empty for a v2 manifest.
+
+## Usage
+
+```console
+$ nthlayer recommend-metrics --help
+usage: nthlayer recommend-metrics [-h] [--prometheus-url PROMETHEUS_URL]
+                                  [--format {table,json,yaml}]
+                                  [--level {required,recommended,all}]
+                                  [--check] [--show-code] [--env ENVIRONMENT]
+                                  [--selector-label SELECTOR_LABEL]
+                                  service_file
+
+Recommend metrics following OpenTelemetry Semantic Conventions
+
+positional arguments:
+  service_file          Path to service YAML file
+
+options:
+  -h, --help            show this help message and exit
+  --prometheus-url, -p PROMETHEUS_URL
+                        Prometheus URL for metric discovery
+  --format {table,json,yaml}
+                        Output format (default: table)
+  --level {required,recommended,all}
+                        Which metrics to show (default: all)
+  --check               Check against live Prometheus
+  --show-code           Show instrumentation code snippets
+  --env, -e ENVIRONMENT
+                        Environment for variable substitution
+  --selector-label SELECTOR_LABEL
+                        Prometheus label for service selection (default:
+                        service)
 ```
 
-## Description
-
-The `recommend-metrics` command analyzes your service specification and recommends metrics based on:
-
-- **Service type** (api, grpc, worker, queue-consumer, database-client, gateway, cache)
-- **Runtime** (Python, JVM, Go, Node.js)
-- **OpenTelemetry Semantic Conventions** for standardized metric names
-
-This helps teams instrument services consistently and ensures critical metrics are captured for SLO monitoring.
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| 0 | All required metrics found (with `--check`) or recommendations generated |
-| 1 | Some required metrics missing (with `--check`) |
-
-## Options
-
-| Option | Description |
-|--------|-------------|
-| `--prometheus-url, -p URL` | Prometheus URL for metric discovery |
-| `--format FORMAT` | Output format: `table` (default), `json`, `yaml` |
-| `--level LEVEL` | Metrics to show: `required`, `recommended`, `all` (default) |
-| `--check` | Validate metrics exist in live Prometheus |
-| `--show-code` | Show instrumentation code snippets |
-| `--env, -e ENV` | Environment for variable substitution |
-| `--selector-label LABEL` | Prometheus label for service selection (default: `service`) |
+- `--check` needs a Prometheus URL, from `--prometheus-url` or `NTHLAYER_PROMETHEUS_URL`. Without one it exits 2. It looks for series whose `--selector-label` (default `service`) equals `metadata.name`.
+- `--show-code` prints snippets only for metrics marked missing, which needs `--check`. Without `--check` it prints "All checked metrics are present!", which means nothing was checked.
+- `--env` is recorded for a v2 manifest and changes nothing.
 
 ## Examples
 
-### Basic Recommendations
+Recommendations for `checkout-api.yaml` (type `api`):
 
-```bash
-nthlayer recommend-metrics services/payment-api.yaml
+```console
+$ nthlayer recommend-metrics checkout-api.yaml
+...
+Service: checkout-api
+Type: api
+Tier: critical
+
+Standard: OpenTelemetry Semantic Conventions
+
+REQUIRED (SLO-critical)
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┓
+┃ Metric                       ┃ Type      ┃ Unit    ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━┩
+│ http.server.request.duration │ histogram │ seconds │
+└──────────────────────────────┴───────────┴─────────┘
+
+RECOMMENDED
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
+┃ Metric                      ┃ Type           ┃ Unit      ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━┩
+│ http.server.active_requests │ updown_counter │ {request} │
+│ http.server.request.size    │ histogram      │ bytes     │
+│ http.server.response.size   │ histogram      │ bytes     │
+└─────────────────────────────┴────────────────┴───────────┘
+
+SUMMARY
+  Required:    1 metrics
+  Recommended: 3 metrics
+
+Run with --check to validate against live Prometheus
 ```
 
-Output:
-```
-Metric Recommendations: payment-api (api)
-
-Required Metrics (4):
-  http_server_request_duration_seconds    histogram   Request latency
-  http_server_requests_total              counter     Total requests
-  http_server_active_requests             gauge       Active requests
-  http_server_request_body_size_bytes     histogram   Request body size
-
-Recommended Metrics (3):
-  http_server_response_body_size_bytes    histogram   Response body size
-  process_cpu_seconds_total               counter     CPU usage
-  process_resident_memory_bytes           gauge       Memory usage
-
-Runtime Metrics (Python):
-  python_gc_collections_total             counter     GC collections
-  python_gc_objects_collected_total       counter     Objects collected
-```
-
-### Check Against Live Prometheus
-
-```bash
-nthlayer recommend-metrics services/api.yaml \
-  --prometheus-url http://prometheus:9090 \
-  --check
-```
-
-Output:
-```
-Metric Validation: payment-api
-
-Required Metrics:
-  http_server_request_duration_seconds    Found
-  http_server_requests_total              Found
-  http_server_active_requests             MISSING
-  http_server_request_body_size_bytes     Found (alias: http_request_size_bytes)
-
-Status: 3/4 required metrics found
-
-Recommendation: Add instrumentation for http_server_active_requests.
-Use --show-code for implementation examples.
-```
-
-### Show Instrumentation Code
-
-```bash
-nthlayer recommend-metrics services/api.yaml --show-code
-```
-
-Output includes language-specific instrumentation snippets:
-
-```python
-# Python (prometheus_client)
-from prometheus_client import Counter, Histogram, Gauge
-
-REQUEST_LATENCY = Histogram(
-    'http_server_request_duration_seconds',
-    'Request latency in seconds',
-    ['method', 'path', 'status']
-)
-
-REQUEST_COUNT = Counter(
-    'http_server_requests_total',
-    'Total HTTP requests',
-    ['method', 'path', 'status']
-)
-```
-
-### JSON Output
-
-```bash
-nthlayer recommend-metrics services/api.yaml --format json
-```
+`--format json` gives a flat object: `service`, `service_type`, `tier`, `runtime`, `required`, `recommended`, `runtime_metrics` and `summary`.
 
 ```json
 {
-  "service": "payment-api",
+  "service": "checkout-api",
   "service_type": "api",
-  "runtime": "python",
-  "metrics": {
-    "required": [
-      {
-        "name": "http_server_request_duration_seconds",
-        "type": "histogram",
-        "description": "Request latency",
-        "otel_convention": "http.server.request.duration"
-      }
-    ],
-    "recommended": [...],
-    "runtime": [...]
+  "tier": "critical",
+  "runtime": null,
+  "required": [
+    {
+      "name": "http.server.request.duration",
+      "type": "histogram",
+      "unit": "seconds",
+      "description": "Duration of HTTP server requests",
+      "status": "unknown",
+      "found_as": null,
+      "match_confidence": 0.0,
+      "slo_usage": [
+        "latency",
+        "availability"
+      ],
+      "requirement_level": "required"
+    }
+  ],
+  "recommended": [
+    ...
+  ],
+  "runtime_metrics": [],
+  "summary": {
+    "required_coverage": 0.0,
+    "recommended_coverage": 0.0,
+    "slo_ready": false
   }
 }
 ```
 
-## Service Type Templates
+The JSON is not alone on stdout: the "Metric Recommendations" banner and the service lines are printed before it. Strip everything before the first `{` before you parse it.
 
-| Type | Description | Key Metrics |
-|------|-------------|-------------|
-| `api` | HTTP/REST APIs | Request duration, count, errors |
-| `grpc` | gRPC services | RPC duration, count, codes |
-| `worker` | Background workers | Job duration, count, queue depth |
-| `queue-consumer` | Message consumers | Message latency, throughput, lag |
-| `database-client` | Database clients | Query duration, connections, errors |
-| `gateway` | API gateways | Upstream latency, routing metrics |
-| `cache` | Cache services | Hit ratio, latency, evictions |
+A check against a Prometheus that cannot be reached:
 
-## Metric Aliases
-
-The command recognizes 50+ common metric name variations:
-
-| Semantic Convention | Common Aliases |
-|--------------------|----------------|
-| `http_server_request_duration_seconds` | `http_request_duration_seconds`, `request_latency_seconds` |
-| `http_server_requests_total` | `http_requests_total`, `requests_total` |
-| `process_cpu_seconds_total` | `cpu_seconds_total`, `node_cpu_seconds_total` |
-
-## CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-jobs:
-  validate-metrics:
-    steps:
-      - name: Check Required Metrics
-        run: |
-          nthlayer recommend-metrics services/api.yaml \
-            --prometheus-url ${{ secrets.PROMETHEUS_URL }} \
-            --check \
-            --level required
+```console
+$ nthlayer recommend-metrics checkout-api.yaml --check -p http://127.0.0.1:9
+...
+ℹ Discovering metrics from http://127.0.0.1:9...
+... [error    ] Error querying Prometheus series: [Errno 111] Connection refused
+ℹ Discovered 0 metrics
+...
+SUMMARY
+  Required:    0/1 (0%) Missing metrics
+  Recommended: 0/3 (0%)
+$ echo $?
+2
 ```
 
-### Pre-deploy Validation
+A connection error counts as zero metrics found, so it reads as "everything missing" and exits 2, the same as a service that exports nothing.
 
-```bash
-# Fail if required metrics are missing
-nthlayer recommend-metrics services/api.yaml \
-  --prometheus-url http://prometheus:9090 \
-  --check \
-  --level required
+## Exit codes
 
-if [ $? -ne 0 ]; then
-  echo "Missing required metrics - deploy blocked"
-  exit 1
-fi
-```
+| Code | Meaning |
+|---|---|
+| 0 | No `--check`, or every required and recommended metric was found |
+| 1 | `--check`: every required metric found, some recommended ones missing |
+| 2 | `--check`: a required metric missing (or Prometheus unreachable); `--check` without a URL; or the manifest failed to load |
 
-## Environment Variables
+## Limits
 
-| Variable | Description |
-|----------|-------------|
-| `NTHLAYER_PROMETHEUS_URL` | Default Prometheus URL |
+- The recommendations come from the service type only, not from the manifest's declared instrumentation.
+- No runtime metrics for v2 manifests.
+- `--format json` output needs the banner stripped before parsing (opensrm-pjs8).
+- An unreachable Prometheus is indistinguishable from missing metrics.
 
-## See Also
+## Sources
 
-- [nthlayer verify](../runtime/workers.md) - Contract verification
-- [Technology Templates](../integrations/technologies.md) - Template reference
-- [Service Specs](../concepts/service-specs.md) - Service YAML schema
+- nthlayer-generate: `src/nthlayer_generate/cli/recommend_metrics.py:29-126` (flow, `NTHLAYER_PROMETHEUS_URL` at `:91`, exit codes at `:120-126`), `:239-245` (`--show-code`), `:324-331` (JSON via the console), `:334-397` (flags)
+- nthlayer-generate: `src/nthlayer_generate/metrics/recommender.py:65-68` (fallback to `api`)
+- nthlayer-generate: `src/nthlayer_generate/metrics/templates/registry.py:22-43`
+- nthlayer-generate: `src/nthlayer_generate/metrics/models.py:112-127` (JSON shape)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py` (sets no `language`); `manifest/parser/loader.py:139-143` (environment applies to legacy only)
+- Real output: `nthlayer recommend-metrics` 5.0.14 against `docs-site/examples/`

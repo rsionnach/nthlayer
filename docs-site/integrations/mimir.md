@@ -1,182 +1,67 @@
-# Mimir/Cortex Integration
+# Mimir and Cortex
 
-Push alert rules directly to Grafana Mimir or Cortex via the Ruler API.
+`nthlayer apply --push-ruler` is meant to push generated alert rules to a Grafana Mimir or Cortex ruler. **In nthlayer-generate 5.0.14 it does not work against either** (opensrm-z3lx). Load the rule files yourself, as below, until it is fixed.
 
-## Overview
+## What goes wrong
 
-NthLayer can push generated alert rules directly to Mimir or Cortex, eliminating the need for manual file deployment. This is ideal for GitOps workflows where you want to:
+Tried against Mimir 2.14.0 and Cortex 1.18.1, with `MIMIR_RULER_URL` pointed at each:
 
-1. Generate alerts from `service.yaml`
-2. Push directly to Mimir/Cortex Ruler API
-3. Rules become active immediately
+- **Mimir:** generate POSTs to `/api/v1/rules/<namespace>`, which Mimir does not serve, and gets `404 Not Found`. Mimir's ruler API is under `/prometheus/config/v1/rules/<namespace>`.
+- **Both:** generate sends the whole `alerts.yaml` (a `groups:` file) in one request. The ruler API takes one rule group per request. Sent to Mimir's real path, or to Cortex's `/api/v1/rules/<namespace>`, the file is refused: `invalid rules configuration: rule group name must not be empty` (Mimir), `invalid rules config: rule group name must not be empty` (Cortex).
 
-## Setup
+The Cortex run, for [`checkout-api`](../examples/checkout-api.yaml):
 
-### Environment Variables
-
-```bash
-# Required: Mimir Ruler API URL
-export MIMIR_RULER_URL=https://your-mimir:8080
-
-# Optional: Multi-tenant setups
-export MIMIR_TENANT_ID=your-tenant
-
-# Optional: Authentication
-export MIMIR_API_KEY=your-api-key          # Bearer token
-# OR
-export MIMIR_USERNAME=your-username        # Basic auth
-export MIMIR_PASSWORD=your-password
 ```
-
-## Usage
-
-### Push Alerts to Mimir
-
-```bash
-nthlayer apply service.yaml --push-ruler
-```
-
-Output:
-```
-Applied 4 resources in 0.3s → generated/payment-api/
+$ MIMIR_RULER_URL=http://localhost:19010 MIMIR_TENANT_ID=team-checkout \
+    nthlayer apply checkout-api.yaml --output-dir generated/checkout-api --push-ruler
+...
+Applied 21 resources in 0.0s → generated/checkout-api/
 
 Pushing alerts to Mimir Ruler...
-  URL: https://mimir:8080
-  Tenant: my-tenant
-  ✓ Pushed 2 rule group(s) to namespace 'payment-api'
+  URL: http://localhost:19010
+  Tenant: team-checkout
+  ✗ Mimir error: Mimir push failed for http://localhost:19010: Client error '400
+Bad Request' for url 'http://localhost:19010/api/v1/rules/checkout-api'
+...
 ```
 
-### Combined with Grafana Push
+The exit code is `1`, so a pipeline does notice. Two more things to know before relying on the flag once it is fixed:
 
-```bash
-# Push dashboards to Grafana AND alerts to Mimir
-nthlayer apply service.yaml --push --push-ruler
-```
+- It pushes only `alerts.yaml`. The recording rules, which the alerts and the rest of NthLayer read (see [Prometheus](prometheus.md)), and the Sloth burn-rate rules are not pushed.
+- If `MIMIR_RULER_URL` is not set, it prints `⚠ MIMIR_RULER_URL not set - skipping Mimir push` and exits `0`.
 
-## API Details
+## Loading the rules yourself
 
-NthLayer uses the Mimir Ruler API:
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/rules/{namespace}` | POST | Create/update rule groups |
-| `/api/v1/rules/{namespace}` | DELETE | Delete all rules in namespace |
-| `/api/v1/rules/{namespace}/{groupName}` | DELETE | Delete specific group |
-| `/api/v1/rules` | GET | List all rules |
-
-The namespace is set to the service name from `service.yaml`.
-
-## Tekton Pipeline Example
-
-```yaml
-apiVersion: tekton.dev/v1
-kind: Task
-metadata:
-  name: nthlayer-apply
-spec:
-  params:
-    - name: service-file
-      type: string
-  steps:
-    - name: generate-and-push
-      image: python:3.11-slim
-      env:
-        - name: MIMIR_RULER_URL
-          valueFrom:
-            secretKeyRef:
-              name: mimir-credentials
-              key: url
-        - name: MIMIR_TENANT_ID
-          valueFrom:
-            secretKeyRef:
-              name: mimir-credentials
-              key: tenant-id
-        - name: MIMIR_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: mimir-credentials
-              key: api-key
-      script: |
-        pip install nthlayer
-        nthlayer apply $(params.service-file) --push-ruler --lint
-```
-
-## GitHub Actions Example
-
-```yaml
-jobs:
-  deploy-alerts:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install NthLayer
-        run: pip install nthlayer
-
-      - name: Generate and Push Alerts
-        env:
-          MIMIR_RULER_URL: ${{ secrets.MIMIR_RULER_URL }}
-          MIMIR_TENANT_ID: ${{ secrets.MIMIR_TENANT_ID }}
-          MIMIR_API_KEY: ${{ secrets.MIMIR_API_KEY }}
-        run: |
-          nthlayer apply service.yaml --push-ruler --lint
-```
-
-## Multi-Tenant Setup
-
-For Mimir multi-tenant deployments, set the `MIMIR_TENANT_ID`:
-
-```bash
-export MIMIR_TENANT_ID=team-payments
-nthlayer apply payment-api.yaml --push-ruler
-```
-
-This sets the `X-Scope-OrgID` header on all API requests.
-
-## Cortex Compatibility
-
-The Ruler API is compatible with both Grafana Mimir and Cortex. The same configuration works for either:
+Each group in a generated rule file can be posted on its own. One group from checkout-api's `alerts.yaml`, extracted to `checkout-api-slo.yaml` (it starts `name: checkout-api-slo` and `rules:`), was accepted by both:
 
 ```bash
 # Mimir
-export MIMIR_RULER_URL=https://mimir.example.com:8080
-
+curl -X POST -H 'X-Scope-OrgID: team-checkout' -H 'Content-Type: application/yaml' \
+  --data-binary @checkout-api-slo.yaml \
+  http://mimir:9009/prometheus/config/v1/rules/checkout-api
 # Cortex
-export MIMIR_RULER_URL=https://cortex.example.com:9009
+curl -X POST -H 'X-Scope-OrgID: team-checkout' -H 'Content-Type: application/yaml' \
+  --data-binary @checkout-api-slo.yaml \
+  http://cortex:9009/api/v1/rules/checkout-api
 ```
 
-## Troubleshooting
+Both answered `202` with `"status":"success"`. Do the same for each group in `recording-rules.yaml` and in Sloth's output.
 
-### Connection Refused
+## The flag's settings
 
-```
-✗ Mimir error: Failed to connect to Mimir at https://mimir:8080/api/v1/rules/payment-api
-```
+For reference, `--push-ruler` reads these environment variables:
 
-- Verify `MIMIR_RULER_URL` is correct
-- Check network connectivity
-- Ensure Ruler component is enabled in Mimir
+| Variable | Use |
+|---|---|
+| `MIMIR_RULER_URL` | Ruler base URL. Required, or the push is skipped. |
+| `MIMIR_TENANT_ID` | Sent as the `X-Scope-OrgID` header. |
+| `MIMIR_API_KEY` | Sent as `Authorization: Bearer <key>`. |
+| `MIMIR_USERNAME`, `MIMIR_PASSWORD` | Basic auth, used when both are set. |
 
-### Authentication Failed
+The namespace is the manifest's service name (`metadata.name`).
 
-```
-✗ Failed to push rules: 401 Unauthorized
-```
+## Sources
 
-- Verify `MIMIR_API_KEY` or `MIMIR_USERNAME`/`MIMIR_PASSWORD`
-- Check tenant ID is correct for multi-tenant setups
-
-### Invalid YAML
-
-```
-✗ Failed to push rules: 400 Bad Request - invalid rule syntax
-```
-
-- Run `nthlayer apply service.yaml --lint` first to validate
-- Check PromQL queries are valid
-
-## See Also
-
-- [Prometheus Integration](./prometheus.md) - Query metrics for verification
-- [Grafana Integration](./grafana.md) - Push dashboards
-- [CLI Reference](../reference/cli.md) - Full command options
+- nthlayer-generate 5.0.14: `nthlayer apply --help`; `nthlayer apply docs-site/examples/checkout-api.yaml --push-ruler` against `grafana/mimir:2.14.0` and `cortexproject/cortex:v1.18.1` (single-binary, multi-tenant, filesystem ruler storage), and without `MIMIR_RULER_URL`; the `curl` posts above, of the whole `alerts.yaml` and of its single group, against both
+- nthlayer-generate: `src/nthlayer_generate/cli/apply.py:186-192` (push only after a successful apply, exit code), `:243-302` (`_push_to_mimir_ruler`: reads only `alerts.yaml`, env vars, skip message)
+- nthlayer-common: `src/nthlayer_common/clients/mimir.py:73-83` (headers: `X-Scope-OrgID`, Bearer), `:85-105` (`push_rules`: one POST of the whole file to `/api/v1/rules/{namespace}`), `:67` (basic auth only with both username and password)

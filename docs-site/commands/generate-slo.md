@@ -1,187 +1,116 @@
 # nthlayer generate-slo
 
-Generate SLO definitions from a service specification.
+`nthlayer generate-slo` (from nthlayer-generate) turns a manifest's classical SLOs (`spec.slo`) into a [Sloth](https://sloth.dev) spec at `<output>/sloth/<service>.yaml`. Sloth then generates the multi-window burn-rate rules from it. `apply` writes the same file; use this command when you want only the Sloth spec.
 
-## Synopsis
+Sloth is the only format. `--format prometheus` and `--format openslo` are listed in the help but refused (opensrm-0khv).
 
-```bash
-nthlayer generate-slo <service-file> [options]
+## Usage
+
+```
+usage: nthlayer generate-slo [-h] [--output OUTPUT_DIR]
+                             [--format {sloth,prometheus,openslo}]
+                             [--env ENVIRONMENT] [--auto-env] [--dry-run]
+                             service_file
+
+positional arguments:
+  service_file          Path to service YAML file
+
+options:
+  -h, --help            show this help message and exit
+  --output OUTPUT_DIR   Output directory
+  --format {sloth,prometheus,openslo}
+                        Output format
+  --env, --environment ENVIRONMENT
+                        Environment name (dev, staging, prod)
+  --auto-env            Auto-detect environment from context (CI/CD env vars)
+  --dry-run             Preview without writing files
 ```
 
-## Description
+- `--output` is a directory; the file goes in its `sloth/` subdirectory. Default `generated`.
+- `--env` and `--auto-env` (which reads variables such as `NTHLAYER_ENV`, `ENVIRONMENT` or `DEPLOY_ENV`) are recorded on the manifest. For a v2 manifest they select no overlay; overlays apply only to the legacy format.
+- `--dry-run` prints the path it would write and stops. It does not load the manifest, so it does not check it either.
 
-The `generate-slo` command creates SLO definitions from your service.yaml specification. It supports multiple output formats for different SLO tooling ecosystems.
-
-## Options
-
-| Option | Description |
-|--------|-------------|
-| `--output DIR` | Output directory for generated files |
-| `--format FORMAT` | Output format: `sloth` (default), `prometheus`, `openslo` |
-| `--env, --environment ENV` | Environment name (dev, staging, prod) |
-| `--auto-env` | Auto-detect environment from CI/CD context |
-| `--dry-run` | Preview without writing files |
-
-## Examples
-
-### Basic Generation
+## Example
 
 ```bash
-nthlayer generate-slo services/payment-api.yaml
+nthlayer generate-slo checkout-api.yaml --output gs
 ```
 
-Generates SLO definitions in the default Sloth format:
+```
+✓ Generated SLOs for checkout-api
+   SLO count: 2
+   Output: gs/sloth/checkout-api.yaml
+
+Generated SLOs:
+   • checkout-api-checkout-availability (99.95%)
+   • checkout-api-checkout-latency-p99 (99.0%)
+
+Next steps:
+   1. Review generated spec: gs/sloth/checkout-api.yaml
+   2. Generate Prometheus rules: sloth generate -i gs/sloth/checkout-api.yaml
+   3. Deploy rules to Prometheus
+```
+
+The console list prefixes each name with the service; in the file the SLO names are as declared. An excerpt of `gs/sloth/checkout-api.yaml`:
 
 ```yaml
-# generated/slos/payment-api.yaml
 version: prometheus/v1
-service: payment-api
+service: checkout-api
+labels:
+  tier: critical
+  team: sre-checkout
+  type: api
 slos:
-  - name: availability
-    objective: 99.9
-    description: "Payment API availability SLO"
-    sli:
-      events:
-        error_query: sum(rate(http_requests_total{service="payment-api",status=~"5.."}[{{.window}}]))
-        total_query: sum(rate(http_requests_total{service="payment-api"}[{{.window}}]))
-    alerting:
-      name: PaymentAPIAvailability
-      page_alert:
-        labels:
-          severity: critical
-      ticket_alert:
-        labels:
-          severity: warning
+- name: checkout-availability
+  objective: 99.95
+  description: 99.95% of checkout sessions served successfully
+  sli:
+    events:
+      error_query: (sum(rate(http_requests_total{service="checkout-api",status=~"5.."}[{{.window}}]))
+        or (0 * sum(rate(http_requests_total{service="checkout-api"}[{{.window}}]))))
+      total_query: sum(rate(http_requests_total{service="checkout-api"}[{{.window}}]))
+  alerting:
+    name: CheckoutApiCheckoutAvailability
+    ...
+    ticket_alert:
+      labels:
+        severity: warning
+    ...
+    page_alert:
+      labels:
+        severity: critical
+...
 ```
 
-### Prometheus Native Format
+The manifest's `0.9995` target becomes Sloth's percentage `99.95`. The availability SLO declares no queries of its own, and the spec above uses `http_requests_total` for it; the latency SLO's queries are built from the good and total queries in its OpenSLO file. How SLOs are declared: [SLOs and error budgets](../concepts/slos.md).
 
-```bash
-nthlayer generate-slo services/api.yaml --format prometheus
-```
+## Judgment SLOs are skipped
 
-Generates Prometheus recording rules directly:
-
-```yaml
-groups:
-  - name: payment-api-slo
-    rules:
-      - record: slo:sli_error:ratio_rate5m
-        expr: |
-          sum(rate(http_requests_total{service="payment-api",status=~"5.."}[5m]))
-          /
-          sum(rate(http_requests_total{service="payment-api"}[5m]))
-        labels:
-          service: payment-api
-          slo: availability
-```
-
-### OpenSLO Format
-
-```bash
-nthlayer generate-slo services/api.yaml --format openslo
-```
-
-```yaml
-apiVersion: openslo/v1
-kind: SLO
-metadata:
-  name: payment-api-availability
-spec:
-  service: payment-api
-  indicator:
-    metadata:
-      name: availability-ratio
-    spec:
-      ratioMetric:
-        counter: true
-        good:
-          metricSource:
-            type: Prometheus
-            spec:
-              query: sum(rate(http_requests_total{service="payment-api",status!~"5.."}[{{.window}}]))
-        total:
-          metricSource:
-            type: Prometheus
-            spec:
-              query: sum(rate(http_requests_total{service="payment-api"}[{{.window}}]))
-  objectives:
-    - displayName: 99.9% Availability
-      target: 0.999
-```
-
-### Environment-Specific Generation
-
-```bash
-# Generate for production
-nthlayer generate-slo services/api.yaml --env prod
-
-# Auto-detect from CI/CD
-nthlayer generate-slo services/api.yaml --auto-env
-```
-
-### Preview Mode
-
-```bash
-nthlayer generate-slo services/api.yaml --dry-run
-```
-
-Outputs the generated YAML to stdout without writing files.
-
-## Output Structure
-
-Default output directory structure:
+Sloth has no form for a judgment SLO. For [`refund-approver.yaml`](https://github.com/rsionnach/nthlayer/blob/main/docs-site/examples/refund-approver.yaml) the two classical SLOs are written and the two judgment SLOs are skipped with a warning:
 
 ```
-generated/
-└── slos/
-    ├── payment-api.yaml
-    ├── user-service.yaml
-    └── order-service.yaml
+[warning  ] sloth_slo_skipped              manifest=refund-approver reason=judgment_slo slo=refund-approver-reversal_rate
+[warning  ] sloth_slo_skipped              manifest=refund-approver reason=judgment_slo slo=refund-approver-high_confidence_failure
+✓ Generated SLOs for refund-approver
+   SLO count: 2
 ```
 
-## Service YAML Reference
+Judgment SLOs are compiled into recording rules instead; see [generate-recording-rules](generate-recording-rules.md) and [Judgment SLOs](../concepts/judgment-slos.md).
 
-SLOs are defined in the `slos` section of your service.yaml:
+If no SLO can be expressed in Sloth, nothing is written and the command still exits 0.
 
-```yaml
-service:
-  name: payment-api
-  tier: tier-1
-  team: payments-team
+## Exit codes
 
-slos:
-  - name: availability
-    objective: 99.9
-    window: 30d
-    indicator:
-      type: availability
-      query: "sum(rate(http_requests_total{status!~'5..'}[5m])) / sum(rate(http_requests_total[5m]))"
+| Code | When |
+|---|---|
+| 0 | Written, nothing to write, or `--dry-run`. |
+| 1 | `--format` other than `sloth`, the manifest did not load, or generation failed. |
 
-  - name: latency-p99
-    objective: 99.0
-    window: 30d
-    indicator:
-      type: latency
-      threshold: 500ms
-      query: "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))"
-```
+## Sources
 
-## CI/CD Integration
-
-```yaml
-jobs:
-  generate:
-    steps:
-      - name: Generate SLOs
-        run: |
-          nthlayer generate-slo services/api.yaml \
-            --format sloth \
-            --env ${{ github.ref == 'refs/heads/main' && 'prod' || 'staging' }}
-```
-
-## See Also
-
-- [nthlayer apply](apply.md) - Generate all resources at once
-- [SLOs & Error Budgets](../concepts/slos.md) - Understanding SLOs
-- [Service YAML Schema](../reference/service-yaml.md) - Full schema reference
+- nthlayer-generate: `src/nthlayer_generate/demo.py:503-526` (flags, `--output` default `generated`), `:943-960` (environment resolution)
+- nthlayer-generate: `src/nthlayer_generate/cli/generate.py:46-51` (only `sloth` accepted), `:55-60` (`<output>/sloth`, dry run returns before loading), `:62-73` (load errors exit 1), `:82-87` (nothing to write, exit 0), `:96-110` (console list prefixes the service name)
+- nthlayer-generate: `src/nthlayer_generate/specs/environment_detection.py:95-120` (`--auto-env` variables)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:125-145` (environment overlays legacy-only)
+- Command output: `nthlayer generate-slo` on `docs-site/examples/checkout-api.yaml` (with and without `--format prometheus`, `--dry-run`) and `refund-approver.yaml`, nthlayer-generate 5.0.14
+- opensrm beads: opensrm-0khv

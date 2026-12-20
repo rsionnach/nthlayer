@@ -1,147 +1,116 @@
 # nthlayer config
 
-Manage NthLayer configuration.
+`nthlayer config` (from nthlayer-generate) shows and edits the connection file that [`nthlayer setup`](setup.md) writes: named Prometheus and Grafana profiles, and PagerDuty and Slack settings.
 
-## Commands
+That file is read only by `nthlayer config show` and `nthlayer setup --test`. `plan`, `apply` and the `generate-*` commands do not read it; the push flags on `apply` read environment variables (`NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY`, `MIMIR_RULER_URL` and others, listed on the [setup page](setup.md#environment-variables)). So a profile chosen here does not change what `apply` pushes to.
 
-```bash
-nthlayer config show              # Show current configuration
-nthlayer config init              # Interactive configuration wizard
-nthlayer config set KEY VALUE     # Set a configuration value
+## Usage
+
+```
+usage: nthlayer config [-h] {show,set,init} ...
+
+    show           Show current configuration
+    set            Set a configuration value
+    init           Interactive configuration wizard
+
+usage: nthlayer config show [-h] [--reveal-secrets]
+
+usage: nthlayer config set [-h] [--secret] key [value]
 ```
 
-## nthlayer config show
+`config init` is the same wizard as `nthlayer setup --advanced`; see [setup](setup.md#advanced-setup).
 
-Display current configuration:
+## Where the file is
+
+It reads `.nthlayer/config.yaml` in the current directory if that exists, otherwise `~/.nthlayer/config.yaml`, and `config set` writes back to the file it read (the home one if neither exists). With no file, `show` prints the defaults with `Config file: (using defaults)`.
+
+## Settable keys
+
+`config set` accepts exactly these keys (it prints this list for any other key and exits `1`):
+
+```
+prometheus.default
+prometheus.profiles.<name>.url
+prometheus.profiles.<name>.type
+prometheus.profiles.<name>.username
+prometheus.profiles.<name>.password
+grafana.default
+grafana.profiles.<name>.url
+grafana.profiles.<name>.type
+grafana.profiles.<name>.api_key
+grafana.profiles.<name>.org_id
+alerting.pagerduty.enabled
+alerting.pagerduty.api_key
+alerting.pagerduty.escalation_policy
+alerting.slack.enabled
+alerting.slack.webhook_url
+alerting.slack.channel
+```
+
+Setting a profile key creates the profile if it does not exist.
+
+## Example
+
+Add a Grafana profile and make it the default:
 
 ```bash
+nthlayer config set grafana.profiles.prod.url https://grafana.example.com
+nthlayer config set grafana.default prod
 nthlayer config show
 ```
 
 ```
-============================================================
-  NthLayer Configuration
-============================================================
-
-Config file: /Users/you/.nthlayer/config.yaml
+Config file: /tmp/.../.nthlayer/config.yaml
 
 Prometheus:
-  Default profile: default
-  [default] *
+  Default profile: local
+  [local] *
     Type: prometheus
     URL: http://localhost:9090
 
 Grafana:
-  Default profile: default
-  [default] *
+  Default profile: prod
+  [local]
     Type: grafana
     URL: http://localhost:3000
     Org ID: 1
-    API Key: ****
-
-Alerting:
-  Slack: disabled
-  Datadog: disabled
+  [prod] *
+    Type: grafana
+    URL: https://grafana.example.com
+    Org ID: 1
+...
 ```
 
-### Reveal Secrets
+## Secrets
+
+The `password`, `api_key` and `webhook_url` keys hold the **name** of a secret, not the secret itself: the file stores them as `password_secret`, `api_key_secret` and `webhook_url_secret`. Store the value with `nthlayer secrets set` and point the key at it:
 
 ```bash
-nthlayer config show --reveal-secrets
+nthlayer secrets set grafana/prod_api_key          # prompts for the value
+nthlayer config set grafana.profiles.prod.api_key grafana/prod_api_key
 ```
 
-## nthlayer config init
+`config show` prints `****` for a configured secret; `--reveal-secrets` resolves it and prints its first 8 and last 4 characters.
 
-Interactive wizard for advanced configuration:
+`config set --secret` only prompts for the value instead of taking it on the command line. Whatever you type is still written into `config.yaml` as the secret's name, so do not use it to enter the secret itself (opensrm-pjs8).
 
-```bash
-nthlayer config init
-```
+## Exit codes
 
-This is the advanced version of `nthlayer setup` with options for:
+| Code | When |
+|---|---|
+| 0 | Shown, or updated |
+| 1 | Key not of the form `section.key`, unknown section or key, invalid value, existing file unreadable, or save failed (the file is left as it was, except for a write that fails part-way) |
 
-- Multiple environment profiles
-- Cloud secret backends (Vault, AWS, Azure, GCP, Doppler)
-- Detailed alerting configuration
+## Limits
 
-## nthlayer config set
+- `apply` and the generators ignore this file (above).
+- The `config set` help text suggests `grafana.url`, which is not a settable key; use `grafana.profiles.<name>.url`.
+- There is no `NTHLAYER_PROFILE` variable or `--profile` flag.
 
-Set individual configuration values:
+## Sources
 
-```bash
-# Set Prometheus URL
-nthlayer config set prometheus.profiles.default.url http://prometheus:9090
-
-# Set Grafana API key (prompts for secret)
-nthlayer config set grafana.profiles.default.api_key --secret
-```
-
-## Configuration File
-
-Located at `~/.nthlayer/config.yaml`:
-
-```yaml
-prometheus:
-  default: default
-  profiles:
-    default:
-      name: default
-      type: prometheus
-      url: http://localhost:9090
-    production:
-      name: production
-      type: grafana-cloud
-      url: https://prometheus-prod.grafana.net
-      username: 12345
-      password_secret: prometheus/prod/password
-
-grafana:
-  default: default
-  profiles:
-    default:
-      name: default
-      type: grafana
-      url: http://localhost:3000
-      org_id: 1
-      api_key_secret: grafana/api_key
-
-alerting:
-  slack:
-    enabled: false
-    webhook_url_secret: slack/webhook_url
-    default_channel: "#alerts"
-  datadog:
-    enabled: false
-```
-
-## Environment Variables
-
-Override configuration with environment variables:
-
-```bash
-# Prometheus
-export NTHLAYER_PROMETHEUS_URL=http://prometheus:9090
-
-# Grafana
-export NTHLAYER_GRAFANA_URL=http://grafana:3000
-export NTHLAYER_GRAFANA_API_KEY=glsa_xxxxx
-export NTHLAYER_GRAFANA_ORG_ID=1
-```
-
-## Multiple Profiles
-
-Use different configurations for different environments:
-
-```bash
-# Use production profile
-export NTHLAYER_PROFILE=production
-nthlayer apply service.yaml
-
-# Or specify inline
-nthlayer apply service.yaml --profile production
-```
-
-## See Also
-
-- [nthlayer setup](setup.md) - Quick setup wizard
-- [Integrations](../integrations/prometheus.md) - Integration guides
+- nthlayer-generate 5.0.14: `--help` for `config`, `config show`, `config set`, `config init`, `secrets set`; `config show`, `config set grafana.url ...` (refused, key list), `config set grafana.profiles.prod.url ...`, `config set grafana.default prod`, `config set grafana.profiles.prod.api_key grafana/prod_api_key`, run with an empty `HOME`; the resulting `config.yaml` inspected
+- nthlayer-generate: `src/nthlayer_generate/demo.py:743-756` (parsers; `grafana.url` in help), `:1119-1134` (dispatch)
+- nthlayer-generate: `src/nthlayer_generate/config/cli.py:45-113` (show, secret redaction), `:165-215` (settable keys; secret keys write `*_secret`), `:263-320` (set: errors return 1, `--secret` prompts, strict load, save), `:323-470` (init wizard)
+- nthlayer-generate: `src/nthlayer_generate/config/loader.py:149-180` (search order), `:246-248`, `:340-342`, `:440-480` (load and save use the found path, else home)
+- nthlayer-generate: `load_config` is called only from `cli/setup.py` and `config/`; `orchestration/handlers.py:360-361` (`apply --push-grafana` reads env vars); `grep -rn NTHLAYER_PROFILE src/` finds nothing

@@ -1,463 +1,140 @@
-# CI/CD Integration
+# CI/CD
 
-Integrate NthLayer into your deployment pipeline for automated reliability validation.
+NthLayer has two places in a pipeline:
 
-## The Reliability Pipeline
+- **Build time:** nthlayer-generate checks each manifest and compiles it. It needs no running services, so it fits any CI job. Its CLI is `nthlayer`.
+- **Deploy time:** `nthlayer-workers gate` asks a running nthlayer-core whether the service has error budget left, before the deploy step. See [Deployment gates](../concepts/deployment-gates.md).
 
-```
-┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
-│ Generate │ → │ Validate │ → │  Protect │ → │  Deploy  │
-└──────────┘    └──────────┘    └──────────┘    └──────────┘
-  apply          validate-spec   check-deploy    kubectl
-                 verify                          argocd
-                 --lint
-```
+!!! warning "Do not use the GitHub Action in this repository yet"
+    `action.yml` installs nthlayer-generate 1.0.0 and appends `--format json` and `--prometheus-url` to every command. Current generate takes `--format` only on `plan`, so other commands fail to parse, and the action reads the missing result as zero errors and passes (opensrm-crpf). Run the CLI directly, as below.
 
-## Recommended: GitOps Mode
+## Build time: validate, compile, check for drift
 
-NthLayer supports two deployment patterns:
-
-| Mode | Description | When to Use |
-|------|-------------|-------------|
-| **GitOps** (Recommended) | Generate artifacts to repo, deploy via CD | Production workflows |
-| **Push** | Direct push to Grafana/Prometheus APIs | Bootstrap, demos |
-
-### Why GitOps is Recommended
-
-1. **Audit trail** - All changes are PR-reviewed and committed
-2. **Rollback** - `git revert` undoes any change
-3. **Separation of concerns** - NthLayer generates, CD deploys
-4. **No API credentials in NthLayer** - CD handles deployment auth
-
-### GitOps Workflow
-
-```yaml
-# CI: Generate and validate
-- name: Generate configs
-  run: nthlayer apply services/*.yaml --output-dir generated/
-
-- name: Commit generated configs
-  run: |
-    git add generated/
-    git commit -m "chore: regenerate reliability configs"
-    git push
-
-# CD (ArgoCD/Flux): Deploy from generated/ directory
-```
-
-### Push Mode (Bootstrap Only)
-
-Push mode is useful for initial setup or demos:
+Install a pinned version. nthlayer-generate needs Python 3.11 or later.
 
 ```bash
-# Push dashboards directly to Grafana
-nthlayer apply services/*.yaml --push
-
-# Push alert rules to Prometheus ruler API
-nthlayer apply services/*.yaml --push-ruler
+pip install nthlayer-generate==5.0.14
 ```
 
-!!! warning "Not recommended for production"
-    Push mode bypasses code review and has no audit trail.
-    Use GitOps for production deployments.
+Then, per manifest. `apply` and `validate` take one file each, so loop:
 
----
-
-## GitHub Actions
-
-### Complete Workflow
-
-```yaml
-name: Deploy with Reliability Gates
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - 'services/**'
-
-jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install NthLayer
-        run: pip install nthlayer
-
-      - name: Validate Service Specs
-        run: nthlayer validate-spec services/
-
-      - name: Generate Configs
-        run: nthlayer apply services/*.yaml --lint
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: generated-configs
-          path: generated/
-
-  verify:
-    needs: validate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install NthLayer
-        run: pip install nthlayer
-
-      - name: Verify Metrics Exist
-        run: |
-          nthlayer verify services/*.yaml \
-            --prometheus-url ${{ secrets.STAGING_PROMETHEUS_URL }}
-        env:
-          PROMETHEUS_USERNAME: ${{ secrets.PROMETHEUS_USERNAME }}
-          PROMETHEUS_PASSWORD: ${{ secrets.PROMETHEUS_PASSWORD }}
-
-  gate:
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install NthLayer
-        run: pip install nthlayer
-
-      - name: Check Deployment Gate
-        id: gate
-        run: |
-          nthlayer check-deploy services/*.yaml \
-            --prometheus-url ${{ secrets.PROD_PROMETHEUS_URL }}
-          echo "exit_code=$?" >> $GITHUB_OUTPUT
-        continue-on-error: true
-
-      - name: Block on Budget Exhausted
-        if: steps.gate.outputs.exit_code == '2'
-        run: |
-          echo "::error::Deployment blocked - error budget exhausted"
-          exit 1
-
-  deploy:
-    needs: gate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download Configs
-        uses: actions/download-artifact@v4
-        with:
-          name: generated-configs
-          path: generated/
-
-      - name: Deploy to Kubernetes
-        run: kubectl apply -f generated/
-```
-
-### Reusable Action (Coming Soon)
-
-```yaml
-- uses: nthlayer/action@v1
-  with:
-    command: check-deploy
-    service-file: services/api.yaml
-    prometheus-url: ${{ secrets.PROMETHEUS_URL }}
-```
-
-## GitLab CI
-
-```yaml
-stages:
-  - validate
-  - verify
-  - gate
-  - deploy
-
-variables:
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip-cache"
-
-.nthlayer:
-  image: python:3.11
-  before_script:
-    - pip install nthlayer
-
-validate:
-  extends: .nthlayer
-  stage: validate
-  script:
-    - nthlayer validate-spec services/
-    - nthlayer apply services/*.yaml --lint
-  artifacts:
-    paths:
-      - generated/
-
-verify:
-  extends: .nthlayer
-  stage: verify
-  script:
-    - nthlayer verify services/*.yaml --prometheus-url $STAGING_PROMETHEUS_URL
-
-gate:
-  extends: .nthlayer
-  stage: gate
-  script:
-    - |
-      nthlayer check-deploy services/*.yaml \
-        --prometheus-url $PROD_PROMETHEUS_URL
-      EXIT_CODE=$?
-      if [ $EXIT_CODE -eq 2 ]; then
-        echo "Deployment blocked - error budget exhausted"
-        exit 1
-      fi
-  only:
-    - main
-
-deploy:
-  stage: deploy
-  script:
-    - kubectl apply -f generated/
-  only:
-    - main
-  when: on_success
-```
-
-## ArgoCD
-
-### PreSync Hook
-
-Block ArgoCD sync when error budget is exhausted:
-
-```yaml
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: nthlayer-gate
-  annotations:
-    argocd.argoproj.io/hook: PreSync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
-spec:
-  template:
-    spec:
-      containers:
-        - name: check-deploy
-          image: ghcr.io/nthlayer/nthlayer:latest
-          command:
-            - nthlayer
-            - check-deploy
-            - /config/service.yaml
-            - --prometheus-url
-            - $(PROMETHEUS_URL)
-          envFrom:
-            - secretRef:
-                name: prometheus-credentials
-          volumeMounts:
-            - name: service-config
-              mountPath: /config
-      volumes:
-        - name: service-config
-          configMap:
-            name: service-yaml
-      restartPolicy: Never
-  backoffLimit: 0
-```
-
-### Application Manifest
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: payment-api
-spec:
-  source:
-    repoURL: https://github.com/org/repo
-    path: services/payment-api
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-```
-
-When the PreSync hook fails (exit code 2), ArgoCD blocks the sync.
-
-## Tekton
-
-### Task Definition
-
-```yaml
-apiVersion: tekton.dev/v1
-kind: Task
-metadata:
-  name: nthlayer-check-deploy
-spec:
-  params:
-    - name: service-file
-      type: string
-    - name: prometheus-url
-      type: string
-  steps:
-    - name: check
-      image: ghcr.io/nthlayer/nthlayer:latest
-      script: |
-        nthlayer check-deploy $(params.service-file) \
-          --prometheus-url $(params.prometheus-url)
-
-        EXIT_CODE=$?
-        if [ $EXIT_CODE -eq 2 ]; then
-          echo "Deployment blocked"
-          exit 1
-        fi
-```
-
-### Pipeline
-
-```yaml
-apiVersion: tekton.dev/v1
-kind: Pipeline
-metadata:
-  name: deploy-with-gates
-spec:
-  params:
-    - name: service-file
-      type: string
-    - name: prometheus-url
-      type: string
-
-  tasks:
-    - name: validate
-      taskRef:
-        name: nthlayer-validate
-
-    - name: generate
-      taskRef:
-        name: nthlayer-apply
-      runAfter: [validate]
-
-    - name: verify
-      taskRef:
-        name: nthlayer-verify
-      runAfter: [generate]
-
-    - name: gate
-      taskRef:
-        name: nthlayer-check-deploy
-      runAfter: [verify]
-      params:
-        - name: service-file
-          value: $(params.service-file)
-        - name: prometheus-url
-          value: $(params.prometheus-url)
-
-    - name: deploy
-      taskRef:
-        name: kubectl-apply
-      runAfter: [gate]
-```
-
-## Jenkins
-
-```groovy
-pipeline {
-    agent any
-
-    environment {
-        PROMETHEUS_URL = credentials('prometheus-url')
-    }
-
-    stages {
-        stage('Validate') {
-            steps {
-                sh 'pip install nthlayer'
-                sh 'nthlayer validate-spec services/'
-                sh 'nthlayer apply services/*.yaml --lint'
-            }
-        }
-
-        stage('Verify') {
-            steps {
-                sh """
-                    nthlayer verify services/*.yaml \
-                        --prometheus-url ${PROMETHEUS_URL}
-                """
-            }
-        }
-
-        stage('Gate') {
-            steps {
-                script {
-                    def exitCode = sh(
-                        script: """
-                            nthlayer check-deploy services/*.yaml \
-                                --prometheus-url ${PROMETHEUS_URL}
-                        """,
-                        returnStatus: true
-                    )
-                    if (exitCode == 2) {
-                        error('Deployment blocked - error budget exhausted')
-                    }
-                }
-            }
-        }
-
-        stage('Deploy') {
-            steps {
-                sh 'kubectl apply -f generated/'
-            }
-        }
-    }
+```bash
+set -euo pipefail
+for f in services/*.yaml; do
+  name=$(basename "$f" .yaml)
+  nthlayer validate "$f"
+  nthlayer apply "$f" --output-dir "generated/$name" --skip backstage
+done
+test -z "$(git status --porcelain generated/)" || {
+  git status --short generated/
+  echo "generated/ is out of date: run nthlayer apply and commit the result" >&2
+  exit 1
 }
 ```
 
-## Environment Variables
+What each step does:
 
-All CI/CD integrations support these environment variables:
+- **`nthlayer validate`** loads the manifest through nthlayer-common's parser and exits `1` if it does not load. The file name must be `<service>.yaml` (or end in `.reliability.yaml`). It does not check the OpenSRM JSON schema (opensrm-riz4); see [Shift left](../concepts/shift-left.md) for what it catches and the schema check to run beside it.
+- **`nthlayer apply`** writes `alerts.yaml`, `dashboard.json`, `recording-rules.yaml` and `sloth/` for the service, and exits `1` if generation fails. See [apply](../commands/apply.md).
+- **The `git status` check** fails the job when a manifest changed but the committed output did not. This is the point of committing `generated/`: reviewers see the rule and dashboard changes a manifest edit causes, and your deploy tooling (Prometheus rule files, Grafana provisioning) reads reviewed files. The check uses `git status` rather than `git diff` so a new, uncommitted file also counts.
 
-| Variable | Description |
-|----------|-------------|
-| `PROMETHEUS_URL` | Prometheus server URL |
-| `PROMETHEUS_USERNAME` | Basic auth username |
-| `PROMETHEUS_PASSWORD` | Basic auth password |
-| `GRAFANA_URL` | Grafana server URL |
-| `GRAFANA_API_KEY` | Grafana API key |
+`--skip backstage` is there because `backstage.json` carries a `generatedAt` timestamp, so it differs on every run and the check would always fail. Everything else apply writes was byte-for-byte the same across runs.
 
-## Best Practices
+Optional checks on the output:
 
-### 1. Validate Early, Protect Late
-
-```
-commit → validate-spec → apply --lint → verify → check-deploy → deploy
-           ↑                               ↑           ↑
-       No Prometheus              Staging Prom   Prod Prom
+```bash
+nthlayer apply "$f" --output-dir "generated/$name" --skip backstage --lint
+nthlayer validate-metadata "generated/$name/alerts.yaml"
 ```
 
-### 2. Use Staging for Verification
+`--lint` runs [pint](https://github.com/cloudflare/pint) on the alerts, but if pint is not installed it prints a warning and still exits `0` (opensrm-riz4). Install pint on the runner, or run `nthlayer lint`, which exits `1` without it. See [Linting](../validate/linting.md).
 
-Verify metrics exist in staging before checking production gates:
+An srm/v1 manifest must be upgraded first: `nthlayer migrate-manifest` converts it to srm/v2.
+
+### Pushing from CI
+
+`apply` can push as well as write, but check what each flag does on failure:
+
+- `--push-grafana` exits `0` when the variables are unset or Grafana refuses the push. See [Grafana](grafana.md).
+- `--push-ruler` does not work against Mimir or Cortex in 5.0.14. See [Mimir/Cortex](mimir.md).
+
+Loading the committed files from your deploy tooling avoids both.
+
+## Deploy time: the gate
+
+```bash
+pip install nthlayer-workers==5.7.0
+nthlayer-workers gate --service checkout-api --commit-sha "$GIT_SHA" --core-url "$NTHLAYER_CORE_URL"
+```
+
+| Exit | Decision | Meaning |
+|---|---|---|
+| `0` | `APPROVED` or `WARNING` | Deploy. A warning is also printed on stderr. |
+| `2` | `BLOCKED` | Do not deploy. |
+| `1` | (error) | The gate could not decide: core unreachable, no manifest for the service, or the readings could not be read. |
+
+Decide what exit `1` means for you. Under `set -e` it fails the job like `2` does, which is the safe default. To deploy anyway when core is down, handle it explicitly:
+
+```bash
+set +e
+nthlayer-workers gate --service checkout-api --core-url "$NTHLAYER_CORE_URL"
+rc=$?
+set -e
+[ "$rc" -eq 2 ] && exit 1
+[ "$rc" -eq 1 ] && echo "gate could not decide; deploying" >&2
+```
+
+The gate needs the CI runner to reach core, a running `nthlayer-workers serve` whose observe module posts SLO readings, and generate's recording rules loaded into Prometheus. A service with no readings at all is approved by default, so confirm readings exist before relying on it. Thresholds, the averaging rule and the JSON it prints are in [Deployment gates](../concepts/deployment-gates.md).
+
+## Example: GitHub Actions
 
 ```yaml
-- name: Verify in Staging
-  run: nthlayer verify services/*.yaml --prometheus-url $STAGING_URL
+name: reliability
+on: [pull_request, push]
 
-- name: Gate in Production
-  run: nthlayer check-deploy services/*.yaml --prometheus-url $PROD_URL
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install nthlayer-generate==5.0.14
+      - name: Validate, compile, check generated/ is current
+        run: |
+          set -euo pipefail
+          for f in services/*.yaml; do
+            name=$(basename "$f" .yaml)
+            nthlayer validate "$f"
+            nthlayer apply "$f" --output-dir "generated/$name" --skip backstage
+          done
+          test -z "$(git status --porcelain generated/)" || { git status --short generated/; exit 1; }
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install nthlayer-workers==5.7.0
+      - name: Deployment gate
+        run: >
+          nthlayer-workers gate --service checkout-api
+          --commit-sha "${{ github.sha }}"
+          --core-url "${{ secrets.NTHLAYER_CORE_URL }}"
+      # your deploy step here
 ```
 
-### 3. Cache NthLayer Installation
+The same commands work in any CI system; nothing above depends on GitHub.
 
-```yaml
-- uses: actions/cache@v4
-  with:
-    path: ~/.cache/pip
-    key: ${{ runner.os }}-pip-nthlayer
-```
+## Sources
 
-### 4. Fail Fast
-
-Put validation early in your pipeline to catch issues quickly.
-
-## See Also
-
-- [Deployment Gates](../runtime/workers.md)
-- [Contract Verification](../runtime/workers.md)
-- [Validation Overview](../validate/index.md)
+- nthlayer-generate 5.0.14: `nthlayer apply --help`; `nthlayer validate` and `nthlayer apply` on `docs-site/examples/checkout-api.yaml`, twice into separate directories and diffed (only `backstage.json`'s `generatedAt` differed), with `--skip backstage`, after editing a generated file (apply rewrote it), and with two files (`unrecognized arguments`)
+- nthlayer-generate: `pyproject.toml:11` (Python 3.11+), `:128-130` (`nthlayer` console script); `src/nthlayer_generate/demo.py:461-498` (`apply` takes one `service_yaml`; `--skip`, `--lint`, push flags), `:600` (`validate`); `src/nthlayer_generate/generators/backstage.py:247` (`generatedAt`); `src/nthlayer_generate/cli/apply.py:180-194` (lint and push after apply, exit codes), `:199-210` (pint missing: warning, exit 0); `src/nthlayer_generate/specs/validator.py:283-291` (file name rule)
+- nthlayer-workers 5.7.0: `nthlayer-workers gate --help`; a run against an unreachable core (exit `1`, `could not fetch manifest`)
+- nthlayer-workers: `src/nthlayer_workers/cli.py:80-87` (`gate` flags), `:193-201` (exit codes); `pyproject.toml:11, 92-93`
+- nthlayer (front door): `action.yml:90` (pins `nthlayer-generate==1.0.0`), `:107-119` (`--prometheus-url` and `--format json` appended), `:133` (errors default to `0`)
+- Beads: opensrm-crpf (action), opensrm-riz4 (validate skips the schema; `--lint` without pint exits 0)

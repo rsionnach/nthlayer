@@ -1,153 +1,102 @@
-# validate-metadata
+# nthlayer validate-metadata
 
-Validate Prometheus/Loki rule metadata beyond PromQL syntax.
+`nthlayer validate-metadata` (from nthlayer-generate) checks Prometheus alert rules for the labels, annotations and runbook URLs that routing and on-call depend on. Point it at the `alerts.yaml` that `nthlayer apply` writes, or at a directory (every `*.yaml` and `*.yml` under it). It reads rule files, not manifests, so it works the same for any manifest format.
 
-## Synopsis
+## Usage
 
-```bash
-nthlayer validate-metadata <file-or-directory> [options]
+```
+usage: nthlayer validate-metadata [-h] [--strict] [--check-urls]
+                                  [--use-promruval] [--verbose]
+                                  file_path
+
+positional arguments:
+  file_path        Path to alerts YAML file or directory
+
+options:
+  -h, --help       show this help message and exit
+  --strict         Use strict validation (requires runbook_url, team, service)
+  --check-urls     Check if runbook URLs are accessible (makes HTTP requests)
+  --use-promruval  Also run promruval if available
+  --verbose, -v    Show detailed output with suggestions
 ```
 
-## Description
+## What it checks
 
-Enhanced validation that goes beyond PromQL syntax checking (pint). Validates:
+| Check (class) | Default | `--strict` |
+|---|---|---|
+| Required labels (`HasRequiredLabels`) | `severity` | `severity`, `team`, `service` |
+| Required annotations (`HasRequiredAnnotations`) | `summary`, `description` | `summary`, `description`, `runbook_url` |
+| `severity` is one of `critical`, `warning`, `info`, `page`, `ticket` (`ValidSeverityLevel`) | yes | yes |
+| No empty labels or annotations (`NoEmptyLabels`, `NoEmptyAnnotations`) | yes | yes |
+| `runbook_url` is a valid URL (`ValidRunbookUrl`); with `--check-urls`, also reachable | no | yes |
+| Range selectors no longer than `15d` (`RangeQueryMaxDuration`) | no | yes |
+| `for` between `0s` and `1h` (`AlertForDuration`) | no | yes |
 
-- Required labels (severity, team, service)
-- Required annotations (summary, description, runbook_url)
-- Label value patterns (regex validation)
-- Runbook URL format and accessibility
-- Range query vs data retention limits
-- Alert `for` duration bounds
-
-## Options
-
-| Option | Description |
-|--------|-------------|
-| `--strict` | Require runbook_url, team, and service labels |
-| `--check-urls` | Actually check if runbook URLs are accessible (makes HTTP requests) |
-| `--use-promruval` | Also run promruval if installed |
-| `--verbose`, `-v` | Show detailed output with suggestions |
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| 0 | All rules passed |
-| 1 | Warnings found (no errors) |
-| 2 | Errors found |
+`--use-promruval` adds promruval's findings when the `promruval` binary is installed, and is ignored otherwise.
 
 ## Examples
 
-### Basic Validation
+Default mode on the alerts generated for `examples/refund-approver.yaml`:
 
 ```bash
-nthlayer validate-metadata generated/payment-api/alerts.yaml
+nthlayer validate-metadata generated/refund-approver/alerts.yaml
 ```
 
-### Strict Mode
+```
+Files to validate: 1
+Mode: default
 
-Requires runbook_url, team, and service labels:
+✓ alerts.yaml
+
+Rules checked: 4
+✓ All rules passed validation
+```
+
+Strict mode on the same file, with `-v`:
 
 ```bash
-nthlayer validate-metadata alerts.yaml --strict
+nthlayer validate-metadata --strict -v generated/refund-approver/alerts.yaml
 ```
 
-### Validate Directory
+```
+Files to validate: 1
+Mode: strict
 
-```bash
-nthlayer validate-metadata generated/ --strict --verbose
+✗ alerts.yaml
+  ✗  (SLONotEvaluable) Missing required annotation: runbook_url
+      → Add 'runbook_url' annotation to the rule
+  ...
+
+Rules checked: 4
+✗ 4 errors, 0 warnings
 ```
 
-### Check URL Accessibility
+Exit code `2`: the `SLONotEvaluable` alerts that generate writes carry no `runbook_url`, so `--strict` fails on generate's own output (opensrm-riz4). The `checkout-api` output fails the same way on its 2 rules.
 
-Actually makes HTTP requests to verify runbook URLs are accessible:
+## Exit codes
 
-```bash
-nthlayer validate-metadata alerts.yaml --check-urls
-```
+| Code | When |
+|---|---|
+| 0 | No errors or warnings |
+| 1 | Warnings only |
+| 2 | At least one error, the path does not exist, or a directory holds no YAML |
 
-## Validators
+## Programmatic use
 
-### Built-in Validators
+The validators are in `nthlayer_generate.validation.metadata`; `MetadataValidator.default()` and `MetadataValidator.strict(check_urls=...)` build the two sets above.
 
-| Validator | Description |
-|-----------|-------------|
-| `hasRequiredLabels` | Check for required labels |
-| `hasRequiredAnnotations` | Check for required annotations |
-| `validSeverityLevel` | Validate severity is one of: critical, warning, info, page, ticket |
-| `noEmptyLabels` | Labels must have non-empty values |
-| `noEmptyAnnotations` | Annotations must have non-empty values |
-| `labelMatchesPattern` | Label values match regex patterns |
-| `validRunbookUrl` | Runbook URL is well-formed |
-| `rangeQueryMaxDuration` | Range queries don't exceed retention |
-| `alertForDuration` | Alert `for` duration is reasonable |
-| `ruleNamePattern` | Rule names follow naming convention |
+## Limits
 
-### Default Mode
+- `--strict` fails on generated `SLONotEvaluable` alerts until they carry a `runbook_url` (opensrm-riz4).
 
-Checks:
-- Required: `severity` label
-- Required: `summary`, `description` annotations
-- Valid severity level
-- No empty labels or annotations
+## See also
 
-### Strict Mode
+- [Validation overview](../validate/index.md)
+- [PromQL linting](../validate/linting.md)
 
-Additional checks:
-- Required: `team`, `service` labels
-- Required: `runbook_url` annotation
-- Runbook URL format validation
-- Range query vs 15d retention
-- Alert `for` duration bounds (0s - 1h)
+## Sources
 
-## Integration with CI/CD
-
-### GitHub Actions
-
-```yaml
-- name: Validate alert metadata
-  run: |
-    nthlayer validate-metadata generated/ --strict
-```
-
-### Pre-commit Hook
-
-```yaml
-repos:
-  - repo: local
-    hooks:
-      - id: validate-metadata
-        name: Validate alert metadata
-        entry: nthlayer validate-metadata --strict
-        language: system
-        files: alerts\.yaml$
-```
-
-## Programmatic Usage
-
-```python
-from nthlayer.validation import (
-    MetadataValidator,
-    HasRequiredLabels,
-    ValidRunbookUrl,
-    validate_metadata,
-)
-
-# Quick validation
-result = validate_metadata("alerts.yaml", strict=True)
-if not result.passed:
-    for issue in result.issues:
-        print(f"{issue.severity.value}: {issue.message}")
-
-# Custom validators
-validator = MetadataValidator()
-validator.add_validator(HasRequiredLabels(["severity", "team", "tier"]))
-validator.add_validator(ValidRunbookUrl(check_accessibility=True))
-
-result = validator.validate_file("alerts.yaml")
-```
-
-## See Also
-
-- [lint Command](../validate/linting.md) - PromQL syntax validation with pint
-- [apply Command](./apply.md) - Generate artifacts with optional validation
+- nthlayer-generate 5.0.14: `nthlayer validate-metadata --help`; default and `--strict` runs on the generated `alerts.yaml` for `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`
+- nthlayer-generate: `src/nthlayer_generate/cli/validate_metadata.py:47-60` (missing path, directory glob, no YAML), `:86-90` (promruval only if available), `:107-115` (exit codes), `:143-173` (flags)
+- nthlayer-generate: `src/nthlayer_generate/validation/metadata.py:103-480` (validator classes), `:193` (valid severities), `:527-550` (default and strict sets)
+- opensrm beads: opensrm-riz4
