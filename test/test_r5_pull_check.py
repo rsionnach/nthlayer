@@ -227,11 +227,11 @@ def test_a_git_behind_assignments_or_wrappers_is_guarded(eco, prefix):
 
 def test_a_git_named_later_in_another_command_is_an_unknown_checkout(eco):
     """git_at: behind an unknown command the directory is UNKNOWN, refused only
-    while some foreign lock lives; a quoted 'git pull' is one word, no git."""
+    while some foreign lock lives; a quoted word naming git with no moving subcommand is no git."""
     lock(eco, "nthlayer-site")  # a gate that reads no nthlayer-common
     assert run(eco, "echo git -C nthlayer-common pull", eco) == 2
     assert run(eco, "sudo -u rob git -C nthlayer-common pull", eco) == 2
-    assert run(eco, "grep -n 'git pull' notes.md", eco) == 0
+    assert run(eco, "grep -n 'git log' notes.md", eco) == 0
     (eco / ".claude" / "r5-supervisor-nthlayer-site.lock").unlink()
     assert run(eco, "echo git -C nthlayer-common pull", eco) == 0
 
@@ -257,8 +257,15 @@ def test_env_chdir_is_not_read_as_the_current_directory(eco):
 
 @pytest.mark.parametrize("command", ['bash -c "git -C nthlayer-common pull"',
                                      "sh -c 'cd nthlayer-common && git pull'",
-                                     "eval git -C nthlayer-common pull"],
-                         ids=["bash-c", "sh-c-cd", "eval"])
+                                     "eval git -C nthlayer-common pull",
+                                     "bash -lc 'git -C nthlayer-common pull'",
+                                     "sh -ec 'git -C nthlayer-common pull'",
+                                     "bash -c -- 'git -C nthlayer-common pull'",
+                                     "timeout 5 bash -c 'git -C nthlayer-common pull'",
+                                     "FOO=1 bash -c 'git -C nthlayer-common pull'",
+                                     "env bash -c 'git -C nthlayer-common pull'"],
+                         ids=["bash-c", "sh-c-cd", "eval", "clustered-lc", "clustered-ec",
+                              "double-dash", "wrapped", "assigned", "env-wrapped"])
 def test_a_command_line_run_by_a_shell_or_eval_is_read(eco, command):
     lock(eco, "nthlayer-generate")
     assert run(eco, command, eco) == 2
@@ -267,6 +274,33 @@ def test_a_command_line_run_by_a_shell_or_eval_is_read(eco, command):
 def test_a_shell_c_aimed_at_a_worktree_goes_ahead(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, 'bash -c "git -C nthlayer-common-wip pull"', eco) == 0
+
+
+def test_a_wrapped_shell_aimed_at_a_worktree_goes_ahead(eco):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "timeout 5 bash -lc 'git -C nthlayer-common-wip pull'", eco) == 0
+
+
+@pytest.mark.parametrize("command", ["sudo -u rob bash -c 'git pull'",
+                                     "ssh host 'git -C nthlayer-common pull'",
+                                     "echo 'then git pull'"],
+                         ids=["wrapper-with-options", "ssh", "echo-quoted"])
+def test_a_git_it_cannot_place_is_unknown(eco, command):
+    """_nested and _names_a_move: refused only while some foreign lock lives."""
+    lock(eco, "nthlayer-site")
+    assert run(eco, command, eco) == 2
+    (eco / ".claude" / "r5-supervisor-nthlayer-site.lock").unlink()
+    assert run(eco, command, eco) == 0
+
+
+@pytest.mark.parametrize("command", [
+    'bd update opensrm-x --append-notes "ran git pull in the worktree"',
+    'gh pr create --title t --body "never git pull a main checkout mid-gate"',
+    'git commit -m "refuse git pull of a main checkout"'],
+    ids=["bd-notes", "gh-body", "commit-message"])
+def test_prose_that_names_a_pull_is_no_move(eco, command):
+    lock(eco, "nthlayer-site")
+    assert run(eco, command, eco) == 0
 
 
 def test_an_unparseable_shell_c_naming_git_is_unknown(eco):

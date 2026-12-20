@@ -31,8 +31,10 @@ neither is a directory outside the ecosystem.
 - **Which command.** ``git`` bare or after assignments; behind a known
   wrapper (``WRAPPERS``: ``env``, ``sudo``, ``timeout`` ...), its directory
   UNKNOWN when the wrapper has options (``env -C dir`` moves it); named later
-  in any other command, UNKNOWN; and the command line ``bash -c``/``sh -c``
-  or ``eval`` runs, read as a line of its own (``git_at``, ``_nested``).
+  in any other command, UNKNOWN; the command line a shell's ``-c`` or
+  ``eval`` runs, read as a line of its own, wrapped or not (``_nested``);
+  and, last, any word that holds ``git`` and a moving subcommand
+  (``ssh host 'git pull'``), UNKNOWN (``_names_a_move``).
 - **Main checkout.** Its top level sits directly under the ecosystem root and
   its ``.git`` is a directory (a linked worktree has a ``.git`` file).
 - **Which gates read it** (``reads``), derived from the repos, never a hand
@@ -80,6 +82,8 @@ ELSEWHERE_OPTIONS = ("--git-dir", "--work-tree")
 # Commands that run the command after them (and their options).
 WRAPPERS = ("env", "sudo", "command", "builtin", "time", "timeout", "nice", "nohup",
             "exec", "xargs", "stdbuf", "ionice", "chrt", "doas")
+# Commands whose arguments are prose (bead notes, PR bodies), never run.
+PROSE_COMMANDS = ("bd", "gh")
 # Shells whose -c argument is a command line of its own (bash(1), OPTIONS).
 SHELLS = ("bash", "sh", "dash", "zsh", "ksh")
 LOCK_PREFIX = "r5-supervisor-"
@@ -138,15 +142,59 @@ def git_at(args: list) -> tuple[int, bool] | None:
     return j, False
 
 
-def _nested(args: list) -> str | None:
-    """The command line ``bash -c``/``sh -c`` or ``eval`` runs, or None."""
-    name = Path(args[0]).name
-    if name == "eval":
-        return " ".join(args[1:])
-    if name in SHELLS and "-c" in args[1:]:
-        at = args.index("-c", 1)
-        return args[at + 1] if at + 1 < len(args) else None
+def _nested(args: list) -> tuple[str, bool] | None:
+    """The command line a shell's ``-c`` (bash(1), OPTIONS) or ``eval`` runs,
+    and whether its directory can be trusted, or None.
+
+    The shell or ``eval`` may stand after leading assignments and known
+    wrappers (``FOO=1 sudo bash -c``); behind a wrapper with options the
+    directory is UNKNOWN, as in ``git_at``. ``-c`` may be clustered with other
+    short options (``bash -lc``, ``sh -ec``); the line is the first word after
+    the options, ``--`` skipped."""
+    i = 0
+    while i < len(args) and _is_assignment(args[i]):
+        i += 1
+    exact = True
+    if i < len(args) and Path(args[i]).name in WRAPPERS:
+        shells = [k for k in range(i + 1, len(args))
+                  if Path(args[k]).name in SHELLS or args[k] == "eval"]
+        if not shells:
+            return None
+        exact = not any(w.startswith("-") for w in args[i:shells[0]])
+        i = shells[0]
+    if i >= len(args):
+        return None
+    if args[i] == "eval":
+        return " ".join(args[i + 1:]), exact
+    if Path(args[i]).name not in SHELLS:
+        return None
+    seen_c = False
+    for word in args[i + 1:]:
+        if word == "--":
+            continue
+        if word.startswith("-") and len(word) > 1 and not word.startswith("--"):
+            seen_c = seen_c or "c" in word[1:]
+            continue
+        if word.startswith("--"):
+            continue
+        return (word, exact) if seen_c else None
     return None
+
+
+def _names_a_move(args: list) -> bool:
+    """Whether any word, split on whitespace, holds a word named ``git`` with a
+    moving subcommand after it: the last net for a git this module cannot
+    place (``ssh host 'git pull'``, a shell form ``_nested`` does not read).
+    ``bd`` and ``gh`` (``PROSE_COMMANDS``) are skipped: their arguments are
+    bead notes and PR bodies, prose that names git pull without running it."""
+    if args and Path(args[0]).name in PROSE_COMMANDS:
+        return False
+    for word in args:
+        tokens = word.split()
+        for k, token in enumerate(tokens):
+            if Path(token).name == "git" and set(tokens[k + 1:]) & set(MOVING_SUBCOMMANDS):
+                return True
+    return False
 
 
 def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
@@ -164,14 +212,17 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
             continue
         nested = _nested(args)
         if nested is not None:
+            line, exact = nested
             try:
-                moves += moves_in(nested, here)
+                moves += moves_in(line, here if exact else UNKNOWN)
             except ValueError as exc:
-                if "git" in nested:
+                if "git" in line:
                     moves.append((f"git (unparseable inside {args[0]}: {exc})", UNKNOWN))
             continue
         found = git_at(args)
         if found is None:
+            if _names_a_move(args):
+                moves.append((f"git named inside {args[0]}", UNKNOWN))
             continue
         start, exact = found
         target, elsewhere, i = (here if exact else UNKNOWN), False, start + 1
@@ -325,7 +376,7 @@ def _moves_or_unknown(command: str, cwd: Path | None) -> list:
     except ValueError as exc:
         words = shell_scan.commands_in(command, strict=False)
         if not any((git_at(w) is not None and set(w) & set(MOVING_SUBCOMMANDS))
-                   or "git" in (_nested(w) or "")
+                   or _names_a_move(w)
                    for w in map(shell_scan.arguments, words) if w):
             return []
         return [(f"git (unparseable: {exc})", UNKNOWN)]
