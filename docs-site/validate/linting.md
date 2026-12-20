@@ -1,147 +1,64 @@
-# PromQL Linting
+# PromQL linting
 
-Validate PromQL query syntax and best practices before they reach Prometheus.
+nthlayer-generate does not lint PromQL itself. It runs [pint](https://cloudflare.github.io/pint/), Cloudflare's Prometheus rule linter, over the alert rules it generates, and turns pint's findings into an exit code. Which checks run, and how they are configured, is pint's business: see the pint documentation.
 
-## Overview
+There are two ways in.
 
-NthLayer integrates with [pint](https://cloudflare.github.io/pint/) to validate generated Prometheus rules. This catches:
+## `nthlayer lint`
 
-- **Syntax errors** - Invalid PromQL that Prometheus would reject
-- **Missing metrics** - References to metrics that don't exist
-- **Best practice violations** - Queries that work but could be improved
+```
+usage: nthlayer lint [-h] [--config CONFIG] [-v] file_path
 
-## Usage
+positional arguments:
+  file_path        Path to alerts YAML file or directory
 
-### Lint During Apply
+options:
+  -h, --help       show this help message and exit
+  --config CONFIG  Path to .pint.hcl configuration file
+  -v, --verbose    Show detailed output
+```
 
 ```bash
-nthlayer apply services/api.yaml --lint
+nthlayer lint generated/checkout-api/alerts.yaml
 ```
 
-Output:
+It runs `pint lint [--config <file>] <file>` on the file, or on each `*.yaml` directly inside a directory (not in subdirectories). pint findings of severity Bug or Fatal count as errors; Warning and Information do not fail the run. Without pint on `PATH`:
+
 ```
-Applied 4 resources in 0.3s → generated/api/
+✗ pint is not installed
 
-Validating alerts with pint...
-  ✓ 12 rules validated
-
-  ⚠ [promql/series] Line 45: metric "http_errors_total" not found
+Install pint:
+  brew install cloudflare/cloudflare/pint
+  # or download from https://github.com/cloudflare/pint/releases
 ```
 
-### Lint Existing Files
+| Exit code | When |
+|---|---|
+| 0 | No errors in any file |
+| 1 | An error in at least one file, or pint is not installed |
+
+## `nthlayer apply --lint`
 
 ```bash
-# Lint a specific file
-pint lint generated/api/alerts.yaml
-
-# Lint all generated rules
-pint lint generated/*/alerts.yaml
+nthlayer apply examples/checkout-api.yaml --output-dir generated/checkout-api --lint
 ```
 
-## What Gets Checked
-
-### Syntax Validation
-
-```yaml
-# Invalid - missing closing brace
-- alert: HighLatency
-  expr: histogram_quantile(0.99, sum(rate(http_duration_bucket[5m]))
-```
+After generating, it lints `<output-dir>/alerts.yaml` with pint and returns `1` if pint reports an error. It does not lint `recording-rules.yaml`, and it passes no `--config`. Without pint it warns and still exits `0` (opensrm-riz4):
 
 ```
-ERROR: promql/syntax - unexpected end of input
+Applied 21 resources in 0.0s → generated/checkout-api/
+
+
+  ⚠ pint not installed - skipping alert validation
+    Install: brew install cloudflare/cloudflare/pint
+    Or download from: https://github.com/cloudflare/pint/releases
 ```
 
-### Series Existence
+So in CI either install pint on the runner or use `nthlayer lint`, which fails when pint is missing. Linting is opt-in: there is no `--no-lint`.
 
-```yaml
-# Warning - metric may not exist
-- alert: HighErrors
-  expr: rate(custom_errors_total[5m]) > 0.1
-```
+## In CI and pre-commit
 
-```
-WARNING: promql/series - metric "custom_errors_total" not found
-```
-
-### Best Practices
-
-```yaml
-# Warning - histogram_quantile without sum by (le)
-- alert: SlowRequests
-  expr: histogram_quantile(0.99, rate(http_duration_bucket[5m])) > 1
-```
-
-```
-WARNING: promql/aggregate - histogram_quantile should use sum by (le)
-```
-
-## Configuration
-
-### pint Configuration
-
-Create `.pint.hcl` in your repo root:
-
-```hcl
-prometheus "default" {
-  uri     = "http://prometheus:9090"
-  timeout = "30s"
-}
-
-rule {
-  # Require runbook_url on all alerts
-  annotation "runbook_url" {
-    severity = "warning"
-    required = true
-  }
-}
-
-rule {
-  # Require severity label
-  label "severity" {
-    severity = "warning"
-    required = true
-  }
-}
-```
-
-### NthLayer Integration
-
-NthLayer automatically:
-
-1. Detects if `pint` is installed
-2. Runs validation when `--lint` flag is provided
-3. Reports results with severity levels
-4. Returns appropriate exit codes
-
-## Installing pint
-
-```bash
-# macOS
-brew install cloudflare/tap/pint
-
-# Linux
-curl -sL https://github.com/cloudflare/pint/releases/latest/download/pint-linux-amd64.tar.gz | tar xz
-
-# Verify installation
-pint version
-```
-
-## CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-- name: Install pint
-  run: |
-    curl -sL https://github.com/cloudflare/pint/releases/latest/download/pint-linux-amd64.tar.gz | tar xz
-    sudo mv pint /usr/local/bin/
-
-- name: Generate and Lint
-  run: nthlayer apply services/*.yaml --lint
-```
-
-### Pre-commit Hook
+Each command takes one file or one directory, and directory mode does not descend into subdirectories, so `nthlayer lint generated/` finds nothing in `generated/<service>/` and, with pint installed, exits `0`. Loop over the service directories instead. A pre-commit hook:
 
 ```yaml
 # .pre-commit-config.yaml
@@ -149,43 +66,34 @@ repos:
   - repo: local
     hooks:
       - id: nthlayer-lint
-        name: NthLayer PromQL Lint
-        entry: nthlayer apply --lint
+        name: pint via nthlayer
+        entry: bash -c 'for f in generated/*/alerts.yaml; do nthlayer lint "$f" || exit 1; done'
         language: system
-        files: services/.*\.yaml$
+        pass_filenames: false
+        files: ^generated/.*alerts\.yaml$
 ```
 
-## Common Issues
+Install pint from its [releases page](https://github.com/cloudflare/pint/releases) (release assets are versioned, for example `pint-0.91.0-linux-amd64.tar.gz`) or with `brew install cloudflare/cloudflare/pint`.
 
-### "pint not found"
+## Limits
 
-```
-⚠ pint not installed, skipping PromQL validation
-  Install: brew install cloudflare/tap/pint
-```
+- `apply --lint` without pint exits `0` (opensrm-riz4).
+- `nthlayer lint <dir>` reads only the top level of the directory, and with pint installed a directory with no `*.yaml` passes with exit `0`.
+- `nthlayer lint --config` with a path that does not exist is ignored silently: pint is run without `--config`.
+- nthlayer passes no Prometheus URL to pint (it does not read `PROMETHEUS_URL` for linting).
 
-Install pint or skip linting with `--no-lint`.
+## See also
 
-### "Prometheus connection failed"
-
-pint needs Prometheus access to verify metric existence:
-
-```bash
-# Provide Prometheus URL
-export PROMETHEUS_URL=http://prometheus:9090
-nthlayer apply services/api.yaml --lint
-```
-
-Or disable series checks in `.pint.hcl`:
-
-```hcl
-checks {
-  disabled = ["promql/series"]
-}
-```
-
-## See Also
-
-- [pint Documentation](https://cloudflare.github.io/pint/)
+- [Validation overview](index.md)
 - [nthlayer apply](../commands/apply.md)
-- [Contract Verification](../runtime/workers.md)
+- [pint documentation](https://cloudflare.github.io/pint/)
+
+## Sources
+
+- nthlayer-generate 5.0.14: `nthlayer lint --help`, `nthlayer apply --help`; `nthlayer lint` on the generated `alerts.yaml` and `nthlayer apply docs-site/examples/checkout-api.yaml --lint`, both without pint on `PATH`
+- nthlayer-generate: `src/nthlayer_generate/cli/lint.py:28-36` (pint missing returns 1), `:40-73` (file or directory, exit code)
+- nthlayer-generate: `src/nthlayer_generate/cli/apply.py:180-184`, `:197-238` (`--lint`: `alerts.yaml` only, `PintLinter()` with no config, pint missing returns 0, errors return 1)
+- nthlayer-generate: `src/nthlayer_generate/validation/promql.py:31-45` (severity mapping), `:186-194` (`pint lint` command; `--config` only if the path exists), `:294-303` (`*.yaml` in a directory)
+- nthlayer-generate: `src/nthlayer_generate/demo.py:489-493` (`--lint`), `:620-623` (`lint` parser)
+- `gh release view -R cloudflare/pint` (v0.91.0 asset names)
+- opensrm beads: opensrm-riz4

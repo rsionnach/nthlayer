@@ -138,3 +138,4 @@ Kept for phase 2; the summary above supersedes them where they conflict (see Met
 ## Corrections
 
 - 2026-12-20 (opensrm-wwfc.2 checkpoint 2): the Method section left open whether `nthlayer init` writes v2. It does not. Published nthlayer-generate 5.0.14's `nthlayer init <name> --team <team> --no-interactive` writes the legacy `service:` + `resources:` shape, although its generator function is named `_generate_service_yaml_v2` (cli/init.py). Group B's account was right. The getting-started pages are built from `docs-site/examples/` instead.
+- 2026-12-20 (opensrm-wwfc.2 checkpoint 3): published nthlayer-generate 5.0.14 does emit `histogram_quantile`, in `slo:http_request_duration_seconds:p50/p95/p99` and `service:*:p95/p99` (see the recording-rules page), contrary to any reading of this audit that it does not. The 5.0.14 wheel also ships none of generate's YAML data (opensrm-ekx5), which several build-time pages now state as a limit.

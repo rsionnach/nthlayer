@@ -1,143 +1,114 @@
-# generate-loki-alerts
+# nthlayer generate-loki-alerts
 
-Generate LogQL alert rules for Grafana Loki based on service dependencies.
+`nthlayer generate-loki-alerts` (nthlayer-generate) writes LogQL alert rules for one manifest, in the rule-group format the Grafana Loki ruler reads. It writes two kinds of alert:
 
-## Synopsis
+- **Service alerts** on the service's own logs, chosen by `spec.service.type`.
+- **Dependency alerts** on each dependency's logs, chosen by the dependency's technology.
 
-```bash
-nthlayer generate-loki-alerts <service-file> [options]
+**For a v2 manifest you get service alerts only.** A v2 dependency has no way to declare its technology, so no dependency patterns are selected (opensrm-fyo4). See [Technology templates](../integrations/technologies.md).
+
+[`nthlayer apply`](apply.md) does not write Loki alerts. This command is the only way to get them.
+
+## Usage
+
+```console
+$ nthlayer generate-loki-alerts --help
+usage: nthlayer generate-loki-alerts [-h] [--output OUTPUT] [--dry-run]
+                                     service_file
+
+positional arguments:
+  service_file         Path to service YAML file
+
+options:
+  -h, --help           show this help message and exit
+  --output, -o OUTPUT  Output file path (default: generated/{service}/loki-
+                       alerts.yaml)
+  --dry-run            Preview alerts without writing file
 ```
 
-## Description
+Here `{service}` is the manifest's `metadata.name`. `--dry-run` prints the first 2,000 characters of the rule file instead of writing it.
 
-Automatically generates LogQL alert rules for Grafana Loki Ruler based on your service's declared dependencies. This extends NthLayer's "generate from YAML" pattern to logs.
+## Example
 
-## Options
+```console
+$ nthlayer generate-loki-alerts checkout-api.yaml -o loki/checkout-api.yaml
+...
+Service: checkout-api
+Type: api
+Tier: critical
+Dependencies: none
 
-| Option | Description |
-|--------|-------------|
-| `--output`, `-o` | Output file path (default: `generated/{service}/loki-alerts.yaml`) |
-| `--dry-run` | Preview alerts without writing file |
+✓ Generated 3 Loki alerts
 
-## Examples
+Alert breakdown:
+  Service alerts: 3
+  Dependency alerts: 0
 
-### Generate Alerts
+✓ Wrote alerts to: loki/checkout-api.yaml
 
-```bash
-nthlayer generate-loki-alerts services/payment-api.yaml
+✓ Done!
 ```
 
-### Preview Without Writing
-
-```bash
-nthlayer generate-loki-alerts services/api.yaml --dry-run
-```
-
-### Custom Output Path
-
-```bash
-nthlayer generate-loki-alerts services/api.yaml -o alerts/loki/api.yaml
-```
-
-## Supported Technologies
-
-NthLayer generates LogQL alerts for 15+ technologies:
-
-| Category | Technologies |
-|----------|--------------|
-| **Databases** | PostgreSQL, MySQL, MongoDB, Redis |
-| **Message Queues** | Kafka, RabbitMQ, NATS, Pulsar |
-| **Search** | Elasticsearch |
-| **Orchestration** | Kubernetes |
-| **Load Balancers** | Nginx, HAProxy, Traefik |
-| **Service Discovery** | Consul, etcd |
-
-## Alert Types
-
-### Database Alerts
-- Fatal/panic errors
-- Connection failures
-- Replication lag
-- Deadlocks
-- Slow queries
-
-### Message Queue Alerts
-- Under-replicated partitions (Kafka)
-- Memory/disk alarms (RabbitMQ)
-- Consumer lag
-- Broker failures
-
-### Kubernetes Alerts
-- OOMKilled containers
-- CrashLoopBackOff
-- Node not ready
-- Probe failures
-
-## Output Format
-
-Alerts are generated in Grafana Loki Ruler YAML format:
+`checkout-api` declares two dependencies, but "Dependencies: none" is correct for a v2 manifest: neither has a technology. The file:
 
 ```yaml
 groups:
-  - name: payment-api
-    rules:
-      - alert: payment-api_postgresql_PostgresqlFatalError
-        expr: count_over_time({app="postgresql", service="payment-api"} |= "FATAL" [1m]) > 0
-        for: 0m
-        labels:
-          severity: critical
-          service: payment-api
-          tier: critical
-          technology: postgresql
-        annotations:
-          summary: "[payment-api/postgresql] PostgreSQL FATAL error detected"
-          description: "PostgreSQL logged a FATAL error..."
+- name: checkout-api
+  rules:
+  - alert: checkout-api_ApplicationError
+    expr: sum(count_over_time({app="checkout-api"} |~ "(?i)error|exception|fatal"
+      [5m])) > 10
+    for: 5m
+    labels:
+      severity: warning
+      source: service
+      service: checkout-api
+      tier: critical
+      team: sre-checkout
+      technology: api
+    annotations:
+      summary: '[checkout-api] Application errors detected'
+      description: Error-level log entries detected in application logs.
+  - alert: checkout-api_ApplicationPanic
+    expr: count_over_time({app="checkout-api"} |~ "(?i)panic|segfault|SIGSEGV" [1m])
+      > 0
+    for: 0m
+    ...
+  - alert: checkout-api_ApplicationHighErrorRate
+    expr: sum(count_over_time({app="checkout-api"} |~ "(?i)error|exception" [5m]))
+      > 100
+    for: 5m
+    ...
 ```
 
-## Integration with Loki
+`refund-approver.yaml` (type `ai-gate`) gets the same three application alerts. There is no ai-gate pattern set, so any type without its own patterns falls back to the application patterns.
 
-### Deploy to Loki Ruler
+## How the rules are built
 
-```bash
-# Generate alerts
-nthlayer generate-loki-alerts services/api.yaml
+- Service alerts select logs with `{app="<service>"}`. Dependency alerts select logs with `{app="<technology>", service="<service>"}`. Your Loki streams must carry those labels, or the rules match nothing.
+- Names are `<service>_<pattern>` for service alerts and `<service>_<technology>_<pattern>` for dependency alerts.
+- A pattern with a threshold becomes `sum(count_over_time(...[window])) > threshold`. A pattern without one fires on any match in one minute.
+- Tier changes severity in one case only: for a `low` service, `critical` patterns become `warning`. Every alert gets `service`, `tier` and `team` labels.
 
-# Deploy to Loki (using mimirtool or Loki API)
-mimirtool rules load generated/api/loki-alerts.yaml
-```
+The technologies with log patterns are listed in [Technology templates](../integrations/technologies.md).
 
-### With Grafana Cloud
+## Exit codes
 
-```bash
-# Generate
-nthlayer generate-loki-alerts services/api.yaml
+| Code | Meaning |
+|---|---|
+| 0 | Alerts written, or previewed with `--dry-run` |
+| 1 | The file is missing, or loading or generation failed |
 
-# Upload via Grafana Cloud API
-curl -X POST "https://your-instance.grafana.net/loki/api/v1/rules/nthlayer" \
-  -H "Authorization: Bearer $GRAFANA_API_KEY" \
-  -H "Content-Type: application/yaml" \
-  --data-binary @generated/api/loki-alerts.yaml
-```
+## Limits
 
-## How Dependencies Are Detected
+- No dependency alerts for v2 manifests (opensrm-fyo4).
+- The patterns are generic regular expressions over log lines. Expect to tune thresholds for your log volume.
 
-Dependencies are extracted from your `service.yaml`:
+## Sources
 
-```yaml
-resources:
-  - kind: Dependencies
-    name: external
-    spec:
-      databases:
-        - name: payment-db
-          type: postgresql
-        - name: cache
-          type: redis
-      services:
-        - name: kafka-cluster
-          type: kafka
-```
-
-## See Also
-
-- [apply Command](./apply.md) - Generate all artifacts including Loki alerts
+- nthlayer-generate: `src/nthlayer_generate/cli/generate_loki.py:12-103` (command, output path at `:89-90`, preview at `:81-87`, exit codes), `:106-125` (flags)
+- nthlayer-generate: `src/nthlayer_generate/loki/generator.py:100-122` (manifest to alerts), `:124-195` (service and dependency alerts, names, labels), `:197-232` (LogQL), `:234-250` (tier severity)
+- nthlayer-generate: `src/nthlayer_generate/loki/templates.py:839-878` (pattern sets, fallback to application patterns)
+- nthlayer-generate: `src/nthlayer_generate/specs/helpers.py:14-70` (dependency technology)
+- nthlayer-generate: `src/nthlayer_generate/orchestration/` (no Loki step in `apply`)
+- Real output: `nthlayer generate-loki-alerts` 5.0.14 against `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`

@@ -1,322 +1,62 @@
-# Supported Technologies
+# Technology templates
 
-NthLayer includes pre-built monitoring templates for 18 technologies.
+nthlayer-generate bundles templates for common technologies: dashboard panels, Prometheus alert rules and Loki log patterns. This page lists what exists in nthlayer-generate 5.0.14 and how a v2 manifest selects it.
 
-## Overview
+**The short version.** A v2 manifest selects templates by its service type, `spec.service.type`. It cannot select a dependency's technology: the v2 schema has no field for it (opensrm-fyo4). So for a v2 manifest the dependency templates below are listed but not reachable.
 
-| Category | Technologies |
-|----------|--------------|
-| **Databases** | PostgreSQL, MySQL, MongoDB, Redis, Elasticsearch |
-| **Message Queues** | Kafka, RabbitMQ, NATS, Pulsar |
-| **Proxies/Load Balancers** | Nginx, HAProxy, Traefik |
-| **Infrastructure** | Kubernetes, etcd, Consul |
+## Selected by service type
 
-## Databases
+`spec.service.type` is required in v2 and takes `api`, `worker`, `stream`, `ai-gate`, `batch`, `database` or an `x-` extension ([AUTHORING.md](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md)). Three generators read it:
 
-### PostgreSQL
+| Generator | Templates | Types without one |
+|---|---|---|
+| Dashboard health panels (`apply`, [generate-dashboard](../commands/generate-dashboard.md)) | `api` (also `http`, `web`, `service`, `x-web`): HTTP request rate, error rate, latency. `worker` and `stream` have their own. | Fall back to the HTTP panels. |
+| Loki service alerts ([generate-loki-alerts](../commands/generate-loki-alerts.md)) | `api`, `worker`, `stream`: the three application log patterns | Fall back to the application patterns. |
+| Metric recommendations ([recommend-metrics](../commands/recommend-metrics.md)) | `api`, `worker`, `gateway`, `grpc`, `cache`, `queue-consumer`, `database-client`, and aliases | Fall back to `api`. There is no ai-gate or stream metric template (opensrm-8sa6). |
 
-```yaml
-dependencies:
-  - postgresql
-```
+For `checkout-api.yaml` (type `api`) the dashboard's health row is `Request Rate`, `Error Rate`, `Request Latency (p95)`. `refund-approver.yaml` (type `ai-gate`) gets the same row by fallback.
 
-**Generated Panels:**
+## Selected by dependency technology
 
-| Panel | Metric |
-|-------|--------|
-| Active Connections | `pg_stat_activity_count` |
-| Replication Lag | `pg_replication_lag` |
-| Transactions/sec | `pg_stat_database_xact_commit` |
-| Cache Hit Ratio | `pg_stat_database_blks_hit` |
-| Dead Tuples | `pg_stat_user_tables_n_dead_tup` |
+These are the templates a dependency's technology would select:
 
-**Alerts:**
+**Dashboard panels** (`TECHNOLOGY_TEMPLATES`): `postgres`/`postgresql`, `mysql`/`mariadb`, `mongodb`/`mongo`, `redis`, `kafka`/`redpanda`, `rabbitmq`/`rabbit`, `nats`, `pulsar`, `elasticsearch`/`elastic`, `kubernetes`/`k8s`, `etcd`, `consul`, `nginx`, `haproxy`, `traefik`.
 
-- High connection count (> 80% of max)
-- Replication lag > 30s
-- Low cache hit ratio (< 90%)
+**Prometheus alerts** ([generate-alerts](../commands/generate-alerts.md)): 46 rule files adapted from [awesome-prometheus-alerts](https://github.com/samber/awesome-prometheus-alerts) (CC BY 4.0), in twelve groups: brokers (kafka, nats, pulsar, rabbitmq), databases (cassandra, clickhouse, couchdb, elasticsearch, mongodb, mysql, postgres, redis, sql-server), proxies (apache, caddy, haproxy, nginx, traefik), orchestrators (istio, kubernetes, linkerd, nomad), infrastructure (consul, coredns, etcd, vault, zookeeper), observability (cortex, loki, prometheus, promtail, thanos), and cicd, runtimes, security, storage and systems. `pg`, `postgresql`, `mariadb`, `mongo` and `k8s` are accepted as aliases.
 
----
+**Loki log patterns** ([generate-loki-alerts](../commands/generate-loki-alerts.md)): `postgresql`/`postgres`/`pg`, `mysql`/`mariadb`, `redis`, `kafka`, `kubernetes`/`k8s`, `mongodb`/`mongo`, `elasticsearch`/`elastic`, `rabbitmq`/`rabbit`, `nginx`, `nats`, `pulsar`, `haproxy`, `traefik`, `etcd`, `consul`.
 
-### MySQL / MariaDB
+**The alert rule files are missing from the published 5.0.14 package** (opensrm-ekx5). They are in the nthlayer-generate repository, but the package build declares no package data, so the installed package has no `alerts/templates/` directory. Any dependency alert fails with `Error loading alerts - [Errno 2] No such file or directory`, and the run continues without it.
+
+## Why v2 dependencies select nothing (opensrm-fyo4)
+
+A v2 dependency is an entity reference plus what you expect of it:
 
 ```yaml
-dependencies:
-  - mysql
-  # or
-  - mariadb
+  dependencies:
+    - service: "component:default/payment-service"
+      contract_ref: "contract:payments/payment-authorisation-api"
+      expected_availability: 0.999
+      expected_latency_p99: 500ms
+      fallback:
+        type: fail_closed
+        description: "Reject the checkout rather than confirm an unpaid session"
 ```
 
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Connections | `mysql_global_status_threads_connected` |
-| Queries/sec | `mysql_global_status_queries` |
-| Slow Queries | `mysql_global_status_slow_queries` |
-| Replication Lag | `mysql_slave_status_seconds_behind_master` |
-
----
-
-### MongoDB
-
-```yaml
-dependencies:
-  - mongodb
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Connections | `mongodb_connections` |
-| Operations/sec | `mongodb_op_counters_total` |
-| Replication Lag | `mongodb_replset_member_replication_lag` |
-| Document Operations | `mongodb_mongod_metrics_document_total` |
-
----
-
-### Redis
-
-```yaml
-dependencies:
-  - redis
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Memory Usage | `redis_memory_used_bytes` |
-| Connected Clients | `redis_connected_clients` |
-| Hit Rate | `redis_keyspace_hits_total / (hits + misses)` |
-| Commands/sec | `redis_commands_processed_total` |
-| Evictions | `redis_evicted_keys_total` |
-
----
-
-### Elasticsearch
-
-```yaml
-dependencies:
-  - elasticsearch
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Cluster Health | `elasticsearch_cluster_health_status` |
-| JVM Heap | `elasticsearch_jvm_memory_used_bytes` |
-| Indexing Rate | `elasticsearch_indices_indexing_index_total` |
-| Search Rate | `elasticsearch_indices_search_query_total` |
-| Pending Tasks | `elasticsearch_cluster_health_number_of_pending_tasks` |
-
----
-
-## Message Queues
-
-### Kafka
-
-```yaml
-dependencies:
-  - kafka
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Consumer Lag | `kafka_consumer_group_lag` |
-| Messages/sec | `kafka_server_brokertopicmetrics_messagesin_total` |
-| Partitions | `kafka_topic_partitions` |
-| Under-replicated | `kafka_server_replicamanager_underreplicatedpartitions` |
-
-**Alerts:**
-
-- Consumer lag > 10,000 messages
-- Under-replicated partitions > 0
-
----
-
-### RabbitMQ
-
-```yaml
-dependencies:
-  - rabbitmq
-  # or
-  - rabbit
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Queue Messages | `rabbitmq_queue_messages` |
-| Consumers | `rabbitmq_queue_consumers` |
-| Publish Rate | `rabbitmq_channel_messages_published_total` |
-| Connections | `rabbitmq_connections` |
-| Memory | `rabbitmq_node_mem_used` |
-
----
-
-### NATS
-
-```yaml
-dependencies:
-  - nats
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Connections | `nats_connections` |
-| Messages In/Out | `nats_messages_total` |
-| Bytes In/Out | `nats_bytes_total` |
-| Subscriptions | `nats_subscriptions` |
-| Slow Consumers | `nats_slow_consumers` |
-
----
-
-### Pulsar
-
-```yaml
-dependencies:
-  - pulsar
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Throughput In | `pulsar_throughput_in` |
-| Throughput Out | `pulsar_throughput_out` |
-| Message Backlog | `pulsar_msg_backlog` |
-| Subscriptions | `pulsar_subscriptions_count` |
-| Storage Size | `pulsar_storage_size` |
-
----
-
-## Proxies / Load Balancers
-
-### Nginx
-
-```yaml
-dependencies:
-  - nginx
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Requests/sec | `nginx_http_requests_total` |
-| Active Connections | `nginx_connections_active` |
-| Response Codes | `nginx_http_requests_total` by status |
-| Request Duration | `nginx_http_request_duration_seconds` |
-| Upstream Response Time | `nginx_upstream_response_time` |
-
----
-
-### HAProxy
-
-```yaml
-dependencies:
-  - haproxy
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Request Rate | `haproxy_frontend_http_requests_total` |
-| Active Connections | `haproxy_frontend_current_sessions` |
-| Response Time | `haproxy_backend_response_time_average_seconds` |
-| Backend Status | `haproxy_backend_up` |
-| Error Rate | `haproxy_backend_http_responses_total{code="5xx"}` |
-| Queue Length | `haproxy_backend_current_queue` |
-
----
-
-### Traefik
-
-```yaml
-dependencies:
-  - traefik
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Requests/sec | `traefik_service_requests_total` |
-| Request Duration | `traefik_service_request_duration_seconds` |
-| Response Codes | `traefik_service_requests_total` by code |
-| Open Connections | `traefik_service_open_connections` |
-| Entrypoint Requests | `traefik_entrypoint_requests_total` |
-
----
-
-## Infrastructure
-
-### Kubernetes
-
-```yaml
-dependencies:
-  - kubernetes
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Pod Status | `kube_pod_status_phase` |
-| Container Restarts | `kube_pod_container_status_restarts_total` |
-| CPU Usage | `container_cpu_usage_seconds_total` |
-| Memory Usage | `container_memory_usage_bytes` |
-| PVC Usage | `kubelet_volume_stats_used_bytes` |
-
----
-
-### etcd
-
-```yaml
-dependencies:
-  - etcd
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Leader Status | `etcd_server_has_leader` |
-| DB Size | `etcd_mvcc_db_total_size_in_bytes` |
-| Proposals | `etcd_server_proposals_committed_total` |
-| WAL Fsync | `etcd_disk_wal_fsync_duration_seconds` |
-| Network Peer RTT | `etcd_network_peer_round_trip_time_seconds` |
-
----
-
-### Consul
-
-```yaml
-dependencies:
-  - consul
-```
-
-**Generated Panels:**
-
-| Panel | Metric |
-|-------|--------|
-| Leader | `consul_raft_leader` |
-| Peers | `consul_raft_peers` |
-| Services | `consul_catalog_services` |
-| Health Checks | `consul_health_checks_critical` |
-| RPC Rate | `consul_rpc_request` |
-
----
-
-## Adding Custom Technologies
-
-See [Service Specifications](../concepts/service-specs.md) for extending with your own configurations.
+The schema's `Dependency` has `service`, `contract_ref`, `expected_availability`, `expected_latency_p99` and `fallback`, and nothing that names a technology. The spec says a database is shown by the entity ref's kind, `resource:` rather than `component:` ([AUTHORING.md §7.5](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#75-dependencies-lose-critical-and-type)). nthlayer-common does not read the kind. It loads every v2 dependency as type `api`, and generate maps an `api` dependency to no technology.
+
+The v2 parser does read a `type` key on a dependency, which the schema does not declare. With `type: cache` or `type: queue`, generate guesses the technology from the dependency's name (`redis`, `memcached`; `kafka`, `rabbitmq`, `sqs`) and otherwise defaults to `redis` or `kafka`. `type: database` still selects nothing, because v2 has no key for a database's technology. That key is the disagreement opensrm-fyo4 records: do not rely on it until the bead decides whether the schema or the parser moves.
+
+## Sources
+
+- opensrm: `spec/v2/schema.json` (`definitions.Dependency`, `definitions.ServiceType`), `spec/v2/AUTHORING.md` §7.5
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1180-1245` (`type` defaults to `api`, line 1209; the ref kind is not kept)
+- nthlayer-generate: `src/nthlayer_generate/specs/helpers.py:14-70` (dependency technology)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/templates/__init__.py:42-79` (dashboard templates)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:358-370` (service-type fallback to HTTP)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/manifest_builder.py:26-42` (no v2 technology key), `:149-205`
+- nthlayer-generate: `src/nthlayer_generate/alerts/templates/` (46 files), `alerts/loader.py:85-110` (aliases)
+- nthlayer-generate: `src/nthlayer_generate/loki/templates.py:839-878`
+- nthlayer-generate: `src/nthlayer_generate/metrics/templates/registry.py:22-43`, `metrics/recommender.py:65-68`
+- nthlayer-generate: `pyproject.toml:179-183` (no package data); the installed 5.0.14 package has no `alerts/templates/`
+- Real output: 5.0.14 `apply` dashboards for both examples; `generate-alerts` against a scratch copy of `checkout-api.yaml` with a `type: cache` dependency (the missing-file error)

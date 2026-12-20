@@ -1,243 +1,100 @@
 # nthlayer validate-slo
 
-Validate that SLO metrics exist in Prometheus before deployment.
+`nthlayer validate-slo` (from nthlayer-generate) reads a manifest, takes the PromQL of each SLO, extracts the metric names, and asks Prometheus whether each metric returns any series. It catches an SLO built on a metric your service does not export, before the alerts built on it sit silent.
 
-This command checks that all metrics referenced in SLO definitions actually exist and are queryable, preventing broken SLO dashboards and alerts.
+Read the [limits](#limits) first: without a reachable Prometheus it reports every metric as found.
 
 ## Usage
 
-```bash
-nthlayer validate-slo <service.yaml> [options]
+```
+usage: nthlayer validate-slo [-h] [--env ENVIRONMENT] [--format {table,json}]
+                             [--prometheus-url PROMETHEUS_URL] [--demo]
+                             service_file
+
+positional arguments:
+  service_file          Path to service YAML file
+
+options:
+  -h, --help            show this help message and exit
+  --env, --environment ENVIRONMENT
+                        Environment name (dev, staging, prod)
+  --format, -f {table,json}
+                        Output format (default: table)
+  --prometheus-url PROMETHEUS_URL
+                        Prometheus server URL (or set PROMETHEUS_URL env var)
+  --demo                Show demo output with sample data
 ```
 
-## Options
+The query it checks is the SLO's indicator query or, for an OpenSLO `ratioMetric`, good (or total minus bad) over total. For each metric it sends `GET <url>/api/v1/query?query=<metric>` with no authentication. `--env` has no effect on an srm/v2 manifest. `--demo` ignores the file and prints sample results for a made-up `payment-api`.
 
-| Option | Description |
-|--------|-------------|
-| `--env ENVIRONMENT` | Environment name (dev, staging, prod) |
-| `--format {table,json}` | Output format (default: table) |
-| `--prometheus-url URL` | Prometheus server URL |
-| `--demo` | Show demo output with sample data |
+## Example
 
-## Environment Variables
-
-| Variable | Description |
-|----------|-------------|
-| `PROMETHEUS_URL` | Default Prometheus URL |
-| `PROMETHEUS_USERNAME` | Basic auth username |
-| `PROMETHEUS_PASSWORD` | Basic auth password |
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | All SLO metrics exist and are valid |
-| `1` | Some metrics missing (deployment may fail) |
-| `2` | Critical SLO metrics missing (block deployment) |
-
-## Examples
-
-### Basic Validation
+`examples/checkout-api.yaml` declares one SLO inline without an indicator, and references `slos/checkout-latency-p99.yaml`, which has a `ratioMetric`:
 
 ```bash
-nthlayer validate-slo checkout-service.yaml --prometheus-url http://prometheus:9090
-```
-
-Output:
-```
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ SLO Validation: checkout-service                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-
-Target: http://prometheus:9090
-Environment: production
-
-SLO: availability (99.95% target)
-  Indicator: success_ratio
-  ✓ total_query: sum(rate(http_requests_total{service="checkout"}[5m]))
-    └─ Metric: http_requests_total ✓ exists (1.2M samples)
-  ✓ good_query: sum(rate(http_requests_total{service="checkout",status!~"5.."}[5m]))
-    └─ Metric: http_requests_total ✓ exists
-
-SLO: latency (p99 < 200ms)
-  Indicator: latency
-  ✓ query: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket{...}[5m]))
-    └─ Metric: http_request_duration_seconds_bucket ✓ exists
-
-Summary:
-  SLOs validated: 2
-  Metrics checked: 3
-  All metrics exist ✓
-
-✓ SLO validation passed - safe to deploy
-```
-
-### Missing Metrics
-
-When metrics are missing:
-
-```
-SLO: availability (99.95% target)
-  Indicator: success_ratio
-  ✗ total_query: sum(rate(api_requests_total{service="checkout"}[5m]))
-    └─ Metric: api_requests_total ✗ NOT FOUND
-
-    Suggestions:
-    • Did you mean: http_requests_total?
-    • Check metric name in application instrumentation
-    • Ensure service label matches: service="checkout"
-
-Summary:
-  SLOs validated: 2
-  Metrics checked: 3
-  Missing: 1 (critical)
-
-✗ SLO validation failed - missing critical metrics
-```
-
-### JSON Output
-
-```bash
-nthlayer validate-slo service.yaml --format json
+nthlayer validate-slo examples/checkout-api.yaml --prometheus-url http://127.0.0.1:9 --format json
 ```
 
 ```json
 {
-  "service": "checkout-service",
-  "prometheus_url": "http://prometheus:9090",
-  "valid": true,
-  "slos": [
+  "service": "checkout-api",
+  "results": [
     {
-      "name": "availability",
-      "target": 99.95,
-      "valid": true,
+      "slo_name": "checkout-api-checkout-availability",
+      "query": "",
+      "metrics": [],
+      "found_metrics": [],
+      "missing_metrics": [],
+      "all_found": true,
+      "error": "No metrics found in query"
+    },
+    {
+      "slo_name": "checkout-api-checkout-latency-p99",
+      "query": "(sum(rate(http_request_duration_seconds_bucket{service=\"checkout-api\",le=\"0.3\"}[5m]))) / (sum(rate(http_request_duration_seconds_count{service=\"checkout-api\"}[5m])))",
       "metrics": [
-        {
-          "name": "http_requests_total",
-          "exists": true,
-          "sample_count": 1200000
-        }
-      ]
+        "http_request_duration_seconds_count",
+        "http_request_duration_seconds_bucket"
+      ],
+      "found_metrics": [
+        "http_request_duration_seconds_count",
+        "http_request_duration_seconds_bucket"
+      ],
+      "missing_metrics": [],
+      "all_found": true,
+      "error": null
     }
   ],
-  "summary": {
-    "slos_validated": 2,
-    "metrics_checked": 3,
-    "metrics_missing": 0
-  }
+  "all_valid": true
 }
 ```
 
-### Demo Mode
+Nothing listens at that address, which is why both latency metrics show as found: see the limits. In CI, gate on `missing_metrics`, not on `all_valid`:
 
 ```bash
-nthlayer validate-slo service.yaml --demo
+nthlayer validate-slo services/checkout-api.yaml --format json \
+  | jq -e '[.results[].missing_metrics[]] | length == 0'
 ```
 
-## What Gets Validated
+The table format shows the same results, one row per SLO, ending `2/2 SLOs have valid metrics`.
 
-### SLO Indicator Metrics
+## Exit codes
 
-All metrics referenced in SLO indicator queries:
+| Code | When |
+|---|---|
+| 0 | Every SLO's metrics were found, or the manifest has no SLOs |
+| 1 | At least one metric missing |
+| 2 | The manifest does not load (a missing URL is not an error) |
 
-```yaml
-resources:
-  - kind: SLO
-    name: availability
-    spec:
-      objective: 99.95
-      indicators:
-        - type: availability
-          success_ratio:
-            total_query: sum(rate(http_requests_total{service="checkout"}[5m]))
-            good_query: sum(rate(http_requests_total{service="checkout",status!~"5.."}[5m]))
-```
+## Limits
 
-### Recording Rule Dependencies
+- **No Prometheus, no check.** With neither `--prometheus-url` nor `PROMETHEUS_URL`, every extracted metric is reported as found. If Prometheus cannot be reached or answers with an error, the metric is also counted as found. A green result therefore proves nothing unless Prometheus answered (opensrm-zpc2).
+- **SLOs without a query count as valid.** An SLO with no indicator query (inline OpenSLO without `ratioMetric`, and every judgment SLO in `examples/refund-approver.yaml`) shows `No metrics found in query` and still counts toward `all_valid`.
+- It reads `PROMETHEUS_URL`, not the `NTHLAYER_PROMETHEUS_URL` that `slo collect` and `apply` read, and sends no credentials.
 
-If SLOs use recording rules, validates those exist too:
+Checking that a running service meets its contracts is a runtime job for workers: see [nthlayer-workers](../runtime/workers.md).
 
-```yaml
-# If SLO references a recording rule
-total_query: checkout:requests:rate5m
-# Validates that checkout:requests:rate5m exists
-```
+## Sources
 
-### Label Consistency
-
-Checks that label selectors match existing label values:
-
-```yaml
-# Validates that service="checkout" exists in the metric
-total_query: sum(rate(http_requests_total{service="checkout"}[5m]))
-```
-
-## Validation vs Verification
-
-| Command | Purpose | When to Use |
-|---------|---------|-------------|
-| `validate-slo` | Check SLO metric existence | Before deploying SLO configs |
-| `verify` | Full contract verification | Before promoting to production |
-
-Use `validate-slo` as a quick check during development. Use `verify` in CI/CD pipelines for comprehensive validation.
-
-## CI/CD Integration
-
-### Pre-Deployment Check
-
-```bash
-# Validate before deploying Prometheus rules
-nthlayer validate-slo service.yaml --prometheus-url $PROMETHEUS_URL
-
-if [ $? -ne 0 ]; then
-  echo "SLO metrics missing - check instrumentation"
-  exit 1
-fi
-
-# Safe to deploy
-kubectl apply -f generated/recording-rules.yaml
-```
-
-### GitHub Actions
-
-```yaml
-- name: Validate SLO Metrics
-  run: |
-    nthlayer validate-slo service.yaml \
-      --prometheus-url ${{ secrets.PROMETHEUS_URL }} \
-      --format json > slo-validation.json
-
-    if [ $(jq '.valid' slo-validation.json) != "true" ]; then
-      echo "::error::SLO metrics validation failed"
-      exit 1
-    fi
-```
-
-## Troubleshooting
-
-### Metric Not Found
-
-1. **Check metric name** - Typos in metric names are common
-2. **Check labels** - Ensure label selectors match your instrumentation
-3. **Check time range** - New metrics may not have data yet
-4. **Check scrape config** - Ensure Prometheus is scraping the target
-
-### Label Mismatch
-
-```bash
-# List available label values
-curl "$PROMETHEUS_URL/api/v1/label/service/values"
-```
-
-### Recording Rule Missing
-
-```bash
-# Check if recording rule exists
-curl "$PROMETHEUS_URL/api/v1/rules" | jq '.data.groups[].rules[] | select(.name == "checkout:requests:rate5m")'
-```
-
-## See Also
-
-- [nthlayer verify](../runtime/workers.md) - Full contract verification
-- [nthlayer apply](./apply.md) - Generate SLO configs
-- [SLO Concepts](../concepts/slos.md) - Understanding SLOs
+- nthlayer-generate 5.0.14: `nthlayer validate-slo --help`; runs on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml` with no URL and with an unreachable `--prometheus-url`, table and JSON, and `--demo`
+- nthlayer-generate: `src/nthlayer_generate/cli/validate_slo.py:148-158` (JSON fields), `:245-278` (query per metric, no auth, any exception counts as found), `:281-300` (query from indicator or ratio), `:307-355` (no query: `all_found=True`; no URL: all found), `:383-438` (demo, load error returns 2, `PROMETHEUS_URL`, exit codes), `:492-519` (flags)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:139-145` (`environment` applies to the legacy format only)
