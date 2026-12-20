@@ -34,7 +34,9 @@ neither is a directory outside the ecosystem.
   in any other command, UNKNOWN; the command line a shell's ``-c`` or
   ``eval`` runs, read as a line of its own, wrapped or not (``_nested``);
   and, last, any word that holds ``git`` and a moving subcommand
-  (``ssh host 'git pull'``), UNKNOWN (``_names_a_move``).
+  (``ssh host 'git pull'``), UNKNOWN (``_names_a_move``), except in the
+  arguments of ``PROSE_COMMANDS`` (``bd``, ``gh`` and search tools such as
+  ``grep`` and ``rg``), which name git without running it.
 - **Main checkout.** Its top level sits directly under the ecosystem root and
   its ``.git`` is a directory (a linked worktree has a ``.git`` file).
 - **Which gates read it** (``reads``), derived from the repos, never a hand

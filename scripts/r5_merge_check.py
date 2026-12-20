@@ -37,7 +37,8 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
      ``.png``, ``.jpg``, ``.webp``, ``.woff2``) under ``docs-site/``, the
      MkDocs ``docs_dir`` published verbatim to GitHub Pages (opensrm-73q8).
      Doc-only PRs skip R5 and merge on green CI. Every renamed file's
-     previous path (``gh api .../pulls/<n>/files``); a PR whose file list is
+     previous path must be a doc too (``gh api .../pulls/<n>/files``); a PR
+     whose file list is
      truncated (``changedFiles`` above the files returned) is not doc-only;
    - a release-please PR (head branch ``release-please--``) or a dependabot
      PR (``dependabot/``): neither carries a bead, and neither is gated.

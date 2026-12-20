@@ -398,7 +398,8 @@ that is the provenance pass's kill check.
   unreadable lock, a directory it cannot resolve (`$VAR`, `--git-dir`) or an
   unparseable command counts against the pull. Sibling worktrees are never
   guarded. The directory is `git -C`, else the session's cwd changed by each
-  earlier `cd` in the line; a subshell's `cd` is read as if it stayed, the
+  earlier `cd`, `pushd` or `popd` in the line (`cd -`, `cd -P` and a
+  stack rotation are unknown); a subshell's `cd` is read as if it stayed, the
   one known blind spot besides the seconds between check and pull. The hook
   is registered once this code is on `main`, as the state guard was.
 - **Tests.** The lock and the hook are tested by
