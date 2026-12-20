@@ -214,6 +214,25 @@ def test_the_forms_that_still_aim_at_the_main_checkout_are_guarded(eco, command)
     assert run(eco, command, eco) == 2
 
 
+@pytest.mark.parametrize("prefix", ["PYTHONDONTWRITEBYTECODE=1", "A=1 B=2", "env", "env -i X=1",
+                                    "sudo", "sudo -u rob", "command", "time", "nice -n 5",
+                                    "nohup", "exec"])
+def test_a_git_behind_assignments_or_wrappers_is_guarded(eco, prefix):
+    """bash(1) SIMPLE COMMAND EXPANSION: leading NAME=value words are
+    assignments, and env, sudo, command, time, nice, nohup and exec run the
+    command after them."""
+    lock(eco, "nthlayer-generate")
+    assert run(eco, f"{prefix} git -C nthlayer-common pull", eco) == 2
+
+
+def test_a_git_named_later_in_another_command_runs_no_git(eco):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "echo git -C nthlayer-common pull", eco) == 0
+    assert run(eco, "grep -n 'git pull' notes.md", eco) == 0
+    # behind a wrapper the first word named git counts (git_at's docstring)
+    assert run(eco, "sudo echo git -C nthlayer-common pull", eco) == 2
+
+
 def test_minus_c_is_cumulative_as_git_applies_it(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, "git -C nthlayer-common -C tests pull", eco) == 2
@@ -240,6 +259,7 @@ def test_a_directory_it_cannot_know_is_refused_while_any_foreign_lock_lives(eco,
 def test_an_unparseable_pull_is_refused_while_a_foreign_lock_lives(eco):
     lock(eco, "nthlayer-site")
     assert run(eco, "git -C opensrm pull 'unclosed", eco) == 2
+    assert run(eco, "PYTHONDONTWRITEBYTECODE=1 git -C opensrm pull 'unclosed", eco) == 2
     assert run(eco, "echo 'unclosed", eco) == 0
 
 

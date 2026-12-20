@@ -72,6 +72,8 @@ VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
                  "--exec-path", "--config-env", "--super-prefix")
 # Options that point git at another repository: the target cannot be known.
 ELSEWHERE_OPTIONS = ("--git-dir", "--work-tree")
+# Commands that run the command after them (and their options).
+WRAPPERS = ("env", "sudo", "command", "time", "nice", "nohup", "exec")
 LOCK_PREFIX = "r5-supervisor-"
 LOCK_SUFFIX = ".lock"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
@@ -91,6 +93,34 @@ def _resolve(base: Path | None, word: str) -> Path | None:
     return path if path.is_absolute() else base / path
 
 
+def _is_assignment(word: str) -> bool:
+    """A ``NAME=value`` word (bash(1), PARAMETERS)."""
+    name, eq, _ = word.partition("=")
+    return bool(eq) and bool(name) and (name[0].isalpha() or name[0] == "_") and \
+        all(c.isalnum() or c == "_" for c in name)
+
+
+def git_at(args: list) -> int | None:
+    """Where ``git`` starts in a simple command's arguments, or None. Bare, or
+    after a leading run of assignments (``PYTHONDONTWRITEBYTECODE=1 git``) and
+    wrappers (``env``, ``sudo``, ``command``, ``time``, ``nice``, ``nohup``,
+    ``exec``). A wrapper's options may take values (``sudo -u rob``, ``nice
+    -n 5``), which no list here can know, so behind a wrapper the first word
+    named ``git`` counts, wherever it stands: a refusal of ``sudo echo git
+    pull`` is cheaper than missing ``sudo -u rob git pull``. A command that
+    starts with neither runs no git (``echo git pull``)."""
+    i = 0
+    while i < len(args) and _is_assignment(args[i]):
+        i += 1
+    if i < len(args) and Path(args[i]).name == "git":
+        return i
+    if i < len(args) and Path(args[i]).name in WRAPPERS:
+        for j in range(i + 1, len(args)):
+            if Path(args[j]).name == "git":
+                return j
+    return None
+
+
 def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
     """``(subcommand, directory)`` for each checkout-moving git command in a
     command line, the directory UNKNOWN when it cannot be resolved. Raises
@@ -104,9 +134,10 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
         if args[0] == "cd":
             here = _resolve(here, args[1] if len(args) > 1 else "~")
             continue
-        if Path(args[0]).name != "git":
+        start = git_at(args)
+        if start is None:
             continue
-        target, elsewhere, i = here, False, 1
+        target, elsewhere, i = here, False, start + 1
         while i < len(args) and args[i].startswith("-"):
             opt = args[i]
             name = opt.split("=", 1)[0]
@@ -256,7 +287,7 @@ def _moves_or_unknown(command: str, cwd: Path | None) -> list:
         return moves_in(command, cwd)
     except ValueError as exc:
         words = shell_scan.commands_in(command, strict=False)
-        if not any(Path(w[0]).name == "git" and set(w) & set(MOVING_SUBCOMMANDS)
+        if not any(git_at(w) is not None and set(w) & set(MOVING_SUBCOMMANDS)
                    for w in map(shell_scan.arguments, words) if w):
             return []
         return [(f"git (unparseable: {exc})", UNKNOWN)]
