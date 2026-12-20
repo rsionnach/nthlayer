@@ -599,6 +599,82 @@ def test_a_doc_only_pr_whose_renames_cannot_be_read_is_refused(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
+# ------------------------------------- docs-site static assets [opensrm-73q8]
+#
+# PR_302 is nthlayer#302's whole file list (gh pr view 302 --json files), the
+# architecture hub merged by hand 2026-12-20 because this check refused it;
+# mkdocs.yml's docs_dir is docs-site/. HUB is its docs-site/ part. The bead
+# keeps mkdocs.yml out of the exemption (it changes the build), so #302 as a
+# whole still needs a gate; a PR of only its docs-site/ files does not.
+
+PR_302 = ("docs-site/architecture.md", "docs-site/architecture/breach-to-incident.html",
+          "docs-site/architecture/fonts/LICENSE-OFL.txt",
+          "docs-site/architecture/fonts/ibm-plex-sans-latin-var.woff2",
+          "docs-site/architecture/fonts/instrument-serif-latin-400.woff2",
+          "docs-site/architecture/fonts/jetbrains-mono-latin-var.woff2",
+          "docs-site/architecture/index.html", "docs-site/architecture/inside-workers.html",
+          "docs-site/architecture/manifest-to-outputs.html",
+          "docs-site/architecture/system-map-dark.svg",
+          "docs-site/architecture/system-map.html",
+          "docs-site/architecture/verdict-lifecycle.html", "docs-site/commands/deps.md",
+          "mkdocs.yml")
+HUB = tuple(f for f in PR_302 if f.startswith("docs-site/"))
+
+
+def test_pr_302_as_merged_still_needs_a_gate_for_its_mkdocs_yml(tmp_path, stub):
+    stub["view"] = view(files=PR_302, subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("path", ["Docs-site/a.html", "DOCS-SITE/a.svg"],
+                         ids=["capitalised", "upper"])
+def test_the_docs_site_prefix_is_case_sensitive(tmp_path, stub, path):
+    """git paths are case-sensitive: Docs-site/ is not mkdocs' docs_dir."""
+    stub["view"] = view(files=(path,), subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("files", [HUB, ("docs-site/img/a.png", "docs-site/img/b.JPG",
+                                         "docs-site/img/c.webp", "docs-site/img/d.gif")],
+                         ids=["architecture-hub", "images"])
+def test_static_assets_under_docs_site_are_doc_only(tmp_path, stub, files):
+    stub["view"] = view(files=files, subjects=("no bead here",))
+    assert "exempt: doc-only" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("extra", ["demo/index.html", "test/fixtures/map.svg",
+                                   "mkdocs.yml", "docs-site/extra.js",
+                                   "docs-site-old/index.html", "site/index.html"],
+                         ids=["html-in-demo", "svg-in-test", "mkdocs-yml", "js-in-docs-site",
+                              "lookalike-dir", "built-site"])
+def test_an_asset_outside_docs_site_or_another_type_is_not_doc_only(tmp_path, stub, extra):
+    stub["view"] = view(files=HUB + (extra,), subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_docs_site_asset_list_that_is_truncated_is_not_doc_only(tmp_path, stub):
+    stub["view"] = view(files=HUB, changed=len(HUB) + 1, subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("previous,exempt", [("scripts/render.py", False),
+                                             ("demo/index.html", False),
+                                             ("docs-site/old.html", True)],
+                         ids=["from-py", "from-html-outside", "from-docs-site-html"])
+def test_a_rename_into_docs_site_is_doc_only_only_from_a_doc(tmp_path, stub, previous, exempt):
+    stub["view"] = view(files=("docs-site/architecture/index.html",), subjects=("x",))
+    stub["renamed_from"] = [previous]
+    if exempt:
+        assert "exempt: doc-only" in mc.judge(tmp_path, REPO, "7", BOUND)
+    else:
+        with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+            mc.judge(tmp_path, REPO, "7", BOUND)
+
+
 # --------------------------------- parse false positives [opensrm-6kqs.18]
 #
 # Bash's own grammar (bash(1), REDIRECTION and Here Documents) fixes every
