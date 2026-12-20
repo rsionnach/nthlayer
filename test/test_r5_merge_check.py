@@ -599,6 +599,58 @@ def test_a_doc_only_pr_whose_renames_cannot_be_read_is_refused(tmp_path, stub):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
+# ------------------------------------- docs-site static assets [opensrm-73q8]
+#
+# The file shapes are nthlayer#302's (the architecture hub, merged by hand
+# 2026-12-20 because this check refused it): mkdocs.yml's docs_dir is
+# docs-site/, and #302 added .html, .svg, .woff2 and a fonts LICENSE-OFL.txt
+# under docs-site/architecture/.
+
+HUB = ("docs-site/architecture.md", "docs-site/architecture/index.html",
+       "docs-site/architecture/system-map-dark.svg",
+       "docs-site/architecture/fonts/ibm-plex-sans-latin-var.woff2",
+       "docs-site/architecture/fonts/LICENSE-OFL.txt")
+
+
+@pytest.mark.parametrize("files", [HUB, ("docs-site/img/a.png", "docs-site/img/b.JPG",
+                                         "docs-site/img/c.webp")],
+                         ids=["architecture-hub", "images"])
+def test_static_assets_under_docs_site_are_doc_only(tmp_path, stub, files):
+    stub["view"] = view(files=files, subjects=("no bead here",))
+    assert "exempt: doc-only" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("extra", ["demo/index.html", "test/fixtures/map.svg",
+                                   "mkdocs.yml", "docs-site/extra.js",
+                                   "docs-site-old/index.html", "site/index.html"],
+                         ids=["html-in-demo", "svg-in-test", "mkdocs-yml", "js-in-docs-site",
+                              "lookalike-dir", "built-site"])
+def test_an_asset_outside_docs_site_or_another_type_is_not_doc_only(tmp_path, stub, extra):
+    stub["view"] = view(files=HUB + (extra,), subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_docs_site_asset_list_that_is_truncated_is_not_doc_only(tmp_path, stub):
+    stub["view"] = view(files=HUB, changed=len(HUB) + 1, subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("previous,exempt", [("scripts/render.py", False),
+                                             ("demo/index.html", False),
+                                             ("docs-site/old.html", True)],
+                         ids=["from-py", "from-html-outside", "from-docs-site-html"])
+def test_a_rename_into_docs_site_is_doc_only_only_from_a_doc(tmp_path, stub, previous, exempt):
+    stub["view"] = view(files=("docs-site/architecture/index.html",), subjects=("x",))
+    stub["renamed_from"] = [previous]
+    if exempt:
+        assert "exempt: doc-only" in mc.judge(tmp_path, REPO, "7", BOUND)
+    else:
+        with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+            mc.judge(tmp_path, REPO, "7", BOUND)
+
+
 # --------------------------------- parse false positives [opensrm-6kqs.18]
 #
 # Bash's own grammar (bash(1), REDIRECTION and Here Documents) fixes every

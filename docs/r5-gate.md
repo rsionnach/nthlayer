@@ -222,8 +222,10 @@ between the check and the merge cannot merge an unjudged tree. One gated
 bead never vouches for another: a PR whose subjects name two beads needs a
 CLEAN verdict for the head tree from each (opensrm-thm6.2), or one grouped
 gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only PRs
-(`.md`, `.rst`, `.txt`), which skip R5, and release-please and dependabot PRs
-are exempt. A gate over several repos records no verdict: gate each repo on
+(`.md`, `.rst`, `.txt`, and the static assets `.html`, `.svg`, `.png`, `.jpg`,
+`.webp`, `.woff2` under `docs-site/`, the MkDocs source GitHub Pages publishes;
+opensrm-73q8), which skip R5, and release-please and dependabot PRs are exempt.
+An asset outside `docs-site/`, or `mkdocs.yml`, is not a doc. A gate over several repos records no verdict: gate each repo on
 its own.
 
 #### A PR that changes the record format (opensrm-pu5l)

@@ -285,7 +285,8 @@ examples, generator-specific scripts.
     as its batch bead, members and dropped members (opensrm-thm6.4), and the
     merge is bound to that head
     (`--match-head-commit`, no `--auto`). Doc-only (`.md`, `.rst`,
-    `.txt`), release-please and dependabot PRs are exempt. A merge it cannot
+    `.txt`, and static `.html`/`.svg`/`.png`/`.jpg`/`.webp`/`.woff2` under
+    `docs-site/`, opensrm-73q8), release-please and dependabot PRs are exempt. A merge it cannot
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
     PR that changes the record format is refused with that case named, and
     the owner merges it by hand (opensrm-pu5l). It reads the command with
