@@ -601,15 +601,39 @@ def test_a_doc_only_pr_whose_renames_cannot_be_read_is_refused(tmp_path, stub):
 
 # ------------------------------------- docs-site static assets [opensrm-73q8]
 #
-# The file shapes are nthlayer#302's (the architecture hub, merged by hand
-# 2026-12-20 because this check refused it): mkdocs.yml's docs_dir is
-# docs-site/, and #302 added .html, .svg, .woff2 and a fonts LICENSE-OFL.txt
-# under docs-site/architecture/.
+# PR_302 is nthlayer#302's whole file list (gh pr view 302 --json files), the
+# architecture hub merged by hand 2026-12-20 because this check refused it;
+# mkdocs.yml's docs_dir is docs-site/. HUB is its docs-site/ part. The bead
+# keeps mkdocs.yml out of the exemption (it changes the build), so #302 as a
+# whole still needs a gate; a PR of only its docs-site/ files does not.
 
-HUB = ("docs-site/architecture.md", "docs-site/architecture/index.html",
-       "docs-site/architecture/system-map-dark.svg",
-       "docs-site/architecture/fonts/ibm-plex-sans-latin-var.woff2",
-       "docs-site/architecture/fonts/LICENSE-OFL.txt")
+PR_302 = ("docs-site/architecture.md", "docs-site/architecture/breach-to-incident.html",
+          "docs-site/architecture/fonts/LICENSE-OFL.txt",
+          "docs-site/architecture/fonts/ibm-plex-sans-latin-var.woff2",
+          "docs-site/architecture/fonts/instrument-serif-latin-400.woff2",
+          "docs-site/architecture/fonts/jetbrains-mono-latin-var.woff2",
+          "docs-site/architecture/index.html", "docs-site/architecture/inside-workers.html",
+          "docs-site/architecture/manifest-to-outputs.html",
+          "docs-site/architecture/system-map-dark.svg",
+          "docs-site/architecture/system-map.html",
+          "docs-site/architecture/verdict-lifecycle.html", "docs-site/commands/deps.md",
+          "mkdocs.yml")
+HUB = tuple(f for f in PR_302 if f.startswith("docs-site/"))
+
+
+def test_pr_302_as_merged_still_needs_a_gate_for_its_mkdocs_yml(tmp_path, stub):
+    stub["view"] = view(files=PR_302, subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("path", ["Docs-site/a.html", "DOCS-SITE/a.svg"],
+                         ids=["capitalised", "upper"])
+def test_the_docs_site_prefix_is_case_sensitive(tmp_path, stub, path):
+    """git paths are case-sensitive: Docs-site/ is not mkdocs' docs_dir."""
+    stub["view"] = view(files=(path,), subjects=("no bead here",))
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
 
 
 @pytest.mark.parametrize("files", [HUB, ("docs-site/img/a.png", "docs-site/img/b.JPG",

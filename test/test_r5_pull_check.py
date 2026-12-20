@@ -317,8 +317,12 @@ def test_minus_c_is_cumulative_as_git_applies_it(eco):
 def test_pushd_and_popd_change_the_directory_as_cd_does(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, "pushd nthlayer-common && git pull", eco) == 2
-    assert run(eco, "pushd nthlayer-common && popd && git -C nthlayer-common-wip pull",
-               eco) == 0
+    # popd returns to the cwd: a worktree here, so the pull goes ahead ...
+    assert run(eco, "pushd ../nthlayer-common && popd && git pull",
+               eco / "nthlayer-common-wip") == 0
+    # ... and a main checkout there, so it is refused
+    assert run(eco, "pushd ../nthlayer-common-wip && popd && git pull",
+               eco / "nthlayer-common") == 2
 
 
 @pytest.mark.parametrize("command", ["grep -rn 'git pull' docs/", 'rg "git reset --hard" CLAUDE.md',
@@ -480,3 +484,99 @@ def test_an_unreadable_payload_that_mentions_a_pull_is_judged_as_a_command(eco):
 def test_usage_errors_exit_1():
     assert pc.main([]) == 1
     assert pc.main(["hook"]) == 1
+
+
+# ------------------------------------------------------------ fail-closed and allow sides
+
+
+def test_cd_minus_p_is_unknown_even_toward_a_worktree(eco):
+    lock(eco, "nthlayer-site")
+    assert run(eco, "cd -P ../nthlayer-common-wip && git pull", eco / "nthlayer-common") == 2
+    assert run(eco, "cd -L ../nthlayer-common-wip && git pull", eco / "nthlayer-common") == 0
+
+
+def test_cd_double_dash_ends_the_options_and_bare_cd_is_home(eco, monkeypatch):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "cd -- ../nthlayer-common && git pull", eco / "nthlayer-common-wip") == 2
+    monkeypatch.setenv("HOME", str(eco / "nthlayer-common"))
+    assert run(eco, "cd && git pull", eco / "nthlayer-common-wip") == 2
+    monkeypatch.setenv("HOME", str(eco / "nthlayer-common-wip"))
+    assert run(eco, "cd && git pull", eco / "nthlayer-common") == 0
+
+
+def test_a_payload_without_cwd_is_an_unknown_directory(eco):
+    lock(eco, "nthlayer-site")
+    assert run(eco, "git pull", None) == 2
+
+
+@pytest.mark.parametrize("lock_sh", ["LEASE_SECONDS=900\nABSOLUTE_TTL_SECONDS=abc\n", None],
+                         ids=["non-numeric-ttl", "no-r5-lock-sh"])
+def test_a_ttl_it_cannot_read_keeps_an_old_lock_live(eco, lock_sh):
+    script = eco / ".claude" / "hooks" / "r5-lock.sh"
+    if lock_sh is None:
+        script.unlink()
+    else:
+        script.write_text(lock_sh)
+    lock(eco, "nthlayer-generate", acquired="2026-11-01T00:00:00Z")
+    assert run(eco, "git -C nthlayer-common pull", eco) == 2
+
+
+def test_a_gated_repo_whose_files_cannot_be_read_reads_every_checkout(eco, monkeypatch):
+    lock(eco, "nthlayer-generate")
+    real = Path.read_text
+    bad = eco / "nthlayer-generate" / "pyproject.toml"
+
+    def refuse(self, *a, **k):
+        if self == bad:
+            raise PermissionError("denied")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert run(eco, "git -C nthlayer-site pull", eco) == 2
+
+
+def test_an_unparseable_line_naming_a_move_in_a_word_is_unknown(eco):
+    lock(eco, "nthlayer-site")
+    assert run(eco, "ssh host 'git -C nthlayer-common pull' 'unclosed", eco) == 2
+    assert run(eco, "ssh host 'git -C nthlayer-common log' 'unclosed", eco) == 0
+
+
+def test_named_paths_finds_a_name_after_a_longer_one(eco):
+    names = pc.members(eco)
+    assert pc._named_paths('a = "../nthlayer-common"\nb = "../nthlayer"', names) == \
+        {"nthlayer-common", "nthlayer"}
+
+
+@pytest.mark.parametrize("command", [
+    "PYTHONDONTWRITEBYTECODE=1 git -C nthlayer-common-wip pull",
+    "env git -C nthlayer-common-wip pull", "doas git -C nthlayer-common-wip pull",
+    "chrt git -C nthlayer-common-wip pull", "eval git -C nthlayer-common-wip pull",
+    "bash -c -- 'git -C nthlayer-common-wip pull'", "sh -c 'git -C nthlayer-common-wip pull'",
+    "FOO=1 bash -c 'git -C nthlayer-common-wip pull'"],
+    ids=["assignment", "env", "doas", "chrt", "eval", "double-dash", "sh", "assigned-shell"])
+def test_the_exact_forms_aimed_at_a_worktree_go_ahead(eco, command):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, command, eco) == 0
+
+
+def test_a_checkout_nested_inside_a_member_is_not_its_main_checkout(eco):
+    inner = eco / "nthlayer-common" / "vendor" / "inner"
+    inner.mkdir(parents=True)
+    _git("init", "-q", "-b", "main", cwd=inner)
+    lock(eco, "nthlayer-generate")
+    assert pc.main_checkout(eco, inner) is None
+    assert run(eco, "git pull", inner) == 0
+
+
+def test_a_worktree_inside_the_root_is_not_a_main_checkout(eco):
+    assert pc.main_checkout(eco, eco / "nthlayer-common-wip") is None
+    assert pc.main_checkout(eco, eco / "nthlayer-common" / "tests") == "nthlayer-common"
+
+
+def test_a_non_string_command_in_the_payload_is_judged_as_unreadable(eco):
+    lock(eco, "nthlayer-site")
+    body = json.dumps({"tool_input": {"command": ["git", "pull"]}, "session_id": ME})
+    assert pc.hook(eco, body, NOW) == 2
+
+
+def test_main_refuses_extra_arguments(eco):
+    assert pc.main(["hook", "--root", str(eco), "extra"]) == 1
