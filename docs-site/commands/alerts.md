@@ -182,7 +182,7 @@ jobs:
 
 ## See Also
 
-- [Deployment Gates](check-deploy.md) — Error budget gates
-- [Drift Detection](drift.md) — Trend analysis
-- [Reliability Scorecard](scorecard.md) — Quantitative reliability scoring
+- [Deployment Gates](../runtime/workers.md) — Error budget gates
+- [Drift Detection](../runtime/workers.md) — Trend analysis
+- [Reliability Scorecard](../runtime/workers.md) — Quantitative reliability scoring
 - [Protection Overview](../protect/index.md) — Full protection stack

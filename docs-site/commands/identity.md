@@ -200,5 +200,5 @@ canonical=$(nthlayer identity resolve "$k8s_name")
 ## See Also
 
 - [nthlayer ownership](./ownership.md) - Find service owners
-- [nthlayer deps](./deps.md) - View service dependencies
+- [nthlayer deps](../runtime/workers.md) - View service dependencies
 - [Service YAML Schema](../reference/service-yaml.md)

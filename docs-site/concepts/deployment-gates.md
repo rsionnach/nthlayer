@@ -194,6 +194,6 @@ nthlayer check-deploy services/api.yaml --demo
 
 ## See Also
 
-- [check-deploy Command](../commands/check-deploy.md)
+- [check-deploy Command](../runtime/workers.md)
 - [SLO Concepts](./slos.md)
 - [Shift Left Philosophy](./shift-left.md)

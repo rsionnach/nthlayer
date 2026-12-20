@@ -184,6 +184,6 @@ Teams using reliability shift left typically see:
 
 ## See Also
 
-- [Contract Verification](../commands/verify.md) - Full `verify` command reference
-- [Deployment Gates](../commands/check-deploy.md) - Full `check-deploy` reference
+- [Contract Verification](../runtime/workers.md) - Full `verify` command reference
+- [Deployment Gates](../runtime/workers.md) - Full `check-deploy` reference
 - [SLO Concepts](./slos.md) - Understanding SLOs and error budgets

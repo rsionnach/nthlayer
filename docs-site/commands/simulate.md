@@ -237,7 +237,7 @@ nthlayer simulate services/checkout-service.yaml \
 
 ## See Also
 
-- [Deployment Gates](./check-deploy.md) — Error budget gates
-- [Drift Detection](./drift.md) — Detect degradation trends
+- [Deployment Gates](../runtime/workers.md) — Error budget gates
+- [Drift Detection](../runtime/workers.md) — Detect degradation trends
 - [Validate SLO](./validate-slo.md) — Static SLO feasibility check
-- [Blast Radius](./blast-radius.md) — Dependency impact analysis
+- [Blast Radius](../runtime/workers.md) — Dependency impact analysis

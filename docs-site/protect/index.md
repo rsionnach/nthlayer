@@ -252,7 +252,7 @@ nthlayer scorecard --prometheus-url http://prometheus:9090
 
 Scores combine SLO compliance (40%), incident score (30%), deploy success (20%), and error budget (10%) into a 0-100 score per service. Use `--by-team` for team-level aggregation. Exit codes enable CI/CD gating: 0=good, 1=fair, 2=poor.
 
-See [nthlayer scorecard](../commands/scorecard.md) for full reference.
+See [nthlayer scorecard](../runtime/workers.md) for full reference.
 
 ## Intelligent Alerts
 
@@ -273,10 +273,10 @@ See [nthlayer alerts](../commands/alerts.md) for full reference.
 
 ## Next Steps
 
-- [Deployment Gates](../commands/check-deploy.md) - Full command reference
-- [Drift Detection](../commands/drift.md) - Trend analysis command
-- [SLO Portfolio](../commands/portfolio.md) - Organization-wide view
-- [Reliability Scorecard](../commands/scorecard.md) - Quantitative scoring
+- [Deployment Gates](../runtime/workers.md) - Full command reference
+- [Drift Detection](../runtime/workers.md) - Trend analysis command
+- [SLO Portfolio](../runtime/workers.md) - Organization-wide view
+- [Reliability Scorecard](../runtime/workers.md) - Quantitative scoring
 - [Intelligent Alerts](../commands/alerts.md) - Alert evaluation and simulation
 - [Error Budgets](../concepts/slos.md) - Understanding SLOs
 - [CI/CD Integration](../integrations/cicd.md) - Pipeline examples

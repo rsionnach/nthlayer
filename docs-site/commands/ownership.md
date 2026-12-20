@@ -185,6 +185,6 @@ nthlayer ownership service.yaml --format json | jq 'select(.primary_owner.confid
 
 ## See Also
 
-- [nthlayer deps](./deps.md) - View service dependencies
-- [nthlayer blast-radius](./blast-radius.md) - Calculate deployment impact
+- [nthlayer deps](../runtime/workers.md) - View service dependencies
+- [nthlayer blast-radius](../runtime/workers.md) - Calculate deployment impact
 - [nthlayer identity](./identity.md) - Service identity resolution
