@@ -238,6 +238,6 @@ curl "$PROMETHEUS_URL/api/v1/rules" | jq '.data.groups[].rules[] | select(.name 
 
 ## See Also
 
-- [nthlayer verify](./verify.md) - Full contract verification
+- [nthlayer verify](../runtime/workers.md) - Full contract verification
 - [nthlayer apply](./apply.md) - Generate SLO configs
 - [SLO Concepts](../concepts/slos.md) - Understanding SLOs

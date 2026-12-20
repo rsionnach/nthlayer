@@ -111,6 +111,6 @@ All validation commands use consistent exit codes:
 
 ## Next Steps
 
-- [Contract Verification](../commands/verify.md) - Verify metrics exist
+- [Contract Verification](../runtime/workers.md) - Verify metrics exist
 - [Policy Validation](../commands/validate-spec.md) - OPA/Rego policy checks
 - [PromQL Linting](./linting.md) - Syntax and best practices

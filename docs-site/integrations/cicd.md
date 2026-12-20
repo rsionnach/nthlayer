@@ -458,6 +458,6 @@ Put validation early in your pipeline to catch issues quickly.
 
 ## See Also
 
-- [Deployment Gates](../commands/check-deploy.md)
-- [Contract Verification](../commands/verify.md)
+- [Deployment Gates](../runtime/workers.md)
+- [Contract Verification](../runtime/workers.md)
 - [Validation Overview](../validate/index.md)

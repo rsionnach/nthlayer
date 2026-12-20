@@ -112,5 +112,5 @@ Error Budget = (1 - 0.9995) × 30 days × 24 hours × 60 minutes
 
 ## See Also
 
-- [nthlayer portfolio](portfolio.md) - Org-wide SLO view
+- [nthlayer portfolio](../runtime/workers.md) - Org-wide SLO view
 - [SLOs & Error Budgets](../concepts/slos.md) - Concepts
