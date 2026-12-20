@@ -1,6 +1,131 @@
 # Environment variables
 
-!!! note "Being written"
-    This page is part of the docs restructure (opensrm-wwfc.2). Until it lands, the [architecture hub](../architecture/index.html) is the reference.
+Every environment variable each package's source reads, one table per package. "Read at" is the file and line under that package's `src/`. The last column links the page that explains the setting; where it says "none", this table is the only documentation.
 
-One table per package (generate, core, workers, bench, override adapter), each variable with its default and the source line that reads it.
+Flags beat variables wherever a command has both: the variable is the fallback. Runtime processes read their variables once, when the process or module starts, unless the row says otherwise; change one and restart.
+
+## nthlayer-generate (`nthlayer`)
+
+Paths are under `src/nthlayer_generate/`.
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_PROMETHEUS_URL` | none (`slo collect`: `http://localhost:9090`) | `demo.py:921-923` (`apply`), `:992-994` (`generate-backstage`), `:1173-1175` (`generate-dashboard`); `cli/slo.py:239`; `cli/alerts.py:53`, `:121`; `cli/topology.py:74`; `cli/recommend_metrics.py:91` | [apply](../commands/apply.md), [Dashboards](../commands/generate-dashboard.md), [SLO management](../commands/slo.md), [Intelligent alerts](../commands/alerts.md), [Metric recommendations](../commands/recommend-metrics.md) |
+| `PROMETHEUS_URL` | none | `cli/validate_slo.py:405`, `validate-slo` only | [SLO validation](../commands/validate-slo.md) |
+| `NTHLAYER_METRICS_USER`, `NTHLAYER_METRICS_PASSWORD` | none | `cli/slo.py:319-320`, `cli/topology.py:76-77` | [SLO management](../commands/slo.md) |
+| `NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY` | none: `apply --push-grafana` warns and skips | `orchestration/handlers.py:360-361` | [Grafana](../integrations/grafana.md), [apply](../commands/apply.md) |
+| `NTHLAYER_GRAFANA_ORG_ID` | `1` for `apply --push-grafana`; none for `nthlayer grafana --org-id` | `orchestration/handlers.py:362`; `demo.py:67-73`, `:808` | [Grafana](../integrations/grafana.md) |
+| `NTHLAYER_GRAFANA_URL` (Backstage links) | empty | `generators/backstage.py:232` | none |
+| `NTHLAYER_GRAFANA_BASE_URL` | `http://localhost:8001/grafana` | `demo.py:63`, `:806` (`nthlayer grafana --base-url`) | none |
+| `NTHLAYER_GRAFANA_TOKEN` | none | `demo.py:64`, `:807` (`nthlayer grafana --token`) | none |
+| `MIMIR_RULER_URL` | none: `apply --push-ruler` warns and skips | `cli/apply.py:257` | [Mimir/Cortex](../integrations/mimir.md) |
+| `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD` | none | `cli/apply.py:264-267` | [Mimir/Cortex](../integrations/mimir.md) |
+| `PAGERDUTY_API_KEY` | none | `cli/pagerduty.py:63` (`setup-pagerduty`), `cli/setup.py:418`, `cli/ownership.py:104`, `orchestration/handlers.py:221` | [Ownership](../commands/ownership.md) |
+| `PAGERDUTY_FROM_EMAIL` | `nthlayer@example.com` | `orchestration/handlers.py:222` | none |
+| `NTHLAYER_BACKSTAGE_URL`, `NTHLAYER_BACKSTAGE_TOKEN` | none | `cli/ownership.py:90`, `:99` | [Ownership](../commands/ownership.md) |
+| `NTHLAYER_K8S_NAMESPACE` | none | `cli/ownership.py:124` | [Ownership](../commands/ownership.md) |
+| `NTHLAYER_ENV`, `NTHLAYER_ENVIRONMENT`, `ENVIRONMENT`, `ENV`, `DEPLOY_ENV`, `K8S_NAMESPACE`, `NAMESPACE`, `AWS_ENV`, `ECS_CLUSTER`, `GITHUB_REF_NAME`, `CI_COMMIT_BRANCH`, `CIRCLE_BRANCH`, `BRANCH_NAME`, `ARGOCD_ENV_ENV`, `FLUX_ENV` | none | `specs/environment_detection.py:96-121`, `:143-144`; only with `--auto-env`, first match in this order wins | [SLOs](../commands/generate-slo.md) |
+| `VAULT_TOKEN`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID` | none | `config/secrets/backends.py:53`, `:63-64` (Vault token or AppRole auth) | none |
+| `DOPPLER_TOKEN` | none | `config/secrets/backends.py:354`; `config/secrets/__init__.py:346` | none |
+| `NTHLAYER_<PATH>` | none | `config/secrets/__init__.py:138-166`: the env secret backend maps secret path `grafana/api_key` to `NTHLAYER_GRAFANA_API_KEY` | [Configuration](../commands/config.md) |
+| any `${VAR}` | left as written if unset | `specs/alerting.py:172-175` (manifest alerting values); `config/secrets/__init__.py:411` (a secret reference's `env:` fallback) | none |
+| `NO_COLOR` | unset | `logging.py:18`; `cli/ux.py:67`, `:81` | none |
+| `FORCE_COLOR` | unset | `cli/ux.py:70`, `:80`, `:392` | none |
+| `CI`, `GITHUB_ACTIONS`, `JENKINS_URL`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS` | unset | `cli/ux.py:57-58`: any set means not interactive (no prompts, no color unless `FORCE_COLOR`) | none |
+
+Read by code no command reaches: `NTHLAYER_K8S_NAMESPACE`, `NTHLAYER_K8S_CONTEXT` and `KUBECONFIG` in `dependencies/providers/kubernetes.py:71-73`, a provider nothing constructs. `config/settings.py:12-67` also declares a pydantic `Settings` that reads `NTHLAYER_*` variables and a `.env` file, but no command uses its values.
+
+nthlayer-generate does not read `NTHLAYER_PROFILE`, `PROMETHEUS_USERNAME` or `PROMETHEUS_PASSWORD`.
+
+## nthlayer-core
+
+Paths are under `src/nthlayer_core/`.
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_STORE_PATH` | `nthlayer.db` | `server.py:90` | [Core](../runtime/core.md) |
+| `NTHLAYER_MANIFESTS_DIR` | unset: the catalogue is empty | `server.py:104` | [Core](../runtime/core.md) |
+
+Core reads nothing else, and never calls a model.
+
+## nthlayer-workers (includes learn)
+
+Paths are under `src/nthlayer_workers/`. The first table is what `nthlayer-workers serve` reads. Settings that come from nthlayer-common (the model, deployment id, telemetry) are in the [nthlayer-common](#nthlayer-common) table; they apply to workers too. The learn module (formerly nthlayer-learn) reads no environment variables.
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_MODEL` | respond's agents: `claude-sonnet-4-20250514` | `respond/config.py:20`, at import | [Workers](../runtime/workers.md#language-model) |
+| `RESPOND_APPROVED_ACTIONS` | off; on for `1`, `true`, `yes`, `on` | `respond/worker.py:117`, `:139-141` | [Workers](../runtime/workers.md#respond-proposes-you-approve), [Outcomes](../concepts/outcomes.md) |
+| `NTHLAYER_WEBHOOK_ALLOWLIST` | unset: every webhook call fails closed | `respond/safe_actions/webhook.py:34`, `:140-143` | [Workers](../runtime/workers.md) |
+| `PROMETHEUS_URL` | `http://localhost:9090` | `respond/safe_actions/webhook.py:260-262`, read on each safe action's post-run check whose binding names no `prometheus_url` | [Workers](../runtime/workers.md) |
+| any `${VAR}` in a safe-action binding | unresolved: the call is refused | `respond/safe_actions/webhook.py:62-70` | none |
+| `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | `observe/slo/collector.py:200-205`; falls back to `NTHLAYER_METRICS_USER`, `NTHLAYER_METRICS_PASSWORD` | [Workers](../runtime/workers.md), [Prometheus](../integrations/prometheus.md) |
+| `TEMPO_ORG_ID` | empty | `correlate/traces/tempo.py:43`, only with `--tempo-endpoint` | [Workers](../runtime/workers.md) |
+| `MEASURE_SLO_AUTONOMY` | on; off for `0`, `false`, `no`, `off` | `measure/worker.py:70-83`, `:158` | [Workers](../runtime/workers.md), [Judgment SLOs](../concepts/judgment-slos.md) |
+| `MEASURE_THRESHOLD_AUTONOMY` | off; on for `1`, `true`, `yes`, `on` | `measure/worker.py:61-63`, `:153` | [Workers](../runtime/workers.md), [Judgment SLOs](../concepts/judgment-slos.md) |
+| `MEASURE_AUTONOMY_LOW`, `_HIGH`, `_CRITICAL`, `_MULTIPLE`, `_MULTIPLE_CRITICAL` | 1 level, 2 levels, `observer`, `advisor`, `observer` | `measure/governance/ratchet.py:96-113` | [Workers](../runtime/workers.md) |
+| `MEASURE_THRESHOLD_INTERVAL` | `900` seconds | `measure/worker.py:95-108`, `:142` | [Workers](../runtime/workers.md) |
+| `MEASURE_THRESHOLD_HEARTBEAT` | `3600` seconds | `measure/worker.py:95-108`, `:147` | [Workers](../runtime/workers.md) |
+| `MEASURE_RETENTION_CHECK` | on; off for `off`, `false`, `0` | `measure/worker.py:56-58`, `:138` | [Workers](../runtime/workers.md) |
+| `SLACK_WEBHOOK_URL` | unset | `respond/agents/base.py:609`: checked, but under `serve` no message is sent (the agents have no local verdict store, `:628-631`) | none |
+
+An invalid `MEASURE_*` value falls back to the default and logs `measure_env_invalid`. The interval and heartbeat accept more than 0 and up to 7 days.
+
+Read only by the per-module CLIs (`python -m nthlayer_workers.<module>`), not by `serve`:
+
+| Variable | Default | Read at |
+|---|---|---|
+| `SLACK_WEBHOOK_URL` | unset | `measure/cli.py:287`, `correlate/cli.py:696`, `respond/notifications.py:225` |
+| `NTHLAYER_MODEL` | `claude-sonnet-4-20250514` | `measure/config.py:27`; `correlate/reasoning.py:35-37` (with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: any set turns reasoning on) |
+| `DEVIN_API_KEY` (or the name in an agent's `api_key_env`) | empty | `measure/cli.py:100-102`, `measure/adapters/devin.py:31` |
+| `TEMPO_ENDPOINT` | `http://localhost:3200` | `correlate/traces/tempo.py:41` |
+| `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | `observe/verification/verifier.py:35-36` |
+| `NTHLAYER_K8S_NAMESPACE`, `KUBECONFIG`, `NTHLAYER_K8S_CONTEXT` | none | `observe/dependencies/providers/kubernetes.py:67-69` |
+
+Read by code nothing constructs or calls: `NTFY_SERVER_URL` (default `https://ntfy.sh`), `NTHLAYER_WEBHOOK_URL` (default `http://localhost:8090`) and `NTFY_AUTH_TOKEN` in `respond/notification_backends/ntfy_backend.py:51-63`; `SLACK_CHANNEL_ID` in `respond/notifications.py:211`.
+
+## nthlayer-bench
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_OPERATOR` | unset: the name is `operator` | `src/nthlayer_bench/sre/operator_identity.py:33`, `:49`; `cli.py:65`. `--operator` wins. | [Bench](../runtime/bench.md) |
+
+## nthlayer-override-adapter
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_OVERRIDE_ADAPTER_CONFIG` | none: `--config` or this is required, else exit 2 | `src/nthlayer_override_adapter/cli.py:52-57`, `:93` | [Override adapter](../runtime/override-adapter.md) |
+| `OTEL_SDK_DISABLED` | unset; `true` stops export and responses report `otel: failed` | `app.py:27`; `cli.py:82` (logged) | [Override adapter](../runtime/override-adapter.md) |
+
+The adapter also reads the OTLP variables in the [nthlayer-common](#nthlayer-common) table, used only when its config has no `otel.endpoint`. Its `OTEL_SERVICE_NAME` default is `nthlayer-override-adapter` (`cli.py:21`).
+
+## nthlayer-common
+
+Read inside the library, so they apply to whichever process imports the module: workers for the model and deployment settings, workers and the override adapter for telemetry. Paths are under `src/nthlayer_common/`.
+
+| Variable | Default | Read at | Explained in |
+|---|---|---|---|
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` | `llm.py:37`, at import | [Workers](../runtime/workers.md#language-model) |
+| `NTHLAYER_LLM_TIMEOUT` | `60` seconds | `llm.py:38-41` | [Workers](../runtime/workers.md#language-model) |
+| `NTHLAYER_LLM_STUB` | unset; `canned` (any case) returns canned responses, no model call | `llm_stub.py:32`, `:44`, checked on every call | [Workers](../runtime/workers.md#language-model) |
+| `ANTHROPIC_API_KEY` | none: an `anthropic/*` call fails | `llm.py:246` | [Workers](../runtime/workers.md#language-model) |
+| `OPENAI_API_KEY` | `not-needed` | `llm.py:287` | [Workers](../runtime/workers.md#language-model) |
+| `OPENAI_API_BASE` | per provider | `llm.py:284`; `llm_structured.py:50` | [Workers](../runtime/workers.md#language-model) |
+| `AZURE_OPENAI_ENDPOINT` | empty | `llm.py:336` | [Workers](../runtime/workers.md#language-model) |
+| `NTHLAYER_DEPLOYMENT_ID` | `default` | `cloudevents.py:27`, at import | [Workers](../runtime/workers.md) |
+| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT` | none: events are not exported | `telemetry.py:240-253`, after any explicit endpoint | [Workers](../runtime/workers.md), [Override adapter](../runtime/override-adapter.md) |
+| `OTEL_SDK_DISABLED` | unset; only `true` disables | `telemetry.py:256-259` | [Workers](../runtime/workers.md) |
+| `OTEL_SERVICE_NAME` | the calling process's name | `telemetry.py:291` | [Override adapter](../runtime/override-adapter.md) |
+
+A model name without a `provider/` prefix is routed by its name: `claude*` goes to Anthropic (`llm.py:156-160`, `:341-343`). That is why respond's bare default above reaches the same model.
+
+`config.py:162-205` reads `NTHLAYER_CONFIG`, `NTHLAYER_STORE_PATH`, `NTHLAYER_MODEL`, `NTHLAYER_DEPLOYMENT_ID` and `NTHLAYER_PROMETHEUS_URL` as overrides in `load_config`, but no member package calls that function.
+
+## Sources
+
+- nthlayer-generate (main, `fb6e4aa`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
+- nthlayer-core (main, `4652484`): `src/nthlayer_core/server.py:90`, `:104`
+- nthlayer-workers (main, `630d36f`): every file and line in its tables; `src/nthlayer_workers/cli.py:106-180` (what `serve` constructs), `respond/worker.py:355-378` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
+- nthlayer-bench (main, `005d4cc`): `src/nthlayer_bench/sre/operator_identity.py:32-60`, `cli.py:65`
+- nthlayer-override-adapter (main, `73851f0`): `src/nthlayer_override_adapter/cli.py:21`, `:52-57`, `:82`, `:93`; `app.py:27`
+- nthlayer-common (main, `2d477b6`): every file and line in its table; consumers found with `grep -rn "nthlayer_common.config"` across the member `src/` trees (no hits)

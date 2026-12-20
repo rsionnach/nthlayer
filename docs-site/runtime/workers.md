@@ -64,7 +64,7 @@ Respond's four agents and correlate's snapshot summary call a model through nthl
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` (respond's agents: bare `claude-sonnet-4-20250514`, routed to Anthropic, the same model) | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
 | `ANTHROPIC_API_KEY` | none | Key for `anthropic/*` models. |
 | `OPENAI_API_KEY` | `not-needed` | Key for OpenAI-compatible providers (local servers often need none). |
 | `OPENAI_API_BASE` | per provider | Endpoint override for any OpenAI-compatible provider. |
@@ -92,7 +92,7 @@ All `serve` flags, from `nthlayer-workers serve --help`:
 | `--min-resolution-age-hours` | `1` | Look for a verdict's outcome once it is this old. |
 | interval flags | see [The modules](#the-modules) | Seconds between runs of each job. |
 
-Environment variables, besides the model settings above. Each is read once at startup; change one and restart.
+Environment variables, besides the model settings above. Most are read once at startup, so change one and restart; `PROMETHEUS_URL` (safe-action post-run checks) and `NTHLAYER_LLM_STUB` (every model call) are read each time they are used.
 
 | Variable | Default | Meaning |
 |---|---|---|
