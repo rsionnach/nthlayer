@@ -752,3 +752,29 @@ def test_the_outcome_id_is_stable_and_distinct_from_its_decision_s():
     a = A.Outcome(d.id, "correct", "escape_window_silence", DUE, d.bead)
     b = A.Outcome(d.id, "correct", "escape_window_silence", DUE, d.bead)
     assert a.id == b.id != d.id
+
+
+def test_main_waits_the_manifest_s_window(tmp_path, capsys, escapes):
+    """Ruling condition 3 at the entry point: a 1000-day window leaves a gate
+    of 2026-11-13 waiting, where a 14-day one would have resolved it."""
+    records = tmp_path / "records"
+    records.mkdir()
+    _write(records, "a", gate())
+    manifest = _manifest(tmp_path, [_outcomes_item(window="1000d")])
+    assert A.main(["--records", str(records), "--dry-run", "--manifest", str(manifest)]) == 0
+    assert json.loads(capsys.readouterr().err)["skipped"] == {"outcome:within_window": 1}
+
+
+def test_escapes_in_two_repos_of_one_gate_give_the_earlier_confirmation(escapes):
+    """A gate over two repos (records before the per-repo gate hold such
+    ranges, opensrm-ih0v's among them) with a dated escape in each: the
+    outcome is determined when the first was confirmed."""
+    record = gate()
+    record["diff_range"] = {"nthlayer": record["diff_range"]["nthlayer"],
+                            "nthlayer-common": record["diff_range"]["nthlayer"]}
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape(determined="2026-11-22T09:00:00+00:00")
+    escapes.known[("opensrm-fx.1", "nthlayer-common")] = _escape(determined=CONFIRMED)
+    summary = A.Summary()
+    o = A.outcome_for_gate(record, _gate_decision(gate()), WINDOW, DUE, summary)
+    assert (o.value, o.timestamp) == ("incorrect", _at(CONFIRMED))
+    assert summary.skipped == {}
