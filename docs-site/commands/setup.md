@@ -115,7 +115,7 @@ These are what generation and push actually read:
 
 | Variable | Read by |
 |---|---|
-| `NTHLAYER_PROMETHEUS_URL` | `apply`, `generate-dashboard`: fallback for `--prometheus-url` |
+| `NTHLAYER_PROMETHEUS_URL` | `apply`, `generate-dashboard`, `generate-backstage`, `slo collect`, `alerts`, `topology`, `recommend-metrics`: fallback for `--prometheus-url` |
 | `NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY`, `NTHLAYER_GRAFANA_ORG_ID` | `apply --push-grafana` |
 | `MIMIR_RULER_URL`, `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD` | `apply --push-ruler` |
 
