@@ -64,7 +64,7 @@ On every read core works out two things from the verdict's children and adds the
 
 ## Never edited
 
-Core has no endpoint that changes a stored verdict. Its store's `update_outcome` raises `NotImplementedError`: an outcome or an override is written as a child verdict, and the original row stays as it was recorded. Core prunes verdicts after 365 days by default, but keeps any verdict that a kept verdict still points at through `outcome_of`, `reverses`, `annotates` or `cause`.
+Core has no endpoint that changes a stored verdict. Its store's `update_outcome` raises `NotImplementedError`: an outcome or an override is written as a child verdict, and the original row stays as it was recorded. The store has a retention routine (365 days by default, keeping any verdict that a kept verdict still points at through `outcome_of`, `reverses`, `annotates` or `cause`), but nothing in `nthlayer-core serve` runs it, so today the store is never pruned (opensrm-inf4).
 
 ## Sources
 

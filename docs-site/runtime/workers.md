@@ -1,8 +1,160 @@
 # Workers
 
-!!! note "Being written"
-    This page is part of the docs restructure (opensrm-wwfc.2). Until it lands, the [architecture hub](../architecture/index.html) is the reference.
+`nthlayer-workers serve` is tier 2 of the runtime: one process that runs five modules (observe, measure, correlate, respond and learn) on timers. Every module reads and writes only through [core](core.md)'s HTTP API, and modules never call each other: one module's output reaches the next as a record in core. Workers never opens the verdict store, and respond never runs an action on its own: it proposes, a person decides in [bench](bench.md), and even an approved action runs only when you switch that on. For the picture, see the hub's [Inside nthlayer-workers](../architecture/inside-workers.html) deep dive.
 
-`nthlayer-workers serve` runs five modules on timers: observe, measure, correlate, respond and learn. They read and write only through core, and respond does not act without approval by default.
+## Install and start
 
-The deployment gate is `nthlayer-workers gate`, which checks a deploy against the assessments in core. Drift, blast radius, metric verification, portfolio and scorecard, documented on earlier versions of this site as `nthlayer` commands, are in the workers observe module; this page will say which of them are supported.
+The package is `nthlayer-workers` on PyPI; see [Installation](../getting-started/installation.md). It needs a running core, and Prometheus holding nthlayer-generate's recording rules.
+
+```bash
+nthlayer-workers serve --core-url http://core:8000 --prometheus-url http://prometheus:9090
+```
+
+Startup, from nthlayer-workers 5.7.1 against nthlayer-core 4.6.1 serving the two [example manifests](../examples/checkout-api.yaml):
+
+```
+[info     ] module_registered              interval=60 module=observe.collect
+[info     ] module_registered              interval=1800 module=observe.drift
+[info     ] module_registered              interval=86400 module=observe.topology
+[info     ] module_registered              interval=10 module=correlate
+[info     ] module_registered              interval=3600 module=correlate.topology
+[info     ] module_registered              interval=3600 module=correlate.contract
+[info     ] module_registered              interval=60 module=learn.outcome
+[info     ] module_registered              interval=30 module=learn.retrospective
+[info     ] module_registered              interval=60 module=measure
+[info     ] module_registered              interval=30 module=respond
+[info     ] runner_starting                modules=['observe.collect', 'observe.drift', ...]
+[info     ] state_restored                 had_state=False keys=[] module=observe.collect
+...
+[info     ] cycle_complete                 duration_ms=26 module=observe.collect
+...
+[info     ] topology_module_no_trace_backend
+[info     ] cycle_complete                 duration_ms=0 module=correlate.topology
+...
+```
+
+The five modules register as ten: observe, correlate and learn each run several jobs on their own timers. Every job runs once at startup, then on its interval.
+
+## The modules
+
+| Job | Interval flag (default) | Reads | Writes to core |
+|---|---|---|---|
+| `observe.collect` | `--collect-interval` (60s) | Manifests from core; `slo:error_budget_remaining:ratio` from Prometheus | One `slo_status` assessment per SLO, and a `portfolio_status` assessment for all services |
+| `observe.drift` | `--drift-interval` (1800s) | Manifests; budget history from Prometheus | `drift_signal` assessments |
+| `observe.topology` | `--topology-interval` (86400s) | Manifests; dependency metrics from Prometheus | `dependency_graph` assessments (blast radius per service) |
+| `measure` | `--measure-interval` (60s) | Manifests; judgment series from Prometheus | `judgment_slo_evaluation` and `judgment_threshold_evaluation` assessments; `quality_breach` and `autonomy_change` verdicts |
+| `correlate` | `--correlate-interval` (10s) | `quality_breach` and `autonomy_change` verdicts; `slo_status` and `drift_signal` assessments; recent changes | `correlation_snapshot` assessments, with a model-written summary |
+| `correlate.topology` | `--topology-drift-interval` (3600s) | Manifests; traces from Tempo | `topology_drift` assessments. Does nothing without `--tempo-endpoint` |
+| `correlate.contract` | `--contract-interval` (3600s) | Manifests; Prometheus | `contract_divergence` assessments |
+| `respond` | `--respond-interval` (30s) | `correlation_snapshot` assessments, falling back to `quality_breach` verdicts; approvals and overrides on its proposals | Cases for the operator queue; triage, investigation, communication and remediation verdicts; outcomes |
+| `learn.outcome` | `--outcome-interval` (60s) | Pending verdicts and their descendants | Outcome resolutions, `calibration_signal` assessments, expiries |
+| `learn.retrospective` | `--retrospective-interval` (30s) | `correlation_snapshot` assessments, their verdict chains and cases | One `retrospective` assessment per snapshot |
+
+How the records chain together: [Verdicts](../concepts/verdicts.md), [Outcomes](../concepts/outcomes.md) and [Judgment SLOs](../concepts/judgment-slos.md).
+
+## Respond proposes, you approve
+
+When respond's remediation step proposes an action, the incident waits for a decision. In bench, rejecting records an override on the remediation verdict; approving records an `approval` verdict as its child. Reject wins if both exist.
+
+An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `yes` or `on`). It is off by default: respond logs `respond_approval_execution_disabled` and the incident keeps waiting. When on, respond runs the action from the packaged safe-action registry (`registry/safe-actions.yaml`), honoring each action's cooldown. Webhook calls go only to hosts in `NTHLAYER_WEBHOOK_ALLOWLIST`; with it unset, every webhook call fails closed.
+
+## Language model
+
+Respond's four agents and correlate's snapshot summary call a model through nthlayer-common. One setting serves the whole process:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
+| `ANTHROPIC_API_KEY` | none | Key for `anthropic/*` models. |
+| `OPENAI_API_KEY` | `not-needed` | Key for OpenAI-compatible providers (local servers often need none). |
+| `OPENAI_API_BASE` | per provider | Endpoint override for any OpenAI-compatible provider. |
+| `AZURE_OPENAI_ENDPOINT` | none | Azure OpenAI resource URL. |
+| `NTHLAYER_LLM_TIMEOUT` | `60` | Seconds per call. |
+| `NTHLAYER_LLM_STUB` | unset | `canned` returns canned responses with no model call, for deterministic local runs. |
+
+The correlate summary does not block a snapshot: if the call fails or times out, the snapshot is still written.
+
+## Configuration
+
+All `serve` flags, from `nthlayer-workers serve --help`:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--core-url` | `http://localhost:8000` | Core's address. |
+| `--instance-id` | `workers-1` | Name on the heartbeat. |
+| `--prometheus-url` | `http://localhost:9090` | Prometheus for observe, measure and correlate. |
+| `--tempo-endpoint` | none | Tempo, for `correlate.topology`. |
+| `--change-lookback-seconds` | `1800` | Attach deploy and config changes up to this long before a window's first breach to its snapshot. |
+| `--change-skew-seconds` | `60` | Also attach changes up to this long after the first breach. |
+| `--retrospective-quiet-minutes` | `10` | Write the retrospective once the incident's chain has been quiet this long and no open case anchors on it. |
+| `--retrospective-max-age-hours` | `24` | Write it at this age regardless. |
+| `--expiry-threshold-days` | `7` | Expire a verdict still without an outcome at this age. |
+| `--min-resolution-age-hours` | `1` | Look for a verdict's outcome once it is this old. |
+| interval flags | see [The modules](#the-modules) | Seconds between runs of each job. |
+
+Environment variables, besides the model settings above. Each is read once at startup; change one and restart.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RESPOND_APPROVED_ACTIONS` | off | Run actions a person approved. |
+| `NTHLAYER_WEBHOOK_ALLOWLIST` | empty (all webhooks refused) | Comma-separated `host` or `host:port` a safe action may call. |
+| `PROMETHEUS_URL` | `http://localhost:9090` | Prometheus for a safe action's post-run check, when its binding names none. |
+| `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | Basic auth for observe's Prometheus queries. `NTHLAYER_METRICS_USER` and `NTHLAYER_METRICS_PASSWORD` are read if these are unset. |
+| `TEMPO_ORG_ID` | empty | Tempo tenant. |
+| `MEASURE_SLO_AUTONOMY` | on | Judgment SLO breaches lower a service's autonomy. Off: still reported, autonomy unchanged. |
+| `MEASURE_THRESHOLD_AUTONOMY` | off | Judgment threshold breaches lower autonomy too, as `high`. |
+| `MEASURE_AUTONOMY_LOW`, `_HIGH`, `_CRITICAL`, `_MULTIPLE`, `_MULTIPLE_CRITICAL` | 1 level, 2 levels, `observer`, `advisor`, `observer` | How far each kind of breach lowers autonomy: a number of levels (0 to 4) or a level name. |
+| `MEASURE_THRESHOLD_INTERVAL` | `900` | Seconds between judgment threshold evaluations. |
+| `MEASURE_THRESHOLD_HEARTBEAT` | `3600` | Seconds between threshold evaluation records when nothing changes. |
+| `MEASURE_RETENTION_CHECK` | on | Check Prometheus retention covers a threshold's window before measuring it. |
+| `NTHLAYER_DEPLOYMENT_ID` | `default` | Deployment id on every record workers sends. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) | none | Export events as OpenTelemetry logs. Needs `nthlayer-common[otel]`. |
+| `OTEL_SDK_DISABLED` | unset | `true` turns that export off. |
+
+## State, health and shutdown
+
+Workers keeps no files. After each run, a job's state (cursors, open incidents, breach decisions) is saved to core, and restored from core at startup. Core answers "nothing saved" for a fresh start; any other failure leaves the job paused, so it never saves blank state over core's copy, and it retries every 30 seconds until core answers.
+
+Workers opens no port. Its health is its heartbeat: after every tick in which a job ran, it posts one heartbeat to core, which `GET /heartbeats` returns:
+
+```json
+[{"component":"workers","instance_id":"workers-1","last_seen":"2026-12-20T22:11:17.577671+00:00","state":{"modules":["observe.collect", ...,"respond"]},"health":"healthy","age_seconds":3.5}]
+```
+
+Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_deferred`, ...). On SIGTERM or SIGINT, the job in flight gets 10 seconds to finish, then the final save gets 10 more; a second signal stops at once and skips the save:
+
+```
+[info     ] signal_received                signal=SIGTERM
+[info     ] runner_shutting_down           not_saved={}
+[info     ] runner_stopped                 final_save=True
+```
+
+## The deployment gate
+
+`nthlayer-workers gate --service <name>` is a one-shot command, not a module. It reads the `slo_status` assessments `observe.collect` writes, compares the remaining budget with the service's tier thresholds, records a `deploy_gate` assessment, and exits `0` (deploy), `2` (blocked) or `1` (could not decide). How it decides: [Deployment gates](../concepts/deployment-gates.md).
+
+## nthlayer-learn
+
+The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`, default `verdicts.db`) directly, not through core. `recommendations` turns a retrospective's suggestions into manifest edits (`--apply-to`, optionally `--pr`), but only from a saved plan (`--from plan.yaml`): `--incident` raises `NotImplementedError` in 5.7.1.
+
+## Limits
+
+- **One workers process per core.** Respond takes no lease, so two processes open duplicate incidents for the same trigger (opensrm-8e06).
+- **Jobs run one after another** in a single loop. A slow run (respond waiting on a model) delays every job behind it.
+- **Correlate reads the newest 100 assessments of each kind** per run. In a burst, older ones beyond that page are missed (opensrm-8e06).
+- **No notifications.** Respond's agents check `SLACK_WEBHOOK_URL`, but under `serve` they have no verdict store to read the verdict back from, so nothing is posted.
+- **The observe CLI is hidden.** Drift, verify, portfolio and the other one-shot observe commands are reachable only as `python -m nthlayer_workers.observe` (opensrm-dhd5). See [Deploy protection](../protect/index.md).
+
+## Sources
+
+- nthlayer-workers `pyproject.toml` (version 5.7.1; console scripts `nthlayer-workers`, `nthlayer-learn`)
+- nthlayer-workers: `src/nthlayer_workers/cli.py:33-78` (`serve` flags), `:80-87` (`gate` flags), `:117-180` (job registration and intervals), `:193-201` (gate exit codes)
+- nthlayer-workers: `src/nthlayer_workers/runner.py:77-113` (tick, sequential runs, shutdown timeouts), `:188-218` (loop), `:231-277` (restore, retry), `:281-306` (state saved per run), `:320-327` (heartbeat), `:329-339` (signals)
+- nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
+- nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:33-60`, `:108-135` (polled kinds; 100-per-kind limit), `:204-228` (changes, summary, `correlation_snapshot`), `:332-345`, `:419` (`topology_drift`), `:527-545`, `:620` (`contract_divergence`); `correlate/traces/tempo.py:41-43`
+- nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
+- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:114-117`, `:139-141`, `:248-292` (single-instance contract, `RESPOND_APPROVED_ACTIONS`), `:840-848`; `respond/approval.py:1-18`; `respond/safe_actions/actions.py:21`; `respond/safe_actions/webhook.py:31-34`, `:85-89`, `:142`, `:260`; `respond/worker.py:337` (no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
+- nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
+- nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
+- Output: published nthlayer-workers 5.7.1 `serve` against published nthlayer-core 4.6.1 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`) and an empty Prometheus 2.51; `GET /heartbeats` from that core; `nthlayer-learn recommendations --incident` run against 5.7.1
