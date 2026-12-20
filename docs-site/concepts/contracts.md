@@ -1,305 +1,100 @@
-# Contracts & Assumptions
+# Contracts and dependencies
 
-NthLayer's verification commands (`nthlayer verify`, `nthlayer check-deploy`) depend on specific contracts between your services and your observability stack. This page documents what NthLayer expects and how to ensure your services meet these requirements.
+OpenSRM v2 keeps the idea of contracts and assumptions, split into two blocks that mirror each other:
 
-## Metric Naming Conventions
+- `spec.contracts`: what this service promises the services that call it, per API operation.
+- `spec.dependencies`: what this service expects from the services it calls. These are its assumptions, written down.
 
-### Required Labels
+Where one service's expectation is higher than its dependency's promise, the caller is exposed. NthLayer checks that at build time, from the manifests, and at run time, against Prometheus.
 
-NthLayer expects metrics to include a `service` label that matches the service name in your `service.yaml`:
+## A contract
 
-```yaml
-# service.yaml
-name: checkout-api
-```
-
-```promql
-# Expected metric labels
-http_requests_total{service="checkout-api", status="200"}
-http_request_duration_seconds_bucket{service="checkout-api", le="0.5"}
-```
-
-### Service Label Matching
-
-The `service` label must exactly match the `name` field in your service.yaml:
-
-| service.yaml name | Expected label |
-|-------------------|----------------|
-| `checkout-api` | `service="checkout-api"` |
-| `user-service` | `service="user-service"` |
-| `PaymentAPI` | `service="PaymentAPI"` |
-
-**Common mistake**: Using `app` or `application` instead of `service`:
-```promql
-# ❌ Won't match
-http_requests_total{app="checkout-api"}
-
-# ✅ Will match
-http_requests_total{service="checkout-api"}
-```
-
-### Status/Code Labels
-
-For availability SLOs, NthLayer expects error status indicators:
-
-| Service Type | Success Pattern | Error Pattern |
-|--------------|-----------------|---------------|
-| API | `status!~"5.."` | `status=~"5.."` |
-| Worker | `status!="failed"` | `status="failed"` |
-| Stream | `status!="error"` | `status="error"` |
-
-Alternatively, use `code` instead of `status`:
-```promql
-http_requests_total{service="checkout-api", code="200"}
-```
-
-## What "Metric Exists" Means
-
-When `nthlayer verify` checks if a metric exists, it queries Prometheus for any time series matching the metric name and service label within the last 5 minutes.
-
-### Verification Query
-
-```promql
-# NthLayer runs approximately this query:
-count(http_requests_total{service="checkout-api"}[5m]) > 0
-```
-
-### What Passes Verification
-
-✅ **Passes**: At least one time series exists with any value
-```
-http_requests_total{service="checkout-api", status="200"} 1523
-```
-
-✅ **Passes**: Multiple time series exist
-```
-http_requests_total{service="checkout-api", status="200"} 1523
-http_requests_total{service="checkout-api", status="500"} 12
-```
-
-### What Fails Verification
-
-❌ **Fails**: No time series in last 5 minutes
-- Service not instrumented
-- Service not running
-- Wrong service label
-
-❌ **Fails**: Metric exists but wrong label
-```
-# Metric exists but service label doesn't match
-http_requests_total{app="checkout-api"} 1523  # Uses 'app' not 'service'
-```
-
-## Required Base Metrics
-
-### API Services (type: api)
-
-| Metric | Purpose | Required For |
-|--------|---------|--------------|
-| `http_requests_total` | Request count | Availability SLO |
-| `http_request_duration_seconds_bucket` | Latency histogram | Latency SLO |
-
-### Worker Services (type: worker)
-
-| Metric | Purpose | Required For |
-|--------|---------|--------------|
-| `job_processed_total` | Job count | Throughput SLO |
-| `job_duration_seconds_bucket` | Job duration | Processing time SLO |
-
-### Stream Services (type: stream)
-
-| Metric | Purpose | Required For |
-|--------|---------|--------------|
-| `messages_processed_total` | Message count | Throughput SLO |
-| `message_processing_duration_seconds_bucket` | Processing time | Latency SLO |
-
-## Multi-Cluster & Multi-Tenant Handling
-
-### Federated Prometheus
-
-If you use Prometheus federation, NthLayer queries the federation endpoint. Ensure:
-
-1. Metrics are federated with original labels intact
-2. The `service` label is not rewritten during federation
-3. Query latency accounts for federation delay
-
-### Multi-Tenant Prometheus (Mimir/Cortex)
-
-Set the tenant header via environment variable:
-
-```bash
-export MIMIR_TENANT_ID=your-tenant
-nthlayer verify services/checkout-api.yaml
-```
-
-Or in your service.yaml:
+From `checkout-api.yaml`:
 
 ```yaml
-environments:
-  production:
-    prometheus:
-      url: https://mimir.example.com/prometheus
-      tenant_id: production
+  contracts:
+    - name: checkout-session-api
+      api_ref:
+        openapi: "./api/checkout-api.yaml"
+        operation_id: "createSession"
+      promise:
+        availability: 0.999
+        latency_p99: 500ms
+        throughput: 5000rps
+      conditions:
+        - "Callers authenticate with a valid service token"
+        - "Idempotency-Key header present on all POST requests"
+      ...
+      contract_owner: "group:default/checkout-platform"
 ```
 
-### Recording Rules
+`contracts` is a list: one service can promise different things on different operations. A contract is not an SLO. checkout-api's internal availability SLO is 0.9995; its contract promises 0.999. The gap is margin the service can spend without breaking a promise. Details: [AUTHORING §4.6](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#46-contracts--what-you-promise-callers) and [§6.1](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#61-contracts-and-slo-are-different-things).
 
-If your SLO metrics are computed via recording rules:
+## A dependency
 
 ```yaml
-# Recording rule
-- record: service:http_requests:rate5m
-  expr: sum(rate(http_requests_total[5m])) by (service)
-```
-
-NthLayer can verify these, but there's a delay:
-- Recording rules evaluate on interval (typically 1-5 minutes)
-- New services may not have recorded metrics immediately
-- Use `--no-fail` flag during initial rollout
-
-## Verification Modes
-
-### Strict Mode (Default)
-
-```bash
-nthlayer verify services/checkout-api.yaml
-```
-
-- Exit code 0: All metrics found
-- Exit code 1: Optional metrics missing (warning)
-- Exit code 2: Required SLO metrics missing (block)
-
-### Lenient Mode
-
-```bash
-nthlayer verify services/checkout-api.yaml --no-fail
-```
-
-- Always exit code 0
-- Prints warnings for missing metrics
-- Use during initial adoption or new service rollout
-
-## Troubleshooting Verification Failures
-
-### "Metric not found" for a running service
-
-1. **Check label spelling**:
-   ```bash
-   # Query Prometheus directly
-   curl "$PROMETHEUS_URL/api/v1/query?query=http_requests_total{service='checkout-api'}"
-   ```
-
-2. **Check service name matches**:
-   ```yaml
-   # service.yaml
-   name: checkout-api  # Must match exactly
-   ```
-
-3. **Check metric exists at all**:
-   ```bash
-   curl "$PROMETHEUS_URL/api/v1/query?query=http_requests_total"
-   ```
-
-### "Metric not found" for a new service
-
-1. **Wait for scrape interval**: Prometheus scrapes every 15-60 seconds
-2. **Generate some traffic**: Metrics may not exist until first request
-3. **Use --no-fail**: For new services, verify in warning mode first
-
-### Recording rule metrics not found
-
-1. **Wait for recording rule evaluation**: Usually 1-5 minutes
-2. **Check recording rule is deployed**: Rules must be loaded by Prometheus
-3. **Check recording rule expression**: Ensure it produces output for your service
-
-## Customizing Metric Names
-
-If your metrics use different names, specify them in your service.yaml:
-
-```yaml
-name: checkout-api
-type: api
-
-slos:
-  - name: availability
-    metric: custom_requests_total  # Instead of http_requests_total
-    success_filter: 'result="success"'  # Instead of status!~"5.."
-
-  - name: latency
-    metric: custom_latency_histogram_seconds_bucket
-```
-
-## OpenSRM Contract Validation
-
-When using the OpenSRM format (`apiVersion: srm/v1`), NthLayer supports richer contract validation through the `ContractRegistry`.
-
-### Contract Block
-
-OpenSRM manifests can declare external contracts — promises your service makes to consumers:
-
-```yaml
-apiVersion: srm/v1
-kind: ServiceReliabilityManifest
-metadata:
-  name: payment-api
-  tier: critical
-spec:
-  type: api
-  slos:
-    availability:
-      target: 99.95          # Internal target (tighter)
-      window: 30d
-  contract:
-    availability: 0.999      # External promise (99.9%)
-    latency:
-      p99: 500ms
   dependencies:
-    - name: user-service
-      type: api
-      critical: true
-      slo:
-        availability: 99.9   # What you expect from this dependency
+    - service: "component:default/payment-service"
+      contract_ref: "contract:payments/payment-authorisation-api"
+      expected_availability: 0.999
+      expected_latency_p99: 500ms
+      fallback:
+        type: fail_closed
+        description: "Reject the checkout rather than confirm an unpaid session"
 ```
 
-Internal SLOs should be tighter than external contracts, giving margin for operational variance.
+NthLayer matches a dependency to another manifest by the name in the entity ref, here `payment-service`. v2 has no `critical:` flag; `fallback` says what happens when the dependency fails. Details: [AUTHORING §4.7](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#47-dependencies--what-you-expect-from-others).
 
-### Cross-Service Validation with `--registry-dir`
+## At build time: `validate --registry-dir`
 
-The `--registry-dir` flag enables validation across multiple service manifests:
+`nthlayer validate` (nthlayer-generate) takes a directory of manifests as a contract registry. It registers every contract in it by service name, then checks the manifest you name against them:
 
-```bash
-nthlayer validate services/payment-api.yaml --registry-dir services/
+```console
+$ nthlayer validate checkout-api.yaml --registry-dir .
+...
+Contract registry: .
+Registered contracts: 2
+
+✓ Valid service definition
+...
 ```
 
-This scans the directory to build a `ContractRegistry`, then validates:
+The check that applies to v2 manifests: a dependency whose `expected_availability` is higher than the weakest `promise.availability` among the dependency's contracts gets a warning. Here neither dependency has a manifest in the directory, so there is nothing to compare and no warning.
 
-1. **Dependency expectation validation** — Warns when a dependency's expected availability (in `dependencies[].slo`) exceeds the provider's published contract. For example, if `payment-api` expects `user-service` at 99.99% but `user-service` only contracts 99.9%.
+Two more checks in the registry, a critical dependency with no contract and whether the critical dependency chain can support the service's own promise, only look at dependencies marked critical. The v2 parser marks one critical only from a `criticality` key the v2 schema does not define, so for a manifest written to the schema they do not run.
 
-2. **Transitive feasibility check** — Warns when a service's contract availability is mathematically infeasible given its critical dependency chain. Uses a serial chain model: if your critical dependencies have availabilities of 99.95% and 99.9%, your maximum achievable is ~99.85%.
+All registry findings are warnings, not errors. A file in the directory that does not load is reported as a warning, and its contracts are not in the registry.
 
-All contract validation produces warnings (not errors) to allow progressive adoption.
+## At run time: correlate's contract module
 
-### ContractRegistry
+`nthlayer-workers serve` (nthlayer-workers) runs `correlate.contract` every hour by default (`--contract-interval`, seconds). For each manifest core serves that has contracts, it compares the promise with what Prometheus shows over 30 days, and when a promise is missed it submits a `contract_divergence` assessment to core.
 
-The `ContractRegistry` is a file-based registry that scans directories for manifest contracts:
+What it compares with what, from the code:
 
-```python
-from nthlayer.specs.contracts import ContractRegistry
+- `promise.availability` against the indicator query of the service's SLO named exactly `availability`. checkout-api's SLO is named `checkout-availability`, so its availability promise is not checked.
+- `promise.latency_p99` against the indicator query of the service's latency SLO, read as seconds. A latency SLO written as a good/total ratio, like `checkout-latency-p99`, has a ratio as its indicator query, not a latency, so this comparison does not measure p99 for it.
 
-# Build registry from a directory of manifests
-registry = ContractRegistry.from_directory("services/")
+Throughput promises are not checked. Correlate's topology module has a check of dependency expectations against trace edges, but core's manifest API serves each dependency's name, type and critical flag only, without `expected_*`, so that check has nothing to compare.
 
-# Validate a specific manifest against the registry
-warnings = registry.validate_dependency_expectations(manifest)
-warnings += registry.validate_transitive_feasibility(manifest)
-```
+## Metric assumptions in generated rules
 
-## Platform Team Checklist
+Generated queries assume the metric labels below. Declare the metrics in `spec.instrumentation.required_metrics` ([AUTHORING §4.8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#48-instrumentation--what-the-service-must-emit)) so the assumption is written next to the SLOs that depend on it. From checkout-api's generated rules:
 
-Before rolling out NthLayer verification to your organization:
+| Assumption | Seen in |
+|---|---|
+| A `service` label equal to the service name | `http_requests_total{service="checkout-api"}` |
+| HTTP status in a `status` label; 5xx is failure | `status!~"5.."` (good), `status=~"5.."` (errors) |
+| A latency histogram with `le` buckets | `http_request_duration_seconds_bucket{...,le="0.3"}` |
 
-- [ ] Standardize on `service` label across all metrics
-- [ ] Document which base metrics each service type must emit
-- [ ] Configure Prometheus federation/tenant access
-- [ ] Test verification against existing services
-- [ ] Start with `--no-fail` and graduate to strict mode
+A metric that does not carry these labels returns nothing, and the SLO shows as not evaluable ([SLOs](slos.md#alerts-an-slo-you-cannot-evaluate)).
+
+## Sources
+
+- opensrm: `spec/v2/AUTHORING.md` §4.6-4.7 (lines 428-492), §6.1; `spec/v2/schema.json` (`Contract`, `Dependency`: no `critical` or `criticality`); `OPENSRM-CORE-v2.md` §6 (lines 514-597)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1180-1245` (dependencies; name from entity ref at `:1193`, `critical` only from `criticality` at `:1211-1222`)
+- nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-175` (`ContractRegistry`, warnings only), `:220-255` (expectation vs promise), `:258-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:612` (`--registry-dir`)
+- nthlayer-generate: `src/nthlayer_generate/specs/validator.py:263-271` (registry warnings added to validate's output)
+- nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `:403,449-500` (dependency guarantee check)
+- nthlayer-core: `src/nthlayer_core/catalogue.py:176-183` (dependencies served without expectations), `src/nthlayer_workers/cli.py:56,149` (interval, default 3600)
+- nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
+- `validate --registry-dir` output and label excerpts: published nthlayer-generate 5.0.14 on `docs-site/examples/`

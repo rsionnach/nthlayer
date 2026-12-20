@@ -1,202 +1,123 @@
-# SLOs & Error Budgets
+# SLOs and error budgets
 
-Service Level Objectives (SLOs) are the foundation of reliability engineering.
+A classical SLO is a target for the share of good events: 99.95% of checkout requests succeed, 99% finish within 300 ms. The error budget is what the target leaves over. At 99.95% over 30 days, 0.05% of requests may fail; once they have, the budget is spent.
 
-## What is an SLO?
+This page covers classical SLOs: is the service up and fast. For whether a service's decisions are right, see [Judgment SLOs](judgment-slos.md).
 
-An SLO is a target for service reliability, expressed as:
+## Declaring them
 
-> "99.9% of requests should succeed over a 30-day window"
-
-Components:
-
-- **Objective**: The target (99.9%)
-- **Indicator**: What we measure (successful requests)
-- **Window**: Time period (30 days)
-
-## Error Budgets
-
-The error budget is the inverse of your SLO:
-
-```
-Error Budget = 100% - SLO Objective
-```
-
-For a 99.9% SLO over 30 days:
-
-```
-Error Budget = 0.1% × 30 days × 24 hours × 60 minutes
-             = 43.2 minutes of allowed downtime
-```
-
-## How NthLayer Uses SLOs
-
-### 1. Automatic Generation
-
-Define your tier, get sensible defaults:
+Classical SLOs are OpenSLO v1 documents under `spec.slo`, inline or by `$ref`. `checkout-api.yaml` has one of each:
 
 ```yaml
-name: payment-api
-tier: critical  # Gets 99.95% availability target
-type: api
+  slo:
+    - apiVersion: openslo/v1
+      kind: SLO
+      metadata:
+        name: checkout-availability
+      spec:
+        service: checkout-api
+        objectives:
+          - displayName: "99.95% of checkout sessions served successfully"
+            target: 0.9995
+    - $ref: "./slos/checkout-latency-p99.yaml"
 ```
 
-### 2. Dashboard Visualization
-
-Generated dashboards show:
-
-- Current SLO compliance
-- Error budget remaining
-- Burn rate trends
-
-### 3. Portfolio View
-
-See all services at once:
-
-```bash
-nthlayer portfolio
-```
-
-### 4. Live Queries
-
-Query Prometheus for real-time status:
-
-```bash
-nthlayer slo collect payment-api.yaml
-```
-
-## SLO Types
-
-### Availability SLO
-
-Percentage of successful requests:
+The referenced latency SLO gives its own good and total queries, and states its bound in an annotation:
 
 ```yaml
-resources:
-  - kind: SLO
-    name: availability
-    spec:
-      objective: 99.95
-      window: 30d
-      indicator:
-        type: availability
-        query: |
-          sum(rate(http_requests_total{service="$service",status!~"5.."}[5m])) /
-          sum(rate(http_requests_total{service="$service"}[5m]))
+  annotations:
+    opensrm.nthlayer.io/latency-threshold: "300ms"
+  ...
+        good:
+          ...
+              query: sum(rate(http_request_duration_seconds_bucket{service="checkout-api",le="0.3"}[5m]))
+        total:
+          ...
+              query: sum(rate(http_request_duration_seconds_count{service="checkout-api"}[5m]))
 ```
 
-### Latency SLO
+Targets are ratios: `0.9995`, not `99.95`. Field detail: [AUTHORING §4.3](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#43-slo--classical-slos). The tier does not set targets; see [Service tiers](tiers.md).
 
-Percentage of requests under a threshold:
+## What generate builds
+
+`nthlayer apply checkout-api.yaml` (nthlayer-generate) writes three files that matter here. All excerpts below are its real output.
+
+### Recording rules: the SLI and the budget
+
+For the availability SLO, which declares no indicator, generate writes the queries itself over `http_requests_total`, counting non-5xx as good:
 
 ```yaml
-resources:
-  - kind: SLO
-    name: latency-p99
-    spec:
-      objective: 99.0
-      window: 30d
-      threshold_ms: 200
-      indicator:
-        type: latency
-        percentile: 99
-        query: |
-          histogram_quantile(0.99,
-            sum by (le) (rate(http_request_duration_seconds_bucket{service="$service"}[5m]))
-          )
+  - record: slo:availability:ratio
+    expr: slo:requests_success:30d{service="checkout-api",slo="checkout-availability"}
+      / (slo:requests_total:30d{service="checkout-api",slo="checkout-availability"}
+      > 0)
+    labels:
+      service: checkout-api
+      slo: checkout-availability
+      objective: '99.95'
+  - record: slo:error_budget_remaining:ratio
+    expr: 1 - ((1 - slo:availability:ratio{service="checkout-api",slo="checkout-availability"})
+      / (1 - 0.9995))
+    labels:
+      service: checkout-api
+      slo: checkout-availability
+      objective: '99.95'
 ```
 
-### Throughput SLO
+The latency SLO gets `slo:sli_good:rate`, `slo:sli_total:rate`, their 30-day ratio `slo:sli:ratio`, and its own `slo:error_budget_remaining:ratio` with `objective: '99.0'`.
 
-Minimum requests/operations per second:
+`slo:error_budget_remaining:ratio` is the one series the rest of NthLayer depends on. Its name and labels (`service`, `slo`, `objective`) are defined once in nthlayer-common, and generate writes it from that definition. It is signed: `1.0` is a full budget, `0.0` is spent, below zero is overspent. If checkout availability sits at 99.97%, the budget remaining is `1 - 0.0003/0.0005 = 0.4`.
+
+Generate writes it for availability, latency and error-rate SLOs. Throughput, freshness and lag SLOs get none.
+
+### Sloth spec: burn-rate alerts
+
+Burn-rate alerting is delegated to [Sloth](https://sloth.dev). Generate writes a Sloth spec, `sloth/checkout-api.yaml`, with the error and total queries templated on `{{.window}}`; Sloth turns it into multi-window burn-rate rules. Run Sloth on it yourself; generate does not.
 
 ```yaml
-resources:
-  - kind: SLO
-    name: throughput
-    spec:
-      objective: 99.0
-      window: 30d
-      threshold_rps: 100
-      indicator:
-        type: throughput
-        query: sum(rate(http_requests_total{service="$service"}[5m]))
+- name: checkout-availability
+  objective: 99.95
+  sli:
+    events:
+      error_query: (sum(rate(http_requests_total{service="checkout-api",status=~"5.."}[{{.window}}]))
+        or (0 * sum(rate(http_requests_total{service="checkout-api"}[{{.window}}]))))
+      total_query: sum(rate(http_requests_total{service="checkout-api"}[{{.window}}]))
+  alerting:
+    name: CheckoutApiCheckoutAvailability
+    ...
 ```
 
-## Tier-Based Defaults
+Every tier gets a ticket alert; only `critical` gets a page alert ([tiers](tiers.md#what-tier-changes-in-generates-output)).
 
-| Tier | Availability | Latency (p99) | Error Budget |
-|------|--------------|---------------|--------------|
-| **Critical** | 99.95% | 200ms | 21.6 min/month |
-| **Standard** | 99.9% | 500ms | 43.2 min/month |
-| **Low** | 99.5% | 1000ms | 216 min/month |
+### Alerts: an SLO you cannot evaluate
 
-## Budget Consumption
-
-NthLayer tracks how much budget has been consumed:
-
-| Status | Budget Consumed | Action |
-|--------|-----------------|--------|
-| **Healthy** | < 80% | Continue normal development |
-| **Warning** | 80-100% | Slow down, focus on stability |
-| **Critical** | 100-150% | Freeze changes, investigate |
-| **Exhausted** | > 150% | Incident mode, all hands |
-
-## Best Practices
-
-### 1. Start Conservative
-
-Begin with achievable targets and tighten over time:
+`alerts.yaml` holds one `SLONotEvaluable` alert per SLO. It fires when the SLI has no value or is NaN for an hour, for example because the service gets no traffic or its metrics are missing. No data is not the same as meeting the objective:
 
 ```yaml
-# Start here
-tier: standard  # 99.9%
-
-# After proving stability
-tier: critical  # 99.95%
+  - alert: SLONotEvaluable
+    expr: absent(slo:availability:ratio{service="checkout-api",slo="checkout-availability"}) or (slo:availability:ratio{service="checkout-api",slo="checkout-availability"}
+      != slo:availability:ratio{service="checkout-api",slo="checkout-availability"})
+    for: 1h
+    labels:
+      slo: checkout-availability
+      severity: info
+      ...
 ```
 
-### 2. Match Business Impact
+## Who reads the budget
 
-Tier should reflect business criticality:
+Once Prometheus evaluates the recording rules, `nthlayer-workers serve` (nthlayer-workers) reads `slo:error_budget_remaining:ratio`:
 
-- **Critical**: Payment processing, authentication
-- **Standard**: Main application features
-- **Low**: Internal tools, analytics
+- **measure** evaluates each SLO from its budget, per service and SLO.
+- **correlate** checks the service's worst budget, naming the SLO, when it looks for SLO breaches.
+- **observe** drift finds which SLOs have a budget series, then tracks each budget over time.
 
-### 3. Use Multiple SLOs
+`nthlayer-workers gate` then compares the budget with the tier's thresholds; see [Deployment gates](deployment-gates.md). Without the recording rules loaded, none of these has data.
 
-Cover different failure modes:
+## Sources
 
-```yaml
-resources:
-  - kind: SLO
-    name: availability
-    spec:
-      objective: 99.95
-
-  - kind: SLO
-    name: latency-p99
-    spec:
-      objective: 99.0
-      threshold_ms: 200
-
-  - kind: SLO
-    name: latency-p50
-    spec:
-      objective: 99.9
-      threshold_ms: 50
-```
-
-### 4. Review Regularly
-
-Use the portfolio view for weekly reviews:
-
-```bash
-nthlayer portfolio --format json > slo-review-$(date +%Y%m%d).json
-```
-
-## Further Reading
-
-- [Google SRE Book - SLOs](https://sre.google/sre-book/service-level-objectives/)
-- [The Art of SLOs](https://sre.google/workbook/implementing-slos/)
+- Excerpts: `recording-rules.yaml`, `sloth/checkout-api.yaml`, `alerts.yaml` from `nthlayer apply docs-site/examples/checkout-api.yaml`, published nthlayer-generate 5.0.14
+- nthlayer-common: `src/nthlayer_common/manifest/slo_series.py:1-17` (the budget is the shared series; which SLO kinds get one), `:65-71` (`ERROR_BUDGET_REMAINING`, labels, sign)
+- nthlayer-generate: `src/nthlayer_generate/recording_rules/manifest_builder.py:1237-1270` (budget rule from `ERROR_BUDGET_REMAINING`), `src/nthlayer_generate/generators/sloth.py:692-752` (Sloth alerting block), `src/nthlayer_generate/generators/slo_not_evaluable_alerts.py:1-30` (`SLONotEvaluable`)
+- nthlayer-workers: `src/nthlayer_workers/measure/adapters/prometheus.py:249` (measure), `src/nthlayer_workers/correlate/prometheus.py:70` (correlate, `bottomk(1, ...)`), `src/nthlayer_workers/observe/drift/analyzer.py:165,201` (drift)
+- opensrm: `spec/v2/AUTHORING.md` §4.3 (lines 289-355)

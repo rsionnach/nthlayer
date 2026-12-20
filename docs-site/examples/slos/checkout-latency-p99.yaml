@@ -1,0 +1,36 @@
+# OpenSLO v1 SLO, $ref'd by services/api.yaml (`spec.slo`).
+# An OpenSLO document, not an OpenSRM one: validate.sh skips it.
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: checkout-latency-p99
+  displayName: Checkout latency p99
+  annotations:
+    # The bound, also written as le="0.3" in the good query (CORE §4.2.1).
+    opensrm.nthlayer.io/latency-threshold: "300ms"
+spec:
+  service: checkout-api
+  description: "Share of checkout session requests answered within 300ms"
+  indicator:
+    metadata:
+      name: checkout-fast-requests
+    spec:
+      ratioMetric:
+        counter: true
+        good:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: sum(rate(http_request_duration_seconds_bucket{service="checkout-api",le="0.3"}[5m]))
+        total:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: sum(rate(http_request_duration_seconds_count{service="checkout-api"}[5m]))
+  timeWindow:
+    - duration: 30d
+      isRolling: true
+  budgetingMethod: Occurrences
+  objectives:
+    - displayName: "99% of checkout requests within 300ms"
+      target: 0.99
