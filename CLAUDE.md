@@ -60,8 +60,11 @@ Each active component has its own `CLAUDE.md`.
   learn. Communicates with core via HTTP API only.
 - `nthlayer-bench/` — Tier 3 Textual TUI operator interface.
   Communicates with core via HTTP API only.
-- `nthlayer-override-adapter/` — ingests human overrides (Slack, Jira,
-  webhooks) and binds each to its verdict by decision ID.
+- `nthlayer-override-adapter/` — ingests human overrides over HTTP (one
+  canonical override, a batch, or any tool's webhook through a configured
+  field mapping) and binds each to its verdict by decision ID. It has no
+  Slack- or Jira-specific code; a native Slack adapter is deferred
+  (opensrm-jmy.17).
 - `opensrm/` — OpenSRM specification (no code deps).
 - `nthlayer-common/` — shared library: LLM wrappers, providers,
   identity resolution, errors, tier definitions, manifest parser,
