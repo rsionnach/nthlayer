@@ -292,6 +292,18 @@ examples, generator-specific scripts.
     the owner merges it by hand (opensrm-pu5l). It reads the command with
     `shell_scan.py`. Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
+  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
+    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses
+    `git pull`/`merge`/`rebase`/`reset`/`checkout`/`switch` aimed at a
+    member's main checkout while another session's live lock belongs to a
+    repo whose gate reads it. Which gates read a checkout is derived from the
+    repos (the gated repo, the front door via the `.claude/bin` shims,
+    `"../<member>"` paths in `pyproject.toml` and `conftest.py`, every
+    sibling for tests reading `NTHLAYER_ECOSYSTEM_ROOT`); a lock counts until
+    `r5-lock.sh`'s absolute TTL; anything it cannot read refuses. Sibling
+    worktrees are exempt. Reads commands with `shell_scan.py`. Standard
+    library and git only. Tests: `test/test_r5_pull_check.py`, on the
+    runner's Python and on 3.9.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -365,6 +377,7 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
+    `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth); and
     `test/test_release_please_tags.py` (opensrm-j6ou).

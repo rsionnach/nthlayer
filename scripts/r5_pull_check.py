@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Refuse moving a main checkout that another session's live gate reads [opensrm-pt22].
+
+CLAUDE.md ("Parallel lanes") says to pull a member's main checkout only
+between gates. That rule was advisory: on 2026-12-18 a lane pulled the opensrm
+main checkout while another session's gate held the opensrm lock, the lock
+listing in the same command as the pull and nothing making the pull wait on
+it. A pull can also change ANOTHER repo's gate inputs: consumers import
+``../nthlayer-common`` from its main checkout, nthlayer-common's tests read the
+spec from ``../opensrm``, and every gate runs ``nthlayer/scripts/*.py`` from
+the front door's main checkout. A gate whose inputs move under it produces a
+clean record for a tree it never tested (the opensrm-p3bm failure mode).
+
+The workspace's PreToolUse hook ``.claude/hooks/r5-pull-gate.sh`` runs
+``hook``; like the merge hook (``r5_merge_check.py``) it guards against a
+mistake, not a deliberate act.
+
+What it refuses: a ``git`` command whose subcommand moves a checkout (``pull``,
+``merge``, ``rebase``, ``reset``, ``checkout``, ``switch``) aimed at a member's
+MAIN checkout, while a live lock held by another session belongs to a repo
+whose gate reads that checkout. A sibling worktree is never guarded, and
+neither is a directory outside the ecosystem.
+
+- **Which directory.** ``git -C <dir>`` (cumulative, as git applies it), else
+  the session's cwd from the hook payload, changed by each ``cd`` before the
+  command in the same line, in order. A subshell's ``cd`` is read as if it
+  stayed in force: a miss is possible after ``(cd x); git pull``, a false
+  refusal after ``(cd main); cd worktree``. A directory it cannot know (a
+  ``$VAR``, ``--git-dir``/``--work-tree``) is refused whenever any foreign
+  live lock exists.
+- **Main checkout.** Its top level sits directly under the ecosystem root and
+  its ``.git`` is a directory (a linked worktree has a ``.git`` file).
+- **Which gates read it** (``reads``), derived from the repos, never a hand
+  list: the gated repo itself; the front door, because every gate runs its
+  scripts through ``.claude/bin`` shims (``FRONT_DOOR_FORMS``);
+  every member a ``"../<member>"`` path names in the gated repo's
+  ``pyproject.toml`` (uv path sources) or any of its ``conftest.py`` files
+  (nthlayer-common's ``opensrm_spec_dir`` default); and every member when its
+  tests read ``NTHLAYER_ECOSYSTEM_ROOT`` (the front door's seam tests read the
+  siblings' main checkouts). A repo whose files cannot be read reads
+  everything.
+- **Live.** A lock counts until ``r5-lock.sh``'s absolute TTL
+  (``ABSOLUTE_TTL_SECONDS``), not only its lease: a reviewer often runs longer
+  than the 15-minute lease without a refresh, so a lease-stale lock is still,
+  most often, a gate in flight. A dead supervisor's lock is cleared by the
+  owner (``rm .claude/r5-supervisor-<repo>.lock``). A lock, a timestamp or a
+  constant that cannot be read counts as live: a guard that fails open is the
+  pull it exists to stop.
+- **Another session.** The lock's ``session_id`` differs from the payload's.
+  With no session id in the payload, every lock is another session's.
+
+Remaining race: a lock taken between this check and the pull (seconds).
+
+Standard library only, like the other R5 scripts; it reads commands with
+``shell_scan.py``.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import shell_scan  # noqa: E402  (sibling script)
+
+MOVING_SUBCOMMANDS = ("pull", "merge", "rebase", "reset", "checkout", "switch")
+# git's global options that take the next word as their value (git(1)).
+VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                 "--exec-path", "--config-env", "--super-prefix")
+# Options that point git at another repository: the target cannot be known.
+ELSEWHERE_OPTIONS = ("--git-dir", "--work-tree")
+LOCK_PREFIX = "r5-supervisor-"
+LOCK_SUFFIX = ".lock"
+NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+UNKNOWN = None  # a target directory the check cannot resolve
+# How a .claude/bin shim names the front door's scripts: "$ROOT/nthlayer/scripts/"
+# or, overridable, "${NTHLAYER_FRONT_DOOR:-$ROOT/nthlayer}/scripts/".
+FRONT_DOOR_FORMS = ("/nthlayer/scripts/", "/nthlayer}/scripts/")
+
+
+# ------------------------------------------------------------ commands
+
+def _resolve(base: Path | None, word: str) -> Path | None:
+    """A directory word resolved against ``base``, or UNKNOWN."""
+    if base is UNKNOWN or "$" in word or "`" in word:
+        return UNKNOWN
+    path = Path(os.path.expanduser(word))
+    return path if path.is_absolute() else base / path
+
+
+def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
+    """``(subcommand, directory)`` for each checkout-moving git command in a
+    command line, the directory UNKNOWN when it cannot be resolved. Raises
+    ValueError for a line the scanner cannot read."""
+    moves = []
+    here = cwd
+    for words in shell_scan.commands_in(command):
+        args = shell_scan.arguments(words)
+        if not args:
+            continue
+        if args[0] == "cd":
+            here = _resolve(here, args[1] if len(args) > 1 else "~")
+            continue
+        if Path(args[0]).name != "git":
+            continue
+        target, elsewhere, i = here, False, 1
+        while i < len(args) and args[i].startswith("-"):
+            opt = args[i]
+            name = opt.split("=", 1)[0]
+            if name in ELSEWHERE_OPTIONS:
+                elsewhere = True
+            if opt == "-C" and i + 1 < len(args):
+                target = _resolve(target, args[i + 1])
+            if opt in VALUE_OPTIONS and "=" not in opt:
+                i += 1
+            i += 1
+        if i < len(args) and args[i] in MOVING_SUBCOMMANDS:
+            moves.append((args[i], UNKNOWN if elsewhere else target))
+    return moves
+
+
+# ------------------------------------------------------------ the workspace
+
+def main_checkout(root: Path, directory: Path) -> str | None:
+    """The member whose MAIN checkout holds ``directory``, else None (a sibling
+    worktree, a directory outside the ecosystem, or not a checkout)."""
+    if not directory.is_dir():
+        return None
+    out = subprocess.run(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True, check=False)
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    top = Path(out.stdout.strip()).resolve()
+    if top.parent != root.resolve() or not (top / ".git").is_dir():
+        return None
+    return top.name
+
+
+def members(root: Path) -> list[str]:
+    """The member repos: main checkouts directly under the root."""
+    return sorted(p.name for p in root.iterdir() if (p / ".git").is_dir())
+
+
+def _named_paths(text: str, names: list[str]) -> set[str]:
+    """Each name in ``names`` that ``text`` spells as ``../<name>`` followed by
+    something that cannot continue a name (so ``../nthlayer`` is not
+    ``../nthlayer-common``)."""
+    found = set()
+    for name in names:
+        needle = "../" + name
+        start = text.find(needle)
+        while start != -1:
+            end = start + len(needle)
+            if end == len(text) or text[end] not in NAME_CHARS:
+                found.add(name)
+                break
+            start = text.find(needle, end)
+    return found
+
+
+def _texts(paths) -> list[str]:
+    return [p.read_text(encoding="utf-8", errors="replace") for p in paths]
+
+
+def reads(root: Path, repo: str, names: list[str]) -> set[str]:
+    """The main checkouts a gate in ``repo`` reads (module docstring)."""
+    read = {repo}
+    try:
+        shims = _texts(sorted((root / ".claude" / "bin").glob("*.sh")))
+        if any(form in text for text in shims for form in FRONT_DOOR_FORMS):
+            read.add("nthlayer")
+        checkout = root / repo
+        config = _texts([checkout / "pyproject.toml"] if (checkout / "pyproject.toml").exists()
+                        else [])
+        config += _texts(p for p in checkout.rglob("conftest.py") if ".venv" not in p.parts)
+        for text in config:
+            read |= _named_paths(text, names)
+        tests = [p for d in ("test", "tests") if (checkout / d).is_dir()
+                 for p in (checkout / d).rglob("*.py")]
+        if any("NTHLAYER_ECOSYSTEM_ROOT" in text for text in _texts(tests)):
+            read |= set(names)
+    except OSError:
+        return set(names)
+    return read
+
+
+# ------------------------------------------------------------ locks
+
+def _constant(root: Path, name: str) -> int | None:
+    """An integer ``NAME=<n>`` assignment from r5-lock.sh, or None."""
+    try:
+        lines = (root / ".claude" / "hooks" / "r5-lock.sh").read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if line.startswith(name + "="):
+            value = line[len(name) + 1:].split("#", 1)[0].strip()
+            return int(value) if value.isdigit() else None
+    return None
+
+
+def _age(stamp, now: datetime.datetime) -> float | None:
+    try:
+        then = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return (now - then.replace(tzinfo=datetime.timezone.utc)).total_seconds()  # noqa: UP017 (3.9: the hook runs the system python3)
+
+
+def foreign_locks(root: Path, session: str | None, now: datetime.datetime) -> list[dict]:
+    """The live locks another session holds: ``{repo, target, why}``."""
+    ttl = _constant(root, "ABSOLUTE_TTL_SECONDS")
+    held = []
+    for path in sorted((root / ".claude").glob(LOCK_PREFIX + "*" + LOCK_SUFFIX)):
+        repo = path.name[len(LOCK_PREFIX):-len(LOCK_SUFFIX)]
+        try:
+            lock = json.loads(path.read_text())
+            if not isinstance(lock, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as exc:
+            held.append({"repo": repo, "target": "?", "why": f"unreadable lock ({exc})"})
+            continue
+        if session and lock.get("session_id") == session:
+            continue
+        age = _age(lock.get("acquired_at"), now)
+        if ttl is not None and age is not None and age > ttl:
+            continue
+        held.append({"repo": lock.get("repo") or repo, "target": lock.get("target", "?"),
+                     "why": f"held by session {lock.get('session_id', '?')}"})
+    return held
+
+
+# ------------------------------------------------------------ the check
+
+def refusals(root: Path, command: str | None, cwd: Path | None, session: str | None,
+             now: datetime.datetime) -> list[str]:
+    """Why each move in ``command`` is refused; empty when it may go ahead.
+    ``command`` None is a payload that could not be read but names git and a
+    moving subcommand: a move to an unknown checkout."""
+    if command is None:
+        moves = [("git (unreadable hook payload)", UNKNOWN)]
+    elif "git" not in command:
+        return []
+    else:
+        moves = _moves_or_unknown(command, cwd)
+    if not moves:
+        return []
+    return _judge(root, moves, session, now)
+
+
+def _moves_or_unknown(command: str, cwd: Path | None) -> list:
+    try:
+        return moves_in(command, cwd)
+    except ValueError as exc:
+        words = shell_scan.commands_in(command, strict=False)
+        if not any(Path(w[0]).name == "git" and set(w) & set(MOVING_SUBCOMMANDS)
+                   for w in map(shell_scan.arguments, words) if w):
+            return []
+        return [(f"git (unparseable: {exc})", UNKNOWN)]
+
+
+def _judge(root: Path, moves: list, session: str | None, now: datetime.datetime) -> list[str]:
+    locks = foreign_locks(root, session, now)
+    if not locks:
+        return []
+    names = members(root)
+    found = []
+    for sub, directory in moves:
+        if directory is UNKNOWN:
+            found.append(f"{sub}: cannot tell which checkout it moves, and "
+                         + "; ".join(f"{lk['repo']} ({lk['target']}, {lk['why']})" for lk in locks)
+                         + " is live")
+            continue
+        repo = main_checkout(root, directory)
+        if repo is None:
+            continue
+        for lk in locks:
+            if repo in reads(root, lk["repo"], names):
+                found.append(f"git {sub} in the {repo} main checkout: the {lk['repo']} gate "
+                             f"({lk['target']}, {lk['why']}) reads it")
+    return found
+
+
+def hook(root: Path, payload: str, now: datetime.datetime | None = None) -> int:
+    now = now or datetime.datetime.now(datetime.timezone.utc)  # noqa: UP017 (3.9: the hook runs the system python3)
+    try:
+        data = json.loads(payload)
+        command = data.get("tool_input", {}).get("command", "")
+        cwd = data.get("cwd")
+        session = data.get("session_id")
+    except (ValueError, AttributeError):
+        data = None
+    if data is None or not isinstance(command, str):
+        if "git" not in payload or not any(s in payload for s in MOVING_SUBCOMMANDS):
+            return 0
+        command, cwd, session = None, None, None
+    found = refusals(root, command, Path(cwd) if isinstance(cwd, str) else UNKNOWN,
+                     session if isinstance(session, str) else None, now)
+    if not found:
+        return 0
+    for why in found:
+        print(f"r5-pull-check: refused [opensrm-pt22]: {why}.", file=sys.stderr)
+    print("r5-pull-check: wait for that gate to finish, or work in a sibling worktree "
+          "(.claude/bin/eco-worktree.sh). A dead supervisor's lock is cleared by the "
+          "owner: rm .claude/r5-supervisor-<repo>.lock.", file=sys.stderr)
+    return 2
+
+
+def main(argv: list) -> int:
+    usage = "usage: r5_pull_check.py hook --root <dir>  (payload on stdin)"
+    if argv[:2] != ["hook", "--root"] or len(argv) != 3:
+        print(usage, file=sys.stderr)
+        return 1
+    return hook(Path(argv[2]), sys.stdin.read())
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -381,10 +381,30 @@ that is the provenance pass's kill check.
   for `Bash` and `Write|Edit|MultiEdit|NotebookEdit` once this code is on
   `main`: the shim runs main's `r5_state.py`, and one without `hook` would
   refuse every call naming a state file.
+- **Pull guard.** `scripts/r5_pull_check.py`, run by the workspace's
+  PreToolUse hook `.claude/hooks/r5-pull-gate.sh` on every Bash call that
+  names git, refuses `git pull`, `merge`, `rebase`, `reset`, `checkout` or
+  `switch` aimed at a member's main checkout while another session's live
+  lock belongs to a repo whose gate reads that checkout (opensrm-pt22). On
+  2026-12-18 a lane pulled the opensrm main checkout during another session's
+  opensrm gate; "pull main only between gates" was advice. Which gates read
+  a checkout is derived, never listed: the gated repo itself; the front door
+  for every gate (the `.claude/bin` shims run its scripts); each sibling a
+  `"../<member>"` path names in the gated repo's `pyproject.toml` or a
+  `conftest.py` (uv path sources, nthlayer-common's spec checkout); and every
+  sibling for a repo whose tests read `NTHLAYER_ECOSYSTEM_ROOT` (the front
+  door's seam tests). A lock counts until `r5-lock.sh`'s absolute TTL, not
+  its 15-minute lease, because a reviewer often outruns the lease; an
+  unreadable lock, a directory it cannot resolve (`$VAR`, `--git-dir`) or an
+  unparseable command counts against the pull. Sibling worktrees are never
+  guarded. The directory is `git -C`, else the session's cwd changed by each
+  earlier `cd` in the line; a subshell's `cd` is read as if it stayed, the
+  one known blind spot besides the seconds between check and pull. The hook
+  is registered once this code is on `main`, as the state guard was.
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
-  touches nothing live; the state writer by `test/test_r5_state.py`, in the
-  front door's CI.
+  touches nothing live; the state writer by `test/test_r5_state.py`, and the
+  pull guard by `test/test_r5_pull_check.py`, in the front door's CI.
 
 ### What a clean gate means
 
