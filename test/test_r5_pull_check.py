@@ -321,6 +321,57 @@ def test_pushd_and_popd_change_the_directory_as_cd_does(eco):
                eco) == 0
 
 
+@pytest.mark.parametrize("command", ["grep -rn 'git pull' docs/", 'rg "git reset --hard" CLAUDE.md',
+                                     "egrep 'git (pull|merge)' notes.md"],
+                         ids=["grep", "rg", "egrep"])
+def test_a_search_for_git_text_is_no_move(eco, command):
+    lock(eco, "nthlayer-site")
+    assert run(eco, command, eco) == 0
+
+
+@pytest.mark.parametrize("cd,refused", [("cd -- ../nthlayer-common", True),
+                                        ("cd -L ../nthlayer-common", True),
+                                        ("cd -P ../nthlayer-common", True),
+                                        ("cd -", True)],
+                         ids=["double-dash", "logical", "physical-unknown", "oldpwd-unknown"])
+def test_cd_options_are_not_read_as_the_directory(eco, cd, refused):
+    """bash(1) cd [-L|[-P [-e]] [-@]] [dir]; cd - is OLDPWD. -P and - are UNKNOWN."""
+    lock(eco, "nthlayer-generate")
+    assert run(eco, f"{cd} && git pull", eco / "nthlayer-common-wip") == (2 if refused else 0)
+
+
+def test_cd_folds_dot_dot_logically_as_bash_does(eco):
+    """From a cwd that no longer exists, cd ../x still names <parent>/x."""
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "cd ../nthlayer-common && git pull", eco / "deleted-dir") == 2
+
+
+def test_the_lock_file_name_names_the_gated_repo(eco):
+    """A non-string repo field (or a wrong one) does not change the key."""
+    path = lock(eco, "nthlayer-generate")
+    data = json.loads(path.read_text())
+    data["repo"] = 5
+    path.write_text(json.dumps(data))
+    assert run(eco, "git -C nthlayer-common pull", eco) == 2
+
+
+def test_a_lock_for_a_repo_not_on_disk_reads_every_checkout(eco):
+    lock(eco, "nthlayer-ghost")
+    assert run(eco, "git -C nthlayer-site pull", eco) == 2
+
+
+def test_a_lock_released_before_it_is_read_does_not_hold(eco, monkeypatch):
+    path = lock(eco, "nthlayer-generate")
+    real = Path.read_text
+
+    def vanish(self, *a, **k):
+        if self == path:
+            path.unlink()
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", vanish)
+    assert pc.foreign_locks(eco, ME, NOW) == []
+
+
 def test_cd_changes_the_directory_for_later_commands_only(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, "git pull; cd nthlayer-common", eco / "nthlayer-common-wip") == 0

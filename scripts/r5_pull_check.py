@@ -83,7 +83,7 @@ ELSEWHERE_OPTIONS = ("--git-dir", "--work-tree")
 WRAPPERS = ("env", "sudo", "command", "builtin", "time", "timeout", "nice", "nohup",
             "exec", "xargs", "stdbuf", "ionice", "chrt", "doas")
 # Commands whose arguments are prose (bead notes, PR bodies), never run.
-PROSE_COMMANDS = ("bd", "gh")
+PROSE_COMMANDS = ("bd", "gh", "grep", "egrep", "fgrep", "rg", "ag", "ack")
 # Shells whose -c argument is a command line of its own (bash(1), OPTIONS).
 SHELLS = ("bash", "sh", "dash", "zsh", "ksh")
 LOCK_PREFIX = "r5-supervisor-"
@@ -97,12 +97,34 @@ FRONT_DOOR_FORMS = ("/nthlayer/scripts/", "/nthlayer}/scripts/")
 
 # ------------------------------------------------------------ commands
 
-def _resolve(base: Path | None, word: str) -> Path | None:
-    """A directory word resolved against ``base``, or UNKNOWN."""
+def _resolve(base: Path | None, word: str, logical: bool = False) -> Path | None:
+    """A directory word resolved against ``base``, or UNKNOWN. ``logical``
+    folds ``..`` textually, as bash's ``cd`` does (bash(1), cd: ``-L`` is the
+    default); ``git -C`` changes directory physically, so it does not."""
     if base is UNKNOWN or "$" in word or "`" in word:
         return UNKNOWN
     path = Path(os.path.expanduser(word))
-    return path if path.is_absolute() else base / path
+    path = path if path.is_absolute() else base / path
+    return Path(os.path.normpath(path)) if logical else path
+
+
+def _cd_target(here: Path | None, args: list) -> Path | None:
+    """Where ``cd`` (args[0] onwards) goes: its options (``-L``, ``-P``, ``-e``,
+    ``-@``) and ``--`` skipped; ``cd -`` (OLDPWD) and a ``-P`` (physical) cd
+    are UNKNOWN, since the check sees neither OLDPWD nor symlinks; no
+    directory means HOME."""
+    words = args[1:]
+    physical = False
+    while words and words[0].startswith("-") and words[0] != "-":
+        physical = physical or words[0] != "--" and "P" in words[0]
+        done = words[0] == "--"
+        words = words[1:]
+        if done:
+            break
+    if words and words[0] == "-":
+        return UNKNOWN
+    target = _resolve(here, words[0] if words else "~", logical=not physical)
+    return UNKNOWN if physical else target
 
 
 def _is_assignment(word: str) -> bool:
@@ -185,8 +207,9 @@ def _names_a_move(args: list) -> bool:
     """Whether any word, split on whitespace, holds a word named ``git`` with a
     moving subcommand after it: the last net for a git this module cannot
     place (``ssh host 'git pull'``, a shell form ``_nested`` does not read).
-    ``bd`` and ``gh`` (``PROSE_COMMANDS``) are skipped: their arguments are
-    bead notes and PR bodies, prose that names git pull without running it."""
+    ``PROSE_COMMANDS`` are skipped: ``bd`` and ``gh`` arguments are bead notes
+    and PR bodies, and a search tool's are patterns, text that names git pull
+    without running it."""
     if args and Path(args[0]).name in PROSE_COMMANDS:
         return False
     for word in args:
@@ -209,12 +232,12 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
         if not args:
             continue
         if args[0] == "cd":
-            here = _resolve(here, args[1] if len(args) > 1 else "~")
+            here = _cd_target(here, args)
             continue
         if args[0] == "pushd":  # bash(1) DIRECTORY STACK
             targets = [w for w in args[1:] if not w.startswith(("-", "+"))]
             pushed.append(here)
-            here = _resolve(here, targets[0]) if targets else UNKNOWN
+            here = _resolve(here, targets[0], logical=True) if targets else UNKNOWN
             continue
         if args[0] == "popd":
             here = pushed.pop() if pushed else UNKNOWN
@@ -296,6 +319,8 @@ def _texts(paths) -> list[str]:
 def reads(root: Path, repo: str, names: list[str]) -> set[str]:
     """The main checkouts a gate in ``repo`` reads (module docstring)."""
     read = {repo}
+    if not (root / repo).is_dir():
+        return set(names) | read  # a repo it cannot read reads everything
     try:
         shims = _texts(sorted((root / ".claude" / "bin").glob("*.sh")))
         if any(form in text for text in shims for form in FRONT_DOOR_FORMS):
@@ -343,11 +368,15 @@ def foreign_locks(root: Path, session: str | None, now: datetime.datetime) -> li
     ttl = _constant(root, "ABSOLUTE_TTL_SECONDS")
     held = []
     for path in sorted((root / ".claude").glob(LOCK_PREFIX + "*" + LOCK_SUFFIX)):
+        # The file name is the lock's key (r5-lock.sh _set_paths), so it, not
+        # the "repo" field, names the gated repo.
         repo = path.name[len(LOCK_PREFIX):-len(LOCK_SUFFIX)]
         try:
             lock = json.loads(path.read_text())
             if not isinstance(lock, dict):
                 raise ValueError("not an object")
+        except FileNotFoundError:
+            continue  # released between the glob and the read
         except (OSError, ValueError) as exc:
             held.append({"repo": repo, "target": "?", "why": f"unreadable lock ({exc})"})
             continue
@@ -356,7 +385,7 @@ def foreign_locks(root: Path, session: str | None, now: datetime.datetime) -> li
         age = _age(lock.get("acquired_at"), now)
         if ttl is not None and age is not None and age > ttl:
             continue
-        held.append({"repo": lock.get("repo") or repo, "target": lock.get("target", "?"),
+        held.append({"repo": repo, "target": lock.get("target", "?"),
                      "why": f"held by session {lock.get('session_id', '?')}"})
     return held
 
