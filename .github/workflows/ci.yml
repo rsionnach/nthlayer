@@ -122,9 +122,10 @@ jobs:
       # §4.1 nthlayer.decision events, over synthetic records built with
       # test_r5_record.py's fixtures and r5_findings' parser; no network, no
       # collector (the emitting path needs nthlayer-common[otel] and runs in
-      # `demo/demo.sh reviewer`).
+      # `demo/demo.sh reviewer`). On 3.11, nthlayer-common's floor, as the
+      # adapter runs under common in demo.sh (it uses datetime.UTC).
       - name: reviewer-adapter tests
-        run: uv run --no-project --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
 
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a
