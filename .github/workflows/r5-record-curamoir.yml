@@ -64,7 +64,7 @@ jobs:
           path: curamoir
 
       - name: install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: r5_record's round 0 through cúramóir's validator
         env:
@@ -87,7 +87,7 @@ jobs:
           path: curamoir
 
       - name: install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: which cúramóir
         run: git -C curamoir log -1 --format='curamoir main at %H (%cs)' >> "$GITHUB_STEP_SUMMARY"
