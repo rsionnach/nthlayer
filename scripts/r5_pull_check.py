@@ -22,8 +22,8 @@ whose gate reads that checkout. A sibling worktree is never guarded, and
 neither is a directory outside the ecosystem.
 
 - **Which directory.** ``git -C <dir>`` (cumulative, as git applies it), else
-  the session's cwd from the hook payload, changed by each ``cd`` before the
-  command in the same line, in order. A subshell's ``cd`` is read as if it
+  the session's cwd from the hook payload, changed by each ``cd``, ``pushd``
+  and ``popd`` before the command in the same line, in order. A subshell's ``cd`` is read as if it
   stayed in force: a miss is possible after ``(cd x); git pull``, a false
   refusal after ``(cd main); cd worktree``. A directory it cannot know (a
   ``$VAR``, ``--git-dir``/``--work-tree``) is refused whenever any foreign
@@ -203,12 +203,21 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
     ValueError for a line the scanner cannot read."""
     moves = []
     here = cwd
+    pushed: list = []
     for words in shell_scan.commands_in(command):
         args = shell_scan.arguments(words)
         if not args:
             continue
         if args[0] == "cd":
             here = _resolve(here, args[1] if len(args) > 1 else "~")
+            continue
+        if args[0] == "pushd":  # bash(1) DIRECTORY STACK
+            targets = [w for w in args[1:] if not w.startswith(("-", "+"))]
+            pushed.append(here)
+            here = _resolve(here, targets[0]) if targets else UNKNOWN
+            continue
+        if args[0] == "popd":
+            here = pushed.pop() if pushed else UNKNOWN
             continue
         nested = _nested(args)
         if nested is not None:

@@ -314,6 +314,13 @@ def test_minus_c_is_cumulative_as_git_applies_it(eco):
     assert run(eco, "git -C nthlayer-common -C ../nthlayer-common-wip pull", eco) == 0
 
 
+def test_pushd_and_popd_change_the_directory_as_cd_does(eco):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "pushd nthlayer-common && git pull", eco) == 2
+    assert run(eco, "pushd nthlayer-common && popd && git -C nthlayer-common-wip pull",
+               eco) == 0
+
+
 def test_cd_changes_the_directory_for_later_commands_only(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, "git pull; cd nthlayer-common", eco / "nthlayer-common-wip") == 0
