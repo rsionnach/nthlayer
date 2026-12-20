@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://nthlayer.io">
-    <img src="presentations/public/nthlayer_dark_banner.png" alt="NthLayer" width="400">
+    <img src="docs/assets/nthlayer_dark_banner.png" alt="NthLayer" width="400">
   </a>
 </div>
 
