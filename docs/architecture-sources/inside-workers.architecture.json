@@ -1,0 +1,188 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Inside nthlayer-workers",
+  "locale": "en",
+  "output": "inside-workers.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "index.html"
+ },
+ "layout": {
+  "mode": "auto"
+ },
+ "components": [
+  {
+   "id": "runner",
+   "type": "backend",
+   "icon": "sync",
+   "label": "ModuleRunner",
+   "sublabel": "one process, 1s tick",
+   "explanation": "One Python process. The runner ticks every second and runs each registered module whose interval has passed. Before a module first runs, its saved state is restored from core; after each cycle its state is saved back (component-state), and one heartbeat is sent per tick in which any module ran. On SIGTERM it finishes the cycle, saves and exits. Source: nthlayer-workers runner.py, cli.py serve."
+  },
+  {
+   "id": "observe",
+   "type": "backend",
+   "label": "observe",
+   "sublabel": "60s · drift 30m · topology 1d",
+   "explanation": "Three modules. collect evaluates every declared SLO against Prometheus and writes slo_status and portfolio_status assessments; drift writes drift_signal; topology discovers dependencies and writes dependency_graph. Source: observe/worker.py, cli.py --collect-interval, --drift-interval, --topology-interval."
+  },
+  {
+   "id": "measure",
+   "type": "backend",
+   "label": "measure",
+   "sublabel": "every 60s",
+   "explanation": "Judgment SLOs and thresholds. Writes judgment_slo_evaluation assessments every cycle, a quality_breach verdict on a HEALTHY to BREACH transition, and an autonomy_change verdict when governance reduces an agent's autonomy (a one-way ratchet). Deterministic: no LLM. Source: measure/worker.py."
+  },
+  {
+   "id": "correlate",
+   "type": "backend",
+   "label": "correlate",
+   "sublabel": "10s · topology + contract 1h",
+   "explanation": "Three modules. session groups breaches and events into windows and writes a correlation_snapshot when one closes; topology compares declared and observed dependencies (topology_drift); contract compares declared and measured contracts (contract_divergence). Source: correlate/worker.py, cli.py."
+  },
+  {
+   "id": "respond",
+   "type": "backend",
+   "label": "respond",
+   "sublabel": "every 30s",
+   "explanation": "Opens an incident and a case per snapshot, then runs four LLM agents (triage, investigation, communication, remediation) that write their findings as verdicts. Remediation only proposes: every proposal waits for a person, and approved actions run only with RESPOND_APPROVED_ACTIONS on (default off). Source: respond/worker.py, respond/coordinator.py."
+  },
+  {
+   "id": "learn",
+   "type": "backend",
+   "label": "learn",
+   "sublabel": "outcomes 60s · retros 30s",
+   "explanation": "Two modules. outcome resolves pending verdicts from their lineage (confirmed, overridden) or expires them after 7 days, and emits calibration_signal assessments; retrospective writes a retrospective for each incident snapshot. Source: learn/worker.py, cli.py --outcome-interval, --retrospective-interval."
+  },
+  {
+   "id": "core",
+   "type": "database",
+   "icon": "server",
+   "label": "nthlayer-core",
+   "sublabel": "HTTP API, the only writer",
+   "explanation": "Workers never open the SQLite store. Every read and write goes through CoreAPIClient over HTTP, so every hand-off between modules is a record you can inspect. Source: nthlayer-workers CLAUDE.md rule 1."
+  },
+  {
+   "id": "prom",
+   "type": "external",
+   "brand": "prometheus",
+   "label": "Prometheus",
+   "sublabel": "your metrics",
+   "explanation": "observe, measure and correlate's contract module query it directly, using the series the generated recording rules produce."
+  },
+  {
+   "id": "llm",
+   "type": "cloud",
+   "icon": "ai",
+   "label": "LLM provider",
+   "sublabel": "NTHLAYER_MODEL",
+   "explanation": "Reached through nthlayer_common.llm. Respond's agents depend on it; correlate uses it only for an optional snapshot summary with a 5 second timeout."
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "nthlayer-workers process",
+   "wraps": [
+    "runner",
+    "observe",
+    "measure",
+    "correlate",
+    "respond",
+    "learn"
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "id": "hb",
+   "from": "runner",
+   "to": "core",
+   "label": "heartbeat + saved state",
+   "variant": "dashed"
+  },
+  {
+   "id": "oq",
+   "from": "observe",
+   "to": "prom",
+   "label": "SLI queries"
+  },
+  {
+   "id": "mq",
+   "from": "measure",
+   "to": "prom",
+   "label": "judgment ratio"
+  },
+  {
+   "id": "cq",
+   "from": "correlate",
+   "to": "prom",
+   "label": "contract metrics"
+  },
+  {
+   "id": "ow",
+   "from": "observe",
+   "to": "core",
+   "label": "SLO, drift, dependency assessments"
+  },
+  {
+   "id": "mw",
+   "from": "measure",
+   "to": "core",
+   "label": "quality_breach verdicts",
+   "variant": "emphasis"
+  },
+  {
+   "id": "cw",
+   "from": "correlate",
+   "to": "core",
+   "label": "correlation snapshots",
+   "variant": "emphasis"
+  },
+  {
+   "id": "rw",
+   "from": "respond",
+   "to": "core",
+   "label": "cases, agent verdicts, outcomes",
+   "variant": "emphasis"
+  },
+  {
+   "id": "lw",
+   "from": "learn",
+   "to": "core",
+   "label": "outcomes, calibration, retros"
+  },
+  {
+   "id": "rl",
+   "from": "respond",
+   "to": "llm",
+   "label": "four agents"
+  },
+  {
+   "id": "cl",
+   "from": "correlate",
+   "to": "llm",
+   "label": "snapshot summary",
+   "variant": "dashed"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Modules never call each other",
+   "items": [
+    "measure's breach verdict is what correlate polls; correlate's snapshot is what respond polls; respond's verdicts are what learn resolves.",
+    "Every hand-off is a record in core."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "State survives restarts",
+   "items": [
+    "Each module's cursor and memory is saved to core after every cycle and restored before its first run. If core cannot be read, the module waits rather than overwrite what core holds."
+   ]
+  }
+ ]
+}

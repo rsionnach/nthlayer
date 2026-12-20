@@ -1,0 +1,131 @@
+{
+ "schema_version": 3,
+ "diagram_type": "lifecycle",
+ "meta": {
+  "title": "The life of a verdict",
+  "locale": "en",
+  "output": "verdict-lifecycle.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "index.html"
+ },
+ "mainPath": [
+  "pending",
+  "confirmed"
+ ],
+ "states": [
+  {
+   "id": "pending",
+   "type": "start",
+   "label": "Pending",
+   "sublabel": "decision recorded",
+   "tag": "open",
+   "step": "01",
+   "explanation": "A decision-maker (or a respond agent) POSTs a verdict to core. Until an outcome child exists, its outcome in effect is pending. Learn looks at it twice: once it is an hour old (the resolution sweep) and once it is seven days old (the expiry sweep). Source: nthlayer-workers learn/worker.py LearnOutcomeModule; nthlayer-core server.py POST /verdicts."
+  },
+  {
+   "id": "confirmed",
+   "type": "success",
+   "label": "Confirmed",
+   "sublabel": "the call held up",
+   "tag": "score 1.0",
+   "step": "02",
+   "explanation": "Written as a child out-<id> by POST /verdicts/{id}/outcome. Two writers: learn, when a downstream execution verdict names this one in its lineage; and respond, after an approved remediation ran successfully. Learn then emits a calibration_signal scoring it 1.0. Source: learn/worker.py _read_lineage; respond/worker.py _write_run_outcome."
+  },
+  {
+   "id": "overridden",
+   "type": "failure",
+   "label": "Overridden",
+   "sublabel": "a human reversed it",
+   "tag": "score 0.0",
+   "explanation": "Written as a child override-<id> with a reverses relation, by POST /verdicts/{id}/override. Callers: the override adapter (reversals from your review tools) and bench's x key (reject a remediation proposal). Reads of the original then show derived.reversed = true. This is what the reversal-rate judgment SLO counts. Learn also records overridden when it finds an overridden descendant. Source: nthlayer-core _openapi/paths_verdicts.py; nthlayer-bench sre/remediation_reject.py."
+  },
+  {
+   "id": "expired",
+   "type": "neutral",
+   "label": "Expired",
+   "sublabel": "no signal in 7 days",
+   "tag": "no score",
+   "explanation": "Learn's expiry sweep records expired when nothing resolved the verdict within expiry_threshold_days (default 7), at most 100 per cycle. Expired verdicts emit no calibration signal: an absence of data is not a quality signal. Source: learn/worker.py _EXPIRED_RESOLUTION, LearnOutcomeModule."
+  },
+  {
+   "id": "partial",
+   "type": "neutral",
+   "label": "Partial",
+   "sublabel": "accepted by the API",
+   "tag": "score 0.5",
+   "explanation": "A valid outcome status (nthlayer-common VALID_OUTCOME_STATUSES) that core accepts on POST /verdicts/{id}/outcome, and learn scores 0.5. No shipped worker writes it today; it is there for decision-makers that report a partly right call."
+  },
+  {
+   "id": "superseded",
+   "type": "neutral",
+   "label": "Superseded",
+   "sublabel": "replaced by a newer call",
+   "tag": "valid status",
+   "explanation": "A valid outcome status in nthlayer-common (verdicts/core.py supersede) that core accepts on POST /verdicts/{id}/outcome. No shipped worker writes it today."
+  }
+ ],
+ "transitions": [
+  {
+   "id": "p-c",
+   "from": "pending",
+   "to": "confirmed",
+   "label": "execution found, or approved run succeeded",
+   "note": "learn after 1h, or respond"
+  },
+  {
+   "id": "p-o",
+   "from": "pending",
+   "to": "overridden",
+   "label": "POST /override",
+   "variant": "security",
+   "note": "override adapter, or bench x"
+  },
+  {
+   "id": "p-e",
+   "from": "pending",
+   "to": "expired",
+   "label": "nothing after 7 days",
+   "variant": "dashed",
+   "note": "learn expiry sweep"
+  },
+  {
+   "id": "p-pa",
+   "from": "pending",
+   "to": "partial",
+   "label": "POST /outcome partial"
+  },
+  {
+   "id": "p-s",
+   "from": "pending",
+   "to": "superseded",
+   "label": "POST /outcome superseded"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Outcomes are new records",
+   "items": [
+    "The original verdict is never edited. Each outcome is a child (out-<id> or override-<id>) linked by outcome_of.",
+    "Reads return the outcome in effect: the newest outcome child."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Guards",
+   "items": [
+    "Override: 422 unless the outcome in effect is pending; 409 for a different override; 200 for an identical replay.",
+    "POST /outcome has no pending check, so learn and respond re-read the verdict before writing."
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "What feeds back",
+   "items": [
+    "Learn emits a calibration_signal: confirmed 1.0, partial 0.5, overridden 0.0. Expired emits nothing.",
+    "Verdicts are kept 365 days."
+   ]
+  }
+ ]
+}
