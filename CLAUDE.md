@@ -138,9 +138,17 @@ examples, generator-specific scripts.
   through `scripts/r5_record.py` (a record it refuses emits nothing) and
   emits one A1 §4.1 `nthlayer.decision` per blocking lens's review
   (`decision_type` = the lens, `pass` | `block`) and per verdict recorded
-  after a review (`decision_type` = `gate`), with no confidence, reversals or outcomes, at
-  each event's own time, paced. `demo/specs/r5-gate.yaml` measures it and
-  `demo/demo.sh reviewer` replays it. Tests: `test/test_reviewer_adapter.py`,
+  after a review (`decision_type` = `gate`), with no confidence or reversals, at
+  each event's own time, paced. A gate pass gets an A1 §4.3
+  `nthlayer.outcome` (opensrm-qfdv): `incorrect` (`marked_escape`) at the
+  time a `KNOWN_ESCAPES` entry's `determined` names, or `correct`
+  (`escape_window_silence`) once the manifest's `outcome_signal.window` has
+  passed with no escape and no candidate in `PENDING_ESCAPE_CANDIDATES`;
+  none at all before the first confirmed escape. `demo/specs/r5-gate.yaml`
+  (v2) measures it with A1's outcomes ratio and `demo/demo.sh reviewer`
+  replays it; the demo Prometheus runs `created-timestamp-zero-ingestion`
+  so `increase()` counts a replay's burst. The collector test checks the
+  ratio returns a replay's counts. Tests: `test/test_reviewer_adapter.py`,
   run by `ci.yml`.
 - `scripts/` — tooling that operates ON the workspace, the category
   hard rule 1 was amended to permit:
@@ -373,10 +381,12 @@ examples, generator-specific scripts.
     is in its `LEDGER` with a reason, and no entry is stale; consumer
     source at `main`, nothing installed; nightly and on PRs (opensrm-gsln).
   - `demo-specs.yml` — `test/test_demo_specs_load.py`: every manifest in
-    `demo/specs` loads through the published nthlayer-common; every demo
-    SLO must declare `indicator.query`, and the loaded SLOs must be exactly
-    the file's, each with that query (opensrm-gx3e). Also
-    `test/test_demo_specs_migrate.py`: the same files migrate with the
+    `demo/specs` loads through the published nthlayer-common; every SLO of
+    an srm/v1 demo spec must declare `indicator.query`, and the loaded SLOs
+    must be exactly the file's, each with that query (opensrm-gx3e);
+    `r5-gate.yaml` is v2, its `outcomes` judgment SLO held to its own shape
+    (opensrm-qfdv). Also
+    `test/test_demo_specs_migrate.py`: the srm/v1 files migrate with the
     published nthlayer-generate, keeping their SLOs: classical ones by name
     and query, judgment ones by type, loaded as `{service}-{type}`
     (opensrm-jg1e, opensrm-a742).

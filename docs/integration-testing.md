@@ -16,12 +16,15 @@ cross-reference.
   (opensrm-92z3.1). CI: `.github/workflows/demo-paths.yml` (push/PR to
   main and nightly, with a sparse checkout of core's main).
 - `test/test_demo_specs_load.py` — every manifest in `demo/specs` loads
-  through the published nthlayer-common. Every demo SLO must declare
+  through the published nthlayer-common. Every SLO of an srm/v1 demo spec must declare
   `indicator.query`, and the loaded SLOs must be exactly the file's,
-  each with that query unchanged as `indicator_query` (opensrm-gx3e). The live counterpart of nthlayer-common's snapshot
+  each with that query unchanged as `indicator_query` (opensrm-gx3e).
+  `r5-gate.yaml` is v2: its one SLO, an `outcomes` judgment SLO, loads
+  with no query of its own, and its `outcome_signal.window` is the one
+  `test/reviewer_adapter.py` reads (opensrm-qfdv). The live counterpart of nthlayer-common's snapshot
   test (opensrm-t93o). Runs in <1s, no Docker.
   CI: `.github/workflows/demo-specs.yml` (push/PR to main, nightly).
-- `test/test_demo_specs_migrate.py` — every manifest in `demo/specs`
+- `test/test_demo_specs_migrate.py` — every srm/v1 manifest in `demo/specs`
   migrates with the published nthlayer-generate (`nthlayer
   migrate-manifest`) to a v2 manifest that loads, with the same SLOs:
   a classical SLO keeps its name and query; a judgment SLO keeps its type

@@ -124,7 +124,7 @@ jobs:
       # collector (the emitting path needs nthlayer-common[otel] and runs in
       # `demo/demo.sh reviewer`).
       - name: reviewer-adapter tests
-        run: uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
+        run: uv run --no-project --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
 
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a

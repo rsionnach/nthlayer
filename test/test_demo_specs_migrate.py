@@ -54,8 +54,10 @@ DEMO_SPECS = [
     "fraud-detect.yaml",
     "order-service.yaml",
     "payment-api.yaml",
-    "r5-gate.yaml",
 ]
+# Already v2, so nothing to migrate (opensrm-qfdv); test_demo_specs_load.py
+# holds it to its shape.
+ALREADY_V2 = ["r5-gate.yaml"]
 
 # The demo's judgment SLOs, by file. fraud-detect's reversal_rate is the one
 # the demo's measure -> correlate -> respond -> learn chain starts from; in
@@ -63,8 +65,6 @@ DEMO_SPECS = [
 # SLO read by its query.
 EXPECTED_JUDGMENT = {
     "fraud-detect.yaml": {"reversal_rate"},
-    # The reviewer's known escape rate of clean gates (opensrm-lw3j).
-    "r5-gate.yaml": {"outcomes"},
 }
 
 V2_API_VERSION = "opensrm.nthlayer.io/v2"
@@ -97,8 +97,11 @@ def test_every_demo_spec_is_listed():
     on_disk = sorted(
         p.name for p in DEMO_SPECS_DIR.iterdir() if p.suffix in (".yaml", ".yml")
     )
-    assert on_disk == DEMO_SPECS
+    assert on_disk == sorted(DEMO_SPECS + ALREADY_V2)
     assert set(EXPECTED_JUDGMENT) <= set(DEMO_SPECS)
+    for name in ALREADY_V2:
+        doc = yaml.safe_load((DEMO_SPECS_DIR / name).read_text())
+        assert doc["apiVersion"] == V2_API_VERSION, name
 
 
 @pytest.mark.parametrize("spec_name", DEMO_SPECS)

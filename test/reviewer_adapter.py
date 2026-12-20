@@ -23,11 +23,26 @@ Rob's rulings (2026-12-07, recorded on opensrm-lw3j and opensrm-e5tn):
     (a ``verdict_recorded`` event), and only when a reviewer ran in it: a
     gate that ended in round 0 (PREFLIGHT_FAILED, the scripts' refusal before
     any review) is no decision of the reviewer's and is counted as skipped.
-- No confidence (``nthlayer.decision.confidence`` is not set), no reversals,
-  and no outcomes from this module yet: a gate's outcome comes only from an
-  escape Rob has marked, and a block gets none.
-- Every event carries the record's own time (A1 T1): the reviewer's
+- No confidence (``nthlayer.decision.confidence`` is not set) and no
+  reversals.
+- Every decision carries the record's own time (A1 T1): the reviewer's
   ``findings_received`` and the gate's ``verdict_recorded`` timestamp.
+
+Outcomes (Rob, 2026-12-18 and 2026-12-19, opensrm-qfdv): only a gate ``pass``
+gets an A1 §4.3 ``nthlayer.outcome``; a block and a lens answer get none.
+
+- ``incorrect`` (source ``marked_escape``, type ``defect``) when a
+  ``scripts/r5_corpus.py`` KNOWN_ESCAPES entry names the gate, at the entry's
+  ``determined`` time. An entry without one gives no outcome.
+- ``correct`` (source ``escape_window_silence``, type ``none``) when the
+  manifest's ``outcome_signal.window`` has passed since the decision and no
+  escape candidate on the gate awaits vetting (PENDING_ESCAPE_CANDIDATES),
+  at the decision's time plus the window: silence decides it then.
+- No ``correct`` at all while no ``incorrect`` exists: a replay before the
+  first confirmed escape emits no outcome.
+
+The window is read from the manifest (``--manifest``, default
+``demo/specs/r5-gate.yaml``), never hard-coded here.
 
 A record ``scripts/r5_record.py`` refuses to build (a named reason, such as
 ``verify_count_mismatch``) emits nothing, and neither does a dry run; a
@@ -37,7 +52,9 @@ pass. Each is reported in the summary, by reason.
 The collector stamps each counter delta with its arrival time, not the
 event's, so a replay of the whole archive at once would be one burst in every
 ``rate()`` window. Events are therefore paced (``--rate``) in the order of
-their own times. The escape-rate SLO reads totals, not a window.
+their own times. The outcomes SLO's A1 ratio reads ``increase()`` over its
+window, which counts a counter's first burst only because the demo's
+Prometheus ingests a zero at each series' created time (opensrm-qfdv).
 
 Usage (from the front door's root; the otel extra comes from nthlayer-common):
 
@@ -56,6 +73,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -64,7 +82,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import r5_record  # noqa: E402  (scripts/ is not a package)
+import r5_corpus  # noqa: E402  (scripts/ is not a package)
+import r5_record  # noqa: E402
 
 SERVICE_NAME = "r5-gate"
 GATE = "gate"
@@ -72,6 +91,34 @@ PASS = "pass"
 BLOCK = "block"
 BLOCKING_SEVERITIES = ("critical", "important")
 RECORD_GLOB = "r5-state-*-completed.json"
+DEFAULT_MANIFEST = Path(__file__).resolve().parent.parent / "demo" / "specs" / "r5-gate.yaml"
+
+# A1 §4.3 values. The two sources are distinct so a silence-derived
+# `correct` is never read as a vetted one (ruling condition 4).
+CORRECT = "correct"
+INCORRECT = "incorrect"
+SOURCE_MARKED_ESCAPE = "marked_escape"
+SOURCE_WINDOW_SILENCE = "escape_window_silence"
+OUTCOME_TYPES = {INCORRECT: "defect", CORRECT: "none"}
+
+# Escape candidates on a recorded clean gate that Rob has not yet ruled on,
+# keyed (gated bead, repo) as KNOWN_ESCAPES is, a grouped gate's members
+# looked up as well as its batch. The candidates come from
+# planning/2026-12-07-lw3j-escape-candidates.md, less the twelve Rob ruled
+# not escapes on 2026-12-08; a gate listed here gets no outcome until each
+# candidate is traced and ruled on (moved to KNOWN_ESCAPES, or removed).
+# Candidates whose gates have no record (opensrm-pnmv, opensrm-wo62.1) give
+# no gate decision, so they are not listed.
+PENDING_ESCAPE_CANDIDATES = {
+    ("opensrm-2no9", "nthlayer-generate"): ("opensrm-qdem",),
+    ("opensrm-b9m8", "nthlayer-generate"): ("opensrm-8vyl",),
+    ("opensrm-omij", "nthlayer"): ("opensrm-oljj",),
+    ("opensrm-wnub", "nthlayer-generate"): ("opensrm-wdhy",),
+}
+
+# OpenSRM v2's Duration (spec/v2/schema.json): an integer and a unit.
+DURATION = re.compile(r"[0-9]+(ms|s|m|h|d|w)")
+DURATION_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 @dataclass(frozen=True)
@@ -98,16 +145,44 @@ class Decision:
         }
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """One nthlayer.outcome event, before emission."""
+
+    decision_id: str
+    value: str
+    source: str
+    timestamp: datetime.datetime
+    bead: str
+
+    @property
+    def id(self) -> str:
+        """For ordering beside the decisions; an outcome has no id of its own
+        in A1 §4.3, and one decision gets at most one here."""
+        return "r5o-" + hashlib.sha256(self.decision_id.encode()).hexdigest()[:32]
+
+    def attributes(self) -> dict[str, object]:
+        """The A1 §4.3 attributes: the Required three, and the type."""
+        return {
+            "nthlayer.outcome.decision_id": self.decision_id,
+            "nthlayer.outcome.value": self.value,
+            "nthlayer.outcome.source": self.source,
+            "nthlayer.outcome.type": OUTCOME_TYPES[self.value],
+        }
+
+
 @dataclass
 class Summary:
     records: int = 0
     emitted_from: int = 0
     skipped: Counter = None  # reason -> records or events
     decisions: Counter = None  # (type, value) -> count
+    outcomes: Counter = None  # (value, source) -> count
 
     def __post_init__(self) -> None:
         self.skipped = Counter()
         self.decisions = Counter()
+        self.outcomes = Counter()
 
     def to_dict(self) -> dict:
         return {
@@ -115,6 +190,7 @@ class Summary:
             "records_with_decisions": self.emitted_from,
             "skipped": dict(sorted(self.skipped.items())),
             "decisions": {f"{t}:{v}": n for (t, v), n in sorted(self.decisions.items())},
+            "outcomes": {f"{v}:{src}": n for (v, src), n in sorted(self.outcomes.items())},
         }
 
 
@@ -218,12 +294,120 @@ def decisions_from_record(record: dict, summary: Summary) -> list[Decision]:
     return out
 
 
+def parse_duration(text: object) -> datetime.timedelta:
+    """An OpenSRM v2 Duration as a timedelta. ValueError for anything the
+    schema's pattern refuses, and for zero: a zero wait would read every
+    gate's silence as its outcome the moment it passed."""
+    match = DURATION.fullmatch(text) if isinstance(text, str) else None
+    if match is None:
+        raise ValueError(f"not an OpenSRM Duration: {text!r}")
+    seconds = int(text[: match.start(1)]) * DURATION_UNITS[match.group(1)]
+    if seconds <= 0:
+        raise ValueError(f"an outcome window must be longer than zero: {text!r}")
+    return datetime.timedelta(seconds=seconds)
+
+
+def outcome_window(manifest: Path) -> datetime.timedelta:
+    """``outcome_signal.window`` of the manifest's ``outcomes`` judgment SLO.
+
+    Read from the YAML: nthlayer-common's SLODefinition keeps no
+    outcome_signal for a judgment SLO. SystemExit, naming the manifest, when
+    it holds no such window."""
+    import yaml  # only here: the decision path needs no YAML
+
+    try:
+        doc = yaml.safe_load(manifest.read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        raise SystemExit(f"[reviewer-adapter] cannot read {manifest}: {exc}") from exc
+    items = (doc.get("spec") or {}).get("judgment_slo") if isinstance(doc, dict) else None
+    found = [i for i in items or [] if isinstance(i, dict) and i.get("judgment_type") == "outcomes"]
+    if len(found) != 1:
+        raise SystemExit(f"[reviewer-adapter] {manifest} declares {len(found)} outcomes "
+                         "judgment SLOs under spec.judgment_slo; the outcome window needs one")
+    signal = found[0].get("outcome_signal")
+    try:
+        return parse_duration(signal.get("window") if isinstance(signal, dict) else None)
+    except ValueError as exc:
+        raise SystemExit(f"[reviewer-adapter] {manifest}: outcome_signal.window: {exc}") from exc
+
+
+def _gate_beads(record: dict) -> list[str]:
+    """The beads a gate answers for: a grouped gate's members, then its batch."""
+    members = record.get("members")
+    return [*(members if isinstance(members, list) else []), record.get("target_bead")]
+
+
+def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelta,
+                     now: datetime.datetime, summary: Summary) -> Outcome | None:
+    """The outcome of one gate pass, or None (counted in ``summary.skipped``)."""
+    diff_range = record.get("diff_range")
+    repos = sorted(diff_range) if isinstance(diff_range, dict) else []
+    if not repos:
+        summary.skipped["outcome:no_repo"] += 1
+        return None
+    escapes = []
+    for repo in repos:
+        try:
+            hit = r5_corpus.escape_for(record, repo)
+        except r5_corpus.CorpusError:
+            summary.skipped["outcome:escape_ambiguous"] += 1
+            return None
+        if hit is not None:
+            escapes.append(hit[1])
+    if escapes:
+        times = [_instant(escape.get("determined")) for escape in escapes]
+        if None in times:
+            summary.skipped["outcome:escape_undated"] += 1
+            return None
+        return Outcome(decision.id, INCORRECT, SOURCE_MARKED_ESCAPE, min(times), decision.bead)
+    if any((bead, repo) in PENDING_ESCAPE_CANDIDATES
+           for bead in _gate_beads(record) for repo in repos):
+        summary.skipped["outcome:candidate_pending"] += 1
+        return None
+    due = decision.timestamp + window
+    if due > now:
+        summary.skipped["outcome:within_window"] += 1
+        return None
+    return Outcome(decision.id, CORRECT, SOURCE_WINDOW_SILENCE, due, decision.bead)
+
+
+def outcomes_from_record(record: dict, decisions: list[Decision], window: datetime.timedelta,
+                         now: datetime.datetime, summary: Summary) -> list[Outcome]:
+    """The outcome of each gate pass among one record's decisions."""
+    out = []
+    for d in decisions:
+        if d.type == GATE and d.value == PASS:
+            outcome = outcome_for_gate(record, d, window, now, summary)
+            if outcome is not None:
+                out.append(outcome)
+    return out
+
+
+def no_correct_before_an_incorrect(outcomes: list[Outcome], summary: Summary) -> list[Outcome]:
+    """Ruling condition 1: while no ``incorrect`` exists, emit no ``correct``."""
+    if any(o.value == INCORRECT for o in outcomes):
+        return outcomes
+    if outcomes:
+        summary.skipped["outcome:no_confirmed_escape_yet"] += len(outcomes)
+    return []
+
+
 def load_decisions(records_dir: Path, summary: Summary) -> list[Decision]:
     """Every decision in every archive under ``records_dir``, oldest first."""
+    return load(records_dir, summary)[0]
+
+
+def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None = None,
+         now: datetime.datetime | None = None) -> tuple[list[Decision], list[Outcome]]:
+    """Every decision and, given a window, every outcome in every archive
+    under ``records_dir``, each list oldest first."""
     paths = sorted(records_dir.glob(RECORD_GLOB))
     if not paths:
         raise SystemExit(f"[reviewer-adapter] no {RECORD_GLOB} under {records_dir}")
+    if window is not None and now is None:
+        raise ValueError("outcomes need the time they are judged at")
     decisions: list[Decision] = []
+    outcomes: list[Outcome] = []
     for path in paths:
         try:
             record = json.loads(path.read_text())
@@ -235,13 +419,20 @@ def load_decisions(records_dir: Path, summary: Summary) -> list[Decision]:
             summary.records += 1
             summary.skipped["record:not_an_object"] += 1
             continue
-        decisions.extend(decisions_from_record(record, summary))
+        found = decisions_from_record(record, summary)
+        decisions.extend(found)
+        if window is not None:
+            outcomes.extend(outcomes_from_record(record, found, window, now, summary))
     decisions.sort(key=lambda d: (d.timestamp, d.id))
-    return decisions
+    outcomes = sorted(no_correct_before_an_incorrect(outcomes, summary),
+                      key=lambda o: (o.timestamp, o.id))
+    for o in outcomes:
+        summary.outcomes[(o.value, o.source)] += 1
+    return decisions, outcomes
 
 
-def paced(decisions: list[Decision], rate: float) -> Iterator[Decision]:
-    """Yield the decisions at ``rate`` per second (0: as fast as possible)."""
+def paced(decisions: list, rate: float) -> Iterator:
+    """Yield the events at ``rate`` per second (0: as fast as possible)."""
     interval = 1.0 / rate if rate > 0 else 0.0
     for d in decisions:
         yield d
@@ -257,8 +448,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="decisions emitted per second (default 20; 0 = no pacing)")
     parser.add_argument("--otlp-endpoint", default="http://localhost:4317",
                         help="OTLP gRPC endpoint (default http://localhost:4317)")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST,
+                        help="the manifest whose outcomes SLO declares outcome_signal.window"
+                             " (default demo/specs/r5-gate.yaml)")
     parser.add_argument("--dry-run", action="store_true",
-                        help="print the decisions as JSON lines; emit nothing")
+                        help="print the decisions and outcomes as JSON lines; emit nothing")
     parser.add_argument("--summary", type=Path,
                         help="write the JSON summary to this file instead of stderr")
     args = parser.parse_args(argv)
@@ -266,12 +460,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rate must not be negative")
 
     summary = Summary()
-    decisions = load_decisions(args.records, summary)
+    window = outcome_window(args.manifest)
+    decisions, outcomes = load(args.records, summary, window,
+                               datetime.datetime.now(datetime.UTC))
+    # One stream in event-time order; an outcome is never earlier than its
+    # decision (the window is positive, and an escape is confirmed later).
+    events = sorted([*decisions, *outcomes], key=lambda e: (e.timestamp, e.id))
 
     if args.dry_run:
-        for d in decisions:
-            print(json.dumps({"timestamp": d.timestamp.isoformat(), "bead": d.bead,
-                              **d.attributes()}))
+        for e in events:
+            print(json.dumps({"timestamp": e.timestamp.isoformat(), "bead": e.bead,
+                              **e.attributes()}))
     else:
         # The provider flushes its batch at interpreter exit
         # (nthlayer_common.telemetry installs it with shutdown_on_exit).
@@ -283,8 +482,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"[reviewer-adapter] telemetry not exporting ({status.value}); "
                 "run with nthlayer-common's otel extra (see the module docstring)"
             )
-        for d in paced(decisions, args.rate):
-            emit_event("nthlayer.decision", d.attributes(), timestamp=d.timestamp)
+        for e in paced(events, args.rate):
+            name = "nthlayer.outcome" if isinstance(e, Outcome) else "nthlayer.decision"
+            emit_event(name, e.attributes(), timestamp=e.timestamp)
     report = json.dumps(summary.to_dict(), indent=2)
     if args.summary is not None:
         args.summary.write_text(report + "\n")

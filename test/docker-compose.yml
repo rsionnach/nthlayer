@@ -15,6 +15,11 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # A zero at each counter's created time, so increase() over a window
+      # counts a series' first burst (a replay of the R5 gate records is
+      # one): without it the outcomes SLO's A1 ratio reads no data
+      # (opensrm-qfdv). test_otel_collector.py's Prometheus runs the same.
+      - --enable-feature=created-timestamp-zero-ingestion
       - --web.enable-lifecycle
       - --web.cors.origin=.*
     extra_hosts:
