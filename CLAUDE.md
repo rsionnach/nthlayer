@@ -105,8 +105,8 @@ examples, generator-specific scripts.
   `ATTRIBUTION.md`, `LICENSING_COMPLIANCE.md` — project metadata.
 - `action.yml` — GitHub Action for `uses: rsionnach/nthlayer@<tag>`;
   delegates to nthlayer-generate at a pinned version.
-- `mkdocs.yml`, `docs-site/`, `documentation/`, `presentations/` —
-  docs site source + design assets.
+- `mkdocs.yml`, `docs-site/`, `documentation/` — docs site source.
+  `docs/assets/` holds the README banner.
 - `docs/` — project-level documentation:
   - `docs/specs/` — current NthLayer specifications.
   - `docs/roadmap/` — proposed/upcoming feature specs.
