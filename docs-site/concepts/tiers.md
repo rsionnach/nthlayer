@@ -1,130 +1,94 @@
-# Service Tiers
+# Service tiers
 
-Tiers are the foundation of NthLayer's reliability requirements. A service's tier determines its SLO targets, alerting thresholds, escalation urgency, and deployment gate strictness.
-
-## What Tier Means
-
-**Tier represents business criticality, not technical complexity.**
-
-A simple CRUD API that processes payments is tier `critical`.
-A sophisticated ML pipeline that generates recommendations is tier `standard`.
-
-The question is: *What happens to the business if this service fails?*
-
-| Tier | Business Impact | Examples |
-|------|-----------------|----------|
-| **critical** | Revenue loss, safety risk, core user flow blocked | Checkout, Authentication, Payments, Core API |
-| **standard** | Degraded experience, workarounds exist | Search, Recommendations, Notifications |
-| **low** | Minimal user impact, internal tooling | Reports, Batch jobs, Admin dashboards |
-
-## What Tier Controls
-
-### SLO Targets
-
-| Metric | Critical | Standard | Low |
-|--------|----------|----------|-----|
-| Availability | 99.95% | 99.5% | 99.0% |
-| Latency P99 | 200ms | 500ms | 2000ms |
-| Error Rate | 0.05% | 0.5% | 1.0% |
-
-### Error Budget & Gates
-
-| Aspect | Critical | Standard | Low |
-|--------|----------|----------|-----|
-| Monthly error budget | 21.6 min | 3.6 hrs | 7.2 hrs |
-| `check-deploy` blocks at | < 10% remaining | < 5% remaining | Advisory only |
-| `check-deploy` warns at | < 20% remaining | < 10% remaining | < 20% remaining |
-
-### Alerting Thresholds
-
-| Alert Type | Critical | Standard | Low |
-|------------|----------|----------|-----|
-| Error rate threshold | > 1% | > 5% | > 10% |
-| Latency P99 threshold | > 500ms | > 2s | > 5s |
-| Availability threshold | < 99.9% | < 99% | < 95% |
-
-## Choosing a Tier
-
-### Ask These Questions
-
-1. **Revenue impact**: Does downtime directly cost money?
-   - Yes → `critical`
-   - Indirectly → `standard`
-   - No → `low`
-
-2. **User-facing**: Do end users see this service's output?
-   - Core flow (checkout, login) → `critical`
-   - Supporting flow (search, recommendations) → `standard`
-   - Internal only → `low`
-
-3. **Recovery time**: How quickly must this recover?
-   - Minutes → `critical`
-   - Hours → `standard`
-   - Days acceptable → `low`
-
-### Common Mistakes
-
-❌ **Over-tiering**: Making everything `critical` dilutes urgency and causes alert fatigue.
-
-❌ **Under-tiering**: A payment service marked `low` won't get appropriate alerting or gates.
-
-❌ **Tiering by complexity**: A complex service isn't necessarily critical. A simple service can be.
-
-## Specifying Tier
-
-In your `service.yaml`:
+A tier says how much a service matters. You set it as a label on the manifest:
 
 ```yaml
-name: checkout-api
-team: payments
-tier: critical  # or: 1, "tier-1", "t1"
-type: api
+metadata:
+  name: checkout-api
+  labels:
+    domain: commerce
+    tier: critical
 ```
 
-NthLayer accepts multiple formats:
+The OpenSRM schema treats `labels` as free-form, but NthLayer requires `metadata.labels.tier` and refuses a v2 manifest without it.
 
-| Input | Normalized To |
-|-------|---------------|
-| `critical`, `1`, `tier-1`, `t1` | `critical` |
-| `standard`, `2`, `tier-2`, `t2` | `standard` |
-| `low`, `3`, `tier-3`, `t3` | `low` |
+## Accepted values
 
-## Overriding Tier Defaults
+The manifest loader accepts four values: `critical`, `high`, `standard`, `low`. Anything else fails:
 
-Tier sets defaults, but you can override any specific value:
+```console
+$ nthlayer validate checkout-api.yaml      # with tier: bogus
+...
+✗ Invalid service definition
+
+Errors:
+  • Invalid tier 'bogus'. Must be one of: critical, high, low, standard.
+```
+
+The tier table in nthlayer-common defines three of them. `high` loads, but it has no row: wherever NthLayer looks up tier settings, `high` falls back to `standard`.
+
+## The tier table
+
+From `nthlayer_common.tiers`:
+
+| Tier | Display name | Availability | p99 latency | Budget warning | Budget blocking | PagerDuty urgency |
+|---|---|---|---|---|---|---|
+| `critical` | Tier 1 - Critical | 99.95% | 200 ms | 20% remaining | 10% remaining | high |
+| `standard` | Tier 2 - Standard | 99.9% | 500 ms | 20% remaining | none (advisory) | low |
+| `low` | Tier 3 - Low Priority | 99.5% | 1000 ms | 30% remaining | none (advisory) | low |
+
+The module also accepts `tier-1`, `tier-2` and `tier-3` as aliases. The v2 manifest loader does not, so write the canonical name in a manifest.
+
+**The availability and latency columns are not applied to your SLOs.** Generate takes every SLO target from `spec.slo`. Changing the tier leaves `recording-rules.yaml` byte-for-byte the same.
+
+## What tier changes in generate's output
+
+Running `nthlayer apply` (nthlayer-generate) on `checkout-api.yaml` with each tier and diffing the output gives exactly these differences:
+
+| Output | `critical` | `standard` | `low` | `high` |
+|---|---|---|---|---|
+| `sloth/*.yaml`: `page_alert` per SLO | yes | no | no | no |
+| `backstage.json`: `deploymentGate.warningThreshold` | 20.0 | 20.0 | 30.0 | 20.0 |
+| `backstage.json`: `deploymentGate.blockingThreshold` | 10.0 | null | null | null |
+| `tier` label on alerts, Sloth labels, dashboard tag | `critical` | `standard` | `low` | `high` |
+
+The page alert is the one that wakes someone. Only `critical` gets it; every tier gets the `ticket_alert`:
 
 ```yaml
-name: checkout-api
-tier: critical
-
-slos:
-  - name: availability
-    target: 99.99  # Override: stricter than critical default (99.95)
+  alerting:
+    name: CheckoutApiCheckoutAvailability
+    labels:
+      tier: critical
+      service: checkout-api
+    ...
+    ticket_alert:
+      labels:
+        severity: warning
+    ...
+    page_alert:
+      labels:
+        severity: critical
+      annotations:
+        summary: High error budget burn on checkout-api
 ```
 
-## Tier Changes
+The PagerDuty urgency column is defined but nothing in generate, core or workers reads it. Generate's PagerDuty step, which picks on-call schedules by tier, runs only when the loaded manifest carries PagerDuty ownership, and the v2 parser never sets it (v2 `owner` has no PagerDuty field), so it does not run for a v2 manifest.
 
-Changing a service's tier should be deliberate:
+## What tier changes at run time
 
-**Promoting to higher tier** (e.g., `standard` → `critical`):
-- Requires tighter SLOs
-- Triggers more aggressive alerting
-- Enables stricter deployment gates
-- Consider: Is the service actually ready for this scrutiny?
+`nthlayer-workers gate` (nthlayer-workers) uses the same warning and blocking thresholds. It reads the service's error budget from core's assessments: at or below the blocking threshold the deploy is blocked; `standard` and `low` have none, so they warn but never block. Without `--tier`, the gate takes the tier from the manifest core serves. See [Deployment gates](deployment-gates.md).
 
-**Demoting to lower tier** (e.g., `critical` → `standard`):
-- Relaxes SLOs
-- Reduces alert sensitivity
-- Loosens deployment gates
-- Consider: Is this reflecting reality or just avoiding alerts?
+## Choosing a tier
 
-## Platform Team Guidance
+Pick by what breaks for whom when the service is down, not by how much traffic it serves. `critical` buys a page and a blocking deploy gate; that is worth it only if an outage needs someone now.
 
-For platform teams standardizing on NthLayer:
+## Sources
 
-1. **Document your tier criteria** specific to your organization
-2. **Require justification** for `critical` tier assignments
-3. **Review tier assignments** quarterly
-4. **Start services at `standard`** and promote based on evidence
-
-The tier system only works if it reflects actual business reality.
+- nthlayer-common: `src/nthlayer_common/tiers.py:63-94` (tier table), `:96-101` (aliases)
+- nthlayer-common: `src/nthlayer_common/manifest/models.py:39-44` (accepted values), `:1168-1173` (error text)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:209-215` (tier label required)
+- nthlayer-generate: `src/nthlayer_generate/generators/sloth.py:692-752` (`page_alert` only for `critical`), `src/nthlayer_generate/generators/backstage.py:43-57` (gate thresholds, fallback to `standard`)
+- nthlayer-workers: `src/nthlayer_workers/observe/gate/evaluator.py:18-25` (thresholds from the tier table), `:152-166` (fallback to `standard`), `:166-200` (blocking check); `src/nthlayer_workers/cli.py:217-227` (tier from the manifest)
+- Output diff and the validate error: published nthlayer-generate 5.0.14, `nthlayer apply` and `nthlayer validate` on `docs-site/examples/checkout-api.yaml` with `tier` set to each value
+- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:184-200` (PagerDuty step skipped without `ownership.pagerduty`); nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:405-431` (v2 ownership has no PagerDuty)
+- `pagerduty_urgency`, `availability_target`, `latency_p99_ms` unused: grep over `src/` of nthlayer-generate, nthlayer-core, nthlayer-workers

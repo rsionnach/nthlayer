@@ -134,3 +134,7 @@ Kept for phase 2; the summary above supersedes them where they conflict (see Met
 - `validate-spec` is legacy-format-only and passes a v2 directory vacuously (exit 0, "No service spec files found"). This is a code issue as well as a docs issue, and worth a bead.
 - v2 dependencies cannot select technology dashboards or alerts (no type/technology key), which undercuts technologies.md and the "dependency rows" claims in grafana.md.
 - The front-door `action.yml` pins `nthlayer-generate==1.0.0` and appends `--format json`/`--prometheus-url` to every command. Only `plan` accepts `--format`, and even `plan` rejects `--prometheus-url`. Parse failures default `errors=0`, so the action can pass silently. Separate bead.
+
+## Corrections
+
+- 2026-12-20 (opensrm-wwfc.2 checkpoint 2): the Method section left open whether `nthlayer init` writes v2. It does not. Published nthlayer-generate 5.0.14's `nthlayer init <name> --team <team> --no-interactive` writes the legacy `service:` + `resources:` shape, although its generator function is named `_generate_service_yaml_v2` (cli/init.py). Group B's account was right. The getting-started pages are built from `docs-site/examples/` instead.

@@ -1,184 +1,145 @@
-# OpenSRM Format
+# The OpenSRM manifest
 
-The **OpenSRM** (Open Service Reliability Manifest) format is NthLayer's structured schema for declaring service reliability requirements. It replaces the legacy flat YAML format with a richer, namespaced structure that supports contracts, deployment gates, ownership, and cross-service validation.
+NthLayer reads one file per service: an OpenSRM v2 manifest. It says who owns the service, what kind of service it is, what reliability it targets, what it promises callers and what it expects from its dependencies. `nthlayer-generate` compiles it into Prometheus rules and dashboards, and the runtime reads the same file through `nthlayer-core`. See the [architecture hub](../architecture/index.html) for where it sits in the loop.
 
-## What is OpenSRM?
+This page covers what you need to read a manifest. The field-by-field guide is the spec's [AUTHORING.md](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md); the validator is its [schema.json](https://github.com/rsionnach/opensrm/blob/main/spec/v2/schema.json).
 
-An OpenSRM manifest is a YAML file with:
+## The envelope
 
-```yaml
-apiVersion: srm/v1
-kind: ServiceReliabilityManifest
-```
-
-It describes everything NthLayer needs to generate, validate, and protect a service: SLOs, dependencies, contracts, ownership, observability configuration, and deployment gates — all in one file.
-
-## Why OpenSRM?
-
-The legacy `service.yaml` format works well for simple services but lacks structure for:
-
-- **External contracts** — promises your service makes to consumers
-- **Deployment gates** — automated deploy blocking based on error budget, SLO compliance, and incident counts
-- **Cross-service validation** — checking that dependency expectations are feasible
-- **Ownership metadata** — team, escalation, runbooks, PagerDuty integration
-- **Observability config** — metric prefixes, log labels, trace service names
-- **Templates** — shared base configurations with service-specific overrides
-
-OpenSRM provides all of this in a single, validated schema.
-
-## Schema Overview
+A manifest uses the Backstage `apiVersion`/`kind`/`metadata`/`spec` shape. Both header values are constants:
 
 ```yaml
-apiVersion: srm/v1
-kind: ServiceReliabilityManifest
-
+apiVersion: opensrm.nthlayer.io/v2
+kind: ServiceManifest
 metadata:
-  name: payment-api              # Service identifier
-  team: payments                 # Owning team
-  tier: critical                 # critical, standard, or low
-  description: Payment processing API
-  labels:                        # Arbitrary key-value labels
+  name: checkout-api
+  namespace: default
+  annotations:
+    backstage.io/component-ref: "component:default/checkout-api"
+  labels:
     domain: commerce
-  annotations:                   # Metadata annotations
-    owner: "@payments-team"
-  template: base-api             # Optional base template
-
-spec:
-  type: api                      # Service type
-
-  slos:                          # SLO definitions
-    availability:
-      target: 99.95
-      window: 30d
-    latency:
-      target: 200
-      unit: ms
-      percentile: p99
-      window: 30d
-
-  contract:                      # External promises to consumers
-    availability: 0.999
-    latency:
-      p99: 500ms
-
-  dependencies:                  # Upstream dependencies
-    - name: postgres-primary
-      type: database
-      critical: true
-      database_type: postgresql
-      slo:
-        availability: 99.99
-    - name: redis-cache
-      type: cache
-      critical: false
-
-  ownership:                     # Team and escalation info
-    team: payments
-    slack: "#payments-oncall"
-    email: payments-oncall@example.com
-    pagerduty:
-      service_id: P123ABC
-    runbook: https://wiki.example.com/runbooks/payment-api
-
-  observability:                 # Metric and tracing config
-    metrics_prefix: payment_api
-    logs_label: app=payment-api
-    traces_service: payment-api
-
-  deployment:                    # Deployment configuration
-    environments:
-      - production
-      - staging
-    gates:
-      error_budget:
-        enabled: true
-        threshold: 0.10
-      slo_compliance:
-        threshold: 0.99
-      recent_incidents:
-        p1_max: 0
-        lookback: 7d
-    rollback:
-      automatic: true
-      criteria:
-        error_rate_increase: 5%
-        latency_increase: 50%
+    tier: critical
 ```
 
-## Service Types
+`metadata.labels.tier` is a free-form label as far as the schema goes, but NthLayer requires it and refuses a manifest without it. See [Service tiers](tiers.md). Details: [AUTHORING §2](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#2-the-envelope).
 
-OpenSRM supports 7 service types, each with appropriate default SLOs and metric templates:
+## `owner` and `service`
 
-| Type | Description | Default SLO Metrics |
-|------|-------------|---------------------|
-| `api` | HTTP/REST service | Request rate, latency, error rate |
-| `worker` | Background job processor | Job throughput, processing time |
-| `stream` | Event/message processor | Message throughput, processing latency |
-| `ai-gate` | AI judgment service | Reversal rate, calibration, feedback latency |
-| `batch` | Batch processing job | Job completion, duration |
-| `database` | Database service | Query latency, connection utilization |
-| `web` | Web frontend | Page load time, error rate |
-
-## Legacy vs OpenSRM
-
-| Feature | Legacy Format | OpenSRM Format |
-|---------|---------------|----------------|
-| Format identifier | None (flat YAML) | `apiVersion: srm/v1` |
-| SLO definitions | `resources[kind=SLO]` | `spec.slos` map |
-| Dependencies | `dependencies: [string]` | `spec.dependencies` with SLO targets |
-| External contracts | Not supported | `spec.contract` |
-| Deployment gates | Not supported | `spec.deployment.gates` |
-| Ownership | `team` field only | `spec.ownership` with full escalation |
-| Observability | Not supported | `spec.observability` |
-| Templates | Not supported | `metadata.template` with deep merge |
-| Cross-service validation | Not supported | `ContractRegistry` + `--registry-dir` |
-| Service types | api, worker, stream | api, worker, stream, ai-gate, batch, database, web |
-
-Both formats are fully supported. NthLayer auto-detects the format when loading files.
-
-## Minimal Example
+The two required blocks. Owners are Backstage entity references, never bare team names. Only `owner.group` is required.
 
 ```yaml
-apiVersion: srm/v1
-kind: ServiceReliabilityManifest
-metadata:
-  name: my-service
-  team: my-team
-  tier: standard
 spec:
-  type: api
-  slos:
-    availability:
-      target: 99.9
-      window: 30d
+  owner:
+    group: "group:default/sre-checkout"
+    escalation: "group:default/sre-on-call"
+    technical_contact: "user:default/priya.raman"
+
+  service:
+    name: checkout-api
+    type: api
+    description: "Creates and confirms customer checkout sessions"
+```
+
+NthLayer takes the team name from the group ref (`sre-checkout` here) and puts it on generated alerts as the `team` label.
+
+`service.type` is one of six values: `api`, `worker`, `stream`, `ai-gate`, `batch`, `database`, or a custom type with an `x-` prefix. Only `ai-gate` may declare judgment SLOs. Details: [AUTHORING §3.1](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#31-the-type-field), [§4.1](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#41-owner-required), [§4.2](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#42-service-required).
+
+## `slo`: classical SLOs
+
+A list of OpenSLO v1 documents, inline or by `$ref` to a file beside the manifest:
+
+```yaml
+  slo:
+    - apiVersion: openslo/v1
+      kind: SLO
+      metadata:
+        name: checkout-availability
+      spec:
+        service: checkout-api
+        objectives:
+          - displayName: "99.95% of checkout sessions served successfully"
+            target: 0.9995
+    - $ref: "./slos/checkout-latency-p99.yaml"
+```
+
+Targets are ratios (`0.9995`), never percentages. NthLayer refuses a `$ref` that resolves outside the manifest's directory. What generate builds from these: [SLOs and error budgets](slos.md). Details: [AUTHORING §4.3](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#43-slo--classical-slos).
+
+## `judgment_slo`: decision quality
+
+For an `ai-gate`, judgment SLOs measure whether its decisions hold up, not just whether it answered. From `refund-approver.yaml`:
+
+```yaml
+  judgment_slo:
+    - service: refund-approver
+      judgment_type: reversal_rate
+      measurement:
+        window: 7d
+        source: lineage
+      target:
+        maximum_reversal_rate: 0.05
+      breach_actions:
+        - notify: "group:default/trust-and-safety"
+        - create_case:
+            priority: P2
+```
+
+See [Judgment SLOs](judgment-slos.md). Details: [AUTHORING §4.4](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#44-judgment_slo--decision-quality-slos) and [§5](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#5-the-five-judgment-slo-types).
+
+## `contracts` and `dependencies`
+
+`contracts` is what the service promises its callers, per API operation. `dependencies` is what it expects from the services it calls. They mirror each other:
+
+```yaml
   dependencies:
-    - name: postgresql
-      type: database
+    - service: "component:default/payment-service"
+      contract_ref: "contract:payments/payment-authorisation-api"
+      expected_availability: 0.999
+      expected_latency_p99: 500ms
+      fallback:
+        type: fail_closed
+        description: "Reject the checkout rather than confirm an unpaid session"
 ```
 
-## Full Example
+v2 has no `critical:` flag on a dependency; `fallback` says what happens when it fails. What NthLayer checks and measures: [Contracts and dependencies](contracts.md).
 
-See `examples/opensrm/api-critical.reliability.yaml` for a comprehensive example with all fields.
+## Other blocks
 
-## Migrating from Legacy Format
+- `judgment_threshold`: bounds on error magnitudes, such as variance across customer segments ([AUTHORING §4.5](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#45-judgment_threshold--bounds-on-error-magnitudes)).
+- `instrumentation`: the metrics, traces, logs and events the service must emit ([AUTHORING §4.8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#48-instrumentation--what-the-service-must-emit)).
+- `template`: shared defaults a manifest extends ([AUTHORING §4.9](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#49-template--shared-defaults)).
 
-Use the `nthlayer migrate` command to convert existing service.yaml files:
+## Check a manifest
 
-```bash
-# Preview the migration
-nthlayer migrate service.yaml --dry-run
+`nthlayer validate` (nthlayer-generate) loads the manifest the way generate does:
 
-# Convert and write to file
-nthlayer migrate service.yaml
+```console
+$ nthlayer validate checkout-api.yaml
+...
+✓ Valid service definition
 
-# Convert to a specific output directory
-nthlayer migrate service.yaml --output /path/to/output/
+Service: checkout-api
+Resources: 4
+
+✓ Ready to generate SLOs
 ```
 
-The migration preserves all existing configuration and adds the OpenSRM structure. See [nthlayer migrate](../commands/migrate.md) for full details.
+The spec's own `validate.sh` checks a file against the schema ([AUTHORING §8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#8-validating-your-manifest)).
 
-## See Also
+## srm/v1 manifests
 
-- [Service YAML Schema](../reference/service-yaml.md) — Full field reference for both formats
-- [nthlayer migrate](../commands/migrate.md) — Migration command reference
-- [Contracts & Assumptions](contracts.md) — Contract verification and validation
+srm/v1 is deprecated. `nthlayer migrate-manifest` (nthlayer-generate) upgrades a v1 file to v2, writing `*.v2.yaml` beside it, or printing it with `--dry-run`. Some v1 fields have no v2 home (v1 `critical: true` becomes a `fallback` you write yourself), so read [AUTHORING §7](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#7-migrating-from-v1) before you migrate.
+
+## Full examples
+
+- [`checkout-api.yaml`](../examples/checkout-api.yaml): an `api` service with classical SLOs, a contract and two dependencies.
+- [`refund-approver.yaml`](../examples/refund-approver.yaml): an `ai-gate` with judgment SLOs and thresholds.
+
+## Sources
+
+- opensrm: `spec/v2/AUTHORING.md` §2 (lines 77-118), §3.1 (184-240), §4.1-4.3 (246-300), §4.7 (467-492), §7.5 (1350-1390)
+- opensrm: `spec/v2/schema.json` (`Dependency`, `Contract` definitions; no `tier` key)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:161-166` (envelope check), `:200-214` (owner and tier required), `:230-240` (service type required), `:1180-1245` (dependencies)
+- nthlayer-common: `src/nthlayer_common/manifest/models.py:39-44` (accepted tier values)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:405-431` (team from the owner group ref), `src/nthlayer_common/manifest/parser/_refs.py:93` (`$ref` outside the manifest's directory refused)
+- `team: sre-checkout` on alerts: `alerts.yaml` from `nthlayer apply checkout-api.yaml`, published nthlayer-generate 5.0.14
+- `nthlayer validate` and `nthlayer migrate-manifest --help` output: published nthlayer-generate 5.0.14
