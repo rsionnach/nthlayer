@@ -144,4 +144,4 @@ Dependencies are assigned confidence scores (0.0-1.0):
 
 - [nthlayer blast-radius](./blast-radius.md) - Calculate deployment impact
 - [nthlayer ownership](./ownership.md) - Find service owners
-- [Architecture Overview](../architecture.md) - System architecture
+- [Architecture Overview](../architecture/index.html) - System architecture
