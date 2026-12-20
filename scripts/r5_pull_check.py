@@ -234,13 +234,17 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
         if args[0] == "cd":
             here = _cd_target(here, args)
             continue
-        if args[0] == "pushd":  # bash(1) DIRECTORY STACK
-            targets = [w for w in args[1:] if not w.startswith(("-", "+"))]
-            pushed.append(here)
-            here = _resolve(here, targets[0], logical=True) if targets else UNKNOWN
-            continue
-        if args[0] == "popd":
-            here = pushed.pop() if pushed else UNKNOWN
+        if args[0] in ("pushd", "popd"):  # bash(1) DIRECTORY STACK
+            # Only a plain ``pushd <dir>`` and a bare ``popd`` are followed;
+            # -n (no cd) or a +N/-N rotation reads as UNKNOWN.
+            plain = all(not w.startswith(("-", "+")) for w in args[1:])
+            if args[0] == "pushd" and plain and len(args) == 2:
+                pushed.append(here)
+                here = _resolve(here, args[1], logical=True)
+            elif args[0] == "popd" and len(args) == 1 and pushed:
+                here = pushed.pop()
+            else:
+                here = UNKNOWN
             continue
         nested = _nested(args)
         if nested is not None:

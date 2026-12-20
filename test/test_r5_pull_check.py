@@ -372,6 +372,17 @@ def test_a_lock_released_before_it_is_read_does_not_hold(eco, monkeypatch):
     assert pc.foreign_locks(eco, ME, NOW) == []
 
 
+@pytest.mark.parametrize("command", ["pushd -n nthlayer-common-wip; git pull",
+                                     "pushd ../nthlayer-common-wip && pushd /tmp && popd +1 && git pull",
+                                     "popd && git pull"],
+                         ids=["pushd-n", "popd-rotate", "popd-empty-stack"])
+def test_a_directory_stack_move_it_cannot_follow_is_unknown(eco, command):
+    """bash(1): pushd -n does not cd; popd +N rotates; popd with no pushd
+    in the line returns to a directory the check never saw."""
+    lock(eco, "nthlayer-site")
+    assert run(eco, command, eco / "nthlayer-common") == 2
+
+
 def test_cd_changes_the_directory_for_later_commands_only(eco):
     lock(eco, "nthlayer-generate")
     assert run(eco, "git pull; cd nthlayer-common", eco / "nthlayer-common-wip") == 0
