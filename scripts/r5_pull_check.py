@@ -28,6 +28,11 @@ neither is a directory outside the ecosystem.
   refusal after ``(cd main); cd worktree``. A directory it cannot know (a
   ``$VAR``, ``--git-dir``/``--work-tree``) is refused whenever any foreign
   live lock exists.
+- **Which command.** ``git`` bare or after assignments; behind a known
+  wrapper (``WRAPPERS``: ``env``, ``sudo``, ``timeout`` ...), its directory
+  UNKNOWN when the wrapper has options (``env -C dir`` moves it); named later
+  in any other command, UNKNOWN; and the command line ``bash -c``/``sh -c``
+  or ``eval`` runs, read as a line of its own (``git_at``, ``_nested``).
 - **Main checkout.** Its top level sits directly under the ecosystem root and
   its ``.git`` is a directory (a linked worktree has a ``.git`` file).
 - **Which gates read it** (``reads``), derived from the repos, never a hand
@@ -73,7 +78,10 @@ VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
 # Options that point git at another repository: the target cannot be known.
 ELSEWHERE_OPTIONS = ("--git-dir", "--work-tree")
 # Commands that run the command after them (and their options).
-WRAPPERS = ("env", "sudo", "command", "time", "nice", "nohup", "exec")
+WRAPPERS = ("env", "sudo", "command", "builtin", "time", "timeout", "nice", "nohup",
+            "exec", "xargs", "stdbuf", "ionice", "chrt", "doas")
+# Shells whose -c argument is a command line of its own (bash(1), OPTIONS).
+SHELLS = ("bash", "sh", "dash", "zsh", "ksh")
 LOCK_PREFIX = "r5-supervisor-"
 LOCK_SUFFIX = ".lock"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
@@ -100,24 +108,44 @@ def _is_assignment(word: str) -> bool:
         all(c.isalnum() or c == "_" for c in name)
 
 
-def git_at(args: list) -> int | None:
-    """Where ``git`` starts in a simple command's arguments, or None. Bare, or
-    after a leading run of assignments (``PYTHONDONTWRITEBYTECODE=1 git``) and
-    wrappers (``env``, ``sudo``, ``command``, ``time``, ``nice``, ``nohup``,
-    ``exec``). A wrapper's options may take values (``sudo -u rob``, ``nice
-    -n 5``), which no list here can know, so behind a wrapper the first word
-    named ``git`` counts, wherever it stands: a refusal of ``sudo echo git
-    pull`` is cheaper than missing ``sudo -u rob git pull``. A command that
-    starts with neither runs no git (``echo git pull``)."""
+def git_at(args: list) -> tuple[int, bool] | None:
+    """Where ``git`` starts in a simple command's arguments, and whether its
+    directory can be trusted, or None when the command names no git.
+
+    - Bare, or after leading assignments (``PYTHONDONTWRITEBYTECODE=1 git``):
+      exact.
+    - Behind a run of known wrappers (``WRAPPERS``): the first word named
+      ``git`` after them, exact only when no word between starts with ``-``.
+      A wrapper option can take a value (``sudo -u rob``) or change the
+      directory (GNU ``env -C dir``, ``sudo -D dir``), which no list here can
+      know, so a wrapper with options makes the directory UNKNOWN.
+    - Anywhere later in any other command (an unknown wrapper, or ``echo git
+      pull``): UNKNOWN. That refuses ``echo git pull`` while a foreign lock
+      lives, which is cheaper than missing an unlisted wrapper.
+
+    A quoted ``'git pull'`` is one word, named ``git pull``, and runs no git."""
     i = 0
     while i < len(args) and _is_assignment(args[i]):
         i += 1
     if i < len(args) and Path(args[i]).name == "git":
-        return i
+        return i, True
+    gits = [j for j in range(i + 1, len(args)) if Path(args[j]).name == "git"]
+    if not gits:
+        return None
+    j = gits[0]
     if i < len(args) and Path(args[i]).name in WRAPPERS:
-        for j in range(i + 1, len(args)):
-            if Path(args[j]).name == "git":
-                return j
+        return j, not any(w.startswith("-") for w in args[i:j])
+    return j, False
+
+
+def _nested(args: list) -> str | None:
+    """The command line ``bash -c``/``sh -c`` or ``eval`` runs, or None."""
+    name = Path(args[0]).name
+    if name == "eval":
+        return " ".join(args[1:])
+    if name in SHELLS and "-c" in args[1:]:
+        at = args.index("-c", 1)
+        return args[at + 1] if at + 1 < len(args) else None
     return None
 
 
@@ -134,10 +162,19 @@ def moves_in(command: str, cwd: Path | None) -> list[tuple[str, Path | None]]:
         if args[0] == "cd":
             here = _resolve(here, args[1] if len(args) > 1 else "~")
             continue
-        start = git_at(args)
-        if start is None:
+        nested = _nested(args)
+        if nested is not None:
+            try:
+                moves += moves_in(nested, here)
+            except ValueError as exc:
+                if "git" in nested:
+                    moves.append((f"git (unparseable inside {args[0]}: {exc})", UNKNOWN))
             continue
-        target, elsewhere, i = here, False, start + 1
+        found = git_at(args)
+        if found is None:
+            continue
+        start, exact = found
+        target, elsewhere, i = (here if exact else UNKNOWN), False, start + 1
         while i < len(args) and args[i].startswith("-"):
             opt = args[i]
             name = opt.split("=", 1)[0]
@@ -287,7 +324,8 @@ def _moves_or_unknown(command: str, cwd: Path | None) -> list:
         return moves_in(command, cwd)
     except ValueError as exc:
         words = shell_scan.commands_in(command, strict=False)
-        if not any(git_at(w) is not None and set(w) & set(MOVING_SUBCOMMANDS)
+        if not any((git_at(w) is not None and set(w) & set(MOVING_SUBCOMMANDS))
+                   or "git" in (_nested(w) or "")
                    for w in map(shell_scan.arguments, words) if w):
             return []
         return [(f"git (unparseable: {exc})", UNKNOWN)]

@@ -195,7 +195,7 @@ def test_every_subcommand_that_moves_a_checkout_is_guarded(eco, sub):
 
 @pytest.mark.parametrize("command", ["git -C nthlayer-common fetch", "git -C nthlayer-common status",
                                      "git -C nthlayer-common log --oneline -3",
-                                     "echo git pull", "ls nthlayer-common"])
+                                     "ls nthlayer-common"])
 def test_a_command_that_moves_no_checkout_goes_ahead(eco, command):
     lock(eco, "nthlayer-generate")
     assert run(eco, command, eco) == 0
@@ -225,12 +225,53 @@ def test_a_git_behind_assignments_or_wrappers_is_guarded(eco, prefix):
     assert run(eco, f"{prefix} git -C nthlayer-common pull", eco) == 2
 
 
-def test_a_git_named_later_in_another_command_runs_no_git(eco):
-    lock(eco, "nthlayer-generate")
-    assert run(eco, "echo git -C nthlayer-common pull", eco) == 0
+def test_a_git_named_later_in_another_command_is_an_unknown_checkout(eco):
+    """git_at: behind an unknown command the directory is UNKNOWN, refused only
+    while some foreign lock lives; a quoted 'git pull' is one word, no git."""
+    lock(eco, "nthlayer-site")  # a gate that reads no nthlayer-common
+    assert run(eco, "echo git -C nthlayer-common pull", eco) == 2
+    assert run(eco, "sudo -u rob git -C nthlayer-common pull", eco) == 2
     assert run(eco, "grep -n 'git pull' notes.md", eco) == 0
-    # behind a wrapper the first word named git counts (git_at's docstring)
-    assert run(eco, "sudo echo git -C nthlayer-common pull", eco) == 2
+    (eco / ".claude" / "r5-supervisor-nthlayer-site.lock").unlink()
+    assert run(eco, "echo git -C nthlayer-common pull", eco) == 0
+
+
+@pytest.mark.parametrize("prefix", ["timeout 60", "xargs", "stdbuf -oL", "ionice -c3",
+                                    "builtin exec", "doas"])
+def test_the_other_common_wrappers_are_guarded(eco, prefix):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, f"{prefix} git -C nthlayer-common pull", eco) == 2
+
+
+def test_a_wrapper_without_options_keeps_the_directory_exact(eco):
+    """timeout 60 has no option word, so a pull in a worktree stays allowed."""
+    lock(eco, "nthlayer-generate")
+    assert run(eco, "timeout 60 git -C nthlayer-common-wip pull", eco) == 0
+
+
+def test_env_chdir_is_not_read_as_the_current_directory(eco):
+    """GNU env -C (--chdir) runs git elsewhere: the directory is UNKNOWN."""
+    lock(eco, "nthlayer-site")
+    assert run(eco, "env -C nthlayer-common git pull", eco) == 2
+
+
+@pytest.mark.parametrize("command", ['bash -c "git -C nthlayer-common pull"',
+                                     "sh -c 'cd nthlayer-common && git pull'",
+                                     "eval git -C nthlayer-common pull"],
+                         ids=["bash-c", "sh-c-cd", "eval"])
+def test_a_command_line_run_by_a_shell_or_eval_is_read(eco, command):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, command, eco) == 2
+
+
+def test_a_shell_c_aimed_at_a_worktree_goes_ahead(eco):
+    lock(eco, "nthlayer-generate")
+    assert run(eco, 'bash -c "git -C nthlayer-common-wip pull"', eco) == 0
+
+
+def test_an_unparseable_shell_c_naming_git_is_unknown(eco):
+    lock(eco, "nthlayer-site")
+    assert run(eco, """bash -c "git pull 'oops" """, eco) == 2
 
 
 def test_minus_c_is_cumulative_as_git_applies_it(eco):
