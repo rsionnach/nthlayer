@@ -29,22 +29,22 @@ jobs:
   seam:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           path: nthlayer
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-generate
           path: nthlayer-generate
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-workers
           path: nthlayer-workers
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-core
           path: nthlayer-core
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-bench
           path: nthlayer-bench

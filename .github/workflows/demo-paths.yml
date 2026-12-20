@@ -27,7 +27,7 @@ jobs:
     steps:
       # The front door and core side by side, as on a dev machine:
       # WORKSPACE_ROOT is the parent of the front door's checkout.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           path: nthlayer
 
@@ -36,7 +36,7 @@ jobs:
       # test_demo_live_view.sh reads core's health route from server.py
       # [opensrm-4ex5]; these three files from core's main, nothing else.
       - name: Checkout nthlayer-core's pyproject, CLI and routes
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-core
           path: nthlayer-core
@@ -52,7 +52,7 @@ jobs:
       # slo_series.py, so the expectations trace to the components
       # [opensrm-a5dh].
       - name: Checkout nthlayer-bench's pyproject and CLI
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-bench
           path: nthlayer-bench
@@ -63,7 +63,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Checkout nthlayer-common's SLO series names
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-common
           path: nthlayer-common

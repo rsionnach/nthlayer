@@ -28,17 +28,17 @@ jobs:
   demo-generate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           path: nthlayer
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-generate
           path: nthlayer-generate
           ref: main
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-common
           path: nthlayer-common
