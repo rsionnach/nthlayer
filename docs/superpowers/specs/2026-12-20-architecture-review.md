@@ -133,6 +133,15 @@ forward or bridges to it.
 Already decided or proposed elsewhere: the workers scheduling model (PR #314,
 epic opensrm-emlf). D5 and the lease fix in core #1 feed into it.
 
+## Rulings
+
+2026-12-20, Rob: **D1, D2 and D3 accepted.** Decision docs:
+`docs/superpowers/decisions/fail-closed.md` (epic opensrm-7uwh),
+`actuation-authority.md` (epic opensrm-t3xa) and
+`authentication-and-identity.md` (epic opensrm-1knc, which bridges to the v2
+authorise design with bearer tokens rather than bringing it forward). D4 to
+D11 are not yet ruled on.
+
 ## Next step
 
 Rob to rule on the decisions, D1 to D3 first. For each accepted one: a
