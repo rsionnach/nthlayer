@@ -97,7 +97,9 @@ def parse_output(path: Path) -> dict:
     return out
 
 
-def run_action(tmp_path: Path, fixtures: Path, **inputs: str) -> tuple[dict, Path, subprocess.CompletedProcess]:
+def run_action(
+    tmp_path: Path, fixtures: Path, create_service: bool = True, **inputs: str
+) -> tuple[dict, Path, subprocess.CompletedProcess]:
     action = load_action()
     step = run_step(action)
     given = {name: str(spec.get("default", "")) for name, spec in action["inputs"].items()}
@@ -113,6 +115,9 @@ def run_action(tmp_path: Path, fixtures: Path, **inputs: str) -> tuple[dict, Pat
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
+    if create_service and given["service"]:
+        # The fake replays output, but the action checks the manifest exists.
+        (work / given["service"]).write_text("")
     output = tmp_path / "github_output"
     output.write_text("")
     env = {
@@ -329,6 +334,28 @@ def test_unsupported_command_fails(tmp_path, command):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", command=command, fail_on="none")
     assert out["status"] == "fail" and out["should_fail"] == "true"
     assert argv_log(tmp_path) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "validate", "apply"])
+@pytest.mark.parametrize("service", ["missing.yaml", ""])
+def test_missing_manifest_fails_even_with_fail_on_none(tmp_path, command, service):
+    # generate 5.0.14 reports a missing manifest as an ordinary failed check
+    # (exit 1), so the replayed "fail" scenario is what it would print.
+    out, _, _ = run_action(
+        tmp_path, scenario(tmp_path, "fail"), create_service=False,
+        service=service, command=command, fail_on="none",
+    )
+    assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+    assert argv_log(tmp_path) == []
+
+
+def test_a_second_run_does_not_report_the_first_runs_files(tmp_path):
+    first, work, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml")
+    assert "sarif_file" in first
+    second, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="s.yaml", command="validate")
+    assert second["status"] == "fail" and "sarif_file" not in second
+    assert not (work / ".nthlayer-output" / "results.sarif").exists()
+    assert not (work / ".nthlayer-output" / "comment.md").exists()
 
 
 def test_unknown_fail_on_fails(tmp_path):

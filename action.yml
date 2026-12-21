@@ -104,6 +104,8 @@ runs:
         set +e -uo pipefail  # the runner starts bash with -e; exit codes are read below
         out=.nthlayer-output
         mkdir -p "$out"
+        # A second use of the action in one job must not report the first's files.
+        rm -f "$out/result.json" "$out/result.txt" "$out/results.sarif" "$out/comment.md" "$out/stderr.txt"
 
         # Inputs no command in this action reads. Kept declared so existing
         # workflows still parse; warned about so nobody thinks they apply.
@@ -125,11 +127,18 @@ runs:
         warnings=0
         status=fail
         plan_readable=false
-        case "$NL_COMMAND" in
-          plan)
-            nthlayer plan "${args[@]}" --format json > "$out/result.json" 2> "$out/stderr.txt"
-            code=$?
-            if read -r status errors warnings < <(python3 -c '
+        # A manifest that is not there is never a verdict: generate reports it
+        # as an ordinary failed check (exit 1), which fail-on: none would pass.
+        if [ ! -f "$NL_SERVICE" ] || [ ! -r "$NL_SERVICE" ]; then
+          echo "::error::service manifest '$NL_SERVICE' is not a readable file"
+          errors=1
+          code=2
+        else
+          case "$NL_COMMAND" in
+            plan)
+              nthlayer plan "${args[@]}" --format json > "$out/result.json" 2> "$out/stderr.txt"
+              code=$?
+              if read -r status errors warnings < <(python3 -c '
         import json, sys
         try:
             s = json.load(open(sys.argv[1]))["summary"]
@@ -137,45 +146,46 @@ runs:
         except Exception:
             sys.exit(1)
         ' "$out/result.json"); then
-              plan_readable=true
-            else
-              status=fail
-              errors=1
-              warnings=0
-              echo "::error::nthlayer plan exit $code; its JSON result could not be read"
-            fi
-            # A failed exit or a failed status is at least one error, so
-            # fail-on: error catches it even if the summary counted none.
-            if [ "$code" -ne 0 ] || [ "$status" = fail ]; then
-              status=fail
-              [ "$errors" -gt 0 ] || errors=1
-            fi
-            # plan exits 1 when its checks fail but still writes the SARIF and
-            # the comment, which matter most then; keep any non-empty file.
-            nthlayer plan "${args[@]}" --format sarif --output "$out/results.sarif" > /dev/null 2>> "$out/stderr.txt"
-            if [ ! -s "$out/results.sarif" ]; then
-              rm -f "$out/results.sarif"
-              echo "::warning::nthlayer plan wrote no SARIF"
-            fi
-            nthlayer plan "${args[@]}" --format markdown > "$out/comment.md" 2>> "$out/stderr.txt"
-            if [ ! -s "$out/comment.md" ]; then
-              rm -f "$out/comment.md"
-              echo "::warning::nthlayer plan wrote no PR comment"
-            fi
-            ;;
-          validate)
-            nthlayer validate "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
-            code=${PIPESTATUS[0]}
-            ;;
-          apply)
-            nthlayer apply "${args[@]}" --output-dir "$out/generated" 2> "$out/stderr.txt" | tee "$out/result.txt"
-            code=${PIPESTATUS[0]}
-            ;;
-          *)
-            echo "::error::command '$NL_COMMAND' is not supported; use plan, validate or apply"
-            code=2
-            ;;
-        esac
+                plan_readable=true
+              else
+                status=fail
+                errors=1
+                warnings=0
+                echo "::error::nthlayer plan exit $code; its JSON result could not be read"
+              fi
+              # A failed exit or a failed status is at least one error, so
+              # fail-on: error catches it even if the summary counted none.
+              if [ "$code" -ne 0 ] || [ "$status" = fail ]; then
+                status=fail
+                [ "$errors" -gt 0 ] || errors=1
+              fi
+              # plan exits 1 when its checks fail but still writes the SARIF and
+              # the comment, which matter most then; keep any non-empty file.
+              nthlayer plan "${args[@]}" --format sarif --output "$out/results.sarif" > /dev/null 2>> "$out/stderr.txt"
+              if [ ! -s "$out/results.sarif" ]; then
+                rm -f "$out/results.sarif"
+                echo "::warning::nthlayer plan wrote no SARIF"
+              fi
+              nthlayer plan "${args[@]}" --format markdown > "$out/comment.md" 2>> "$out/stderr.txt"
+              if [ ! -s "$out/comment.md" ]; then
+                rm -f "$out/comment.md"
+                echo "::warning::nthlayer plan wrote no PR comment"
+              fi
+              ;;
+            validate)
+              nthlayer validate "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
+              code=${PIPESTATUS[0]}
+              ;;
+            apply)
+              nthlayer apply "${args[@]}" --output-dir "$out/generated" 2> "$out/stderr.txt" | tee "$out/result.txt"
+              code=${PIPESTATUS[0]}
+              ;;
+            *)
+              echo "::error::command '$NL_COMMAND' is not supported; use plan, validate or apply"
+              code=2
+              ;;
+          esac
+        fi
         if [ "$NL_COMMAND" != plan ]; then
           if [ "$code" -eq 0 ]; then status=pass; else status=fail; errors=1; fi
         fi
