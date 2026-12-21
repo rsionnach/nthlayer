@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v2.0.0...meta-v3.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer now installs nthlayer-generate 6, whose `apply` exits 1 when requested work did not happen (a failing generator, an --only type the manifest does not produce, a discovery error, or a --push-grafana, --push-ruler or --lint that could not run). See meta-package/README.md.
+
+### Features
+
+* meta-package installs nthlayer-generate 6.x (opensrm-tn6r) ([c1dc03e](https://github.com/rsionnach/nthlayer/commit/c1dc03e552290b8ae61123328f5cf4461924f48b))
+
+
+### Documentation
+
+* fold in tn6r advisory notes (opensrm-tn6r) ([9bebfd2](https://github.com/rsionnach/nthlayer/commit/9bebfd27bea8cb1712394d62a32c021877740bef))
+
 ## [2.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v1.0.3...meta-v2.0.0) (2026-12-08)
 
 
