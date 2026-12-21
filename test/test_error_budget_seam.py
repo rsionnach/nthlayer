@@ -238,6 +238,11 @@ EXPECTED_NO_BUDGET = {
     "opensrm/spec/v2/examples/judgment-thresholds/feedback-latency-p50-only.yaml": _THRESHOLDS_ONLY,
     "opensrm/spec/v2/examples/judgment-thresholds/segments-two-dimensions.yaml": _THRESHOLDS_ONLY,
     "opensrm/spec/v2/examples/judgment-thresholds/single-bounds.yaml": _THRESHOLDS_ONLY,
+    # The schema's floor and the x- type example: envelope, owner and service
+    # only. Rejected until nthlayer-common 6.1.0 loaded v2 with no tier label
+    # (opensrm-ely6, closing opensrm-ta0m; opensrm-6b8d).
+    "opensrm/spec/v2/examples/minimal.yaml": _NO_SLOS,
+    "opensrm/spec/v2/examples/x-service-type.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/ai-gate-without-judgment-slos.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/batch.yaml": _NO_SLOS,
     "opensrm/spec/v2/examples/services/database.yaml": _NO_SLOS,
@@ -263,8 +268,6 @@ EXPECTED_REJECTED = {
     "opensrm/spec/v2/examples/judgment-thresholds/ai-gate-template.yaml": _TEMPLATE,
     "opensrm/spec/v2/examples/service-manifest-template.yaml": _TEMPLATE,
     "opensrm/spec/v2/examples/template-extension.yaml": "opensrm-moq0",
-    "opensrm/spec/v2/examples/minimal.yaml": "opensrm-ta0m",
-    "opensrm/spec/v2/examples/x-service-type.yaml": "opensrm-ta0m",
     "opensrm/spec/v2/examples/slos/baseline-availability.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/slos/payment-availability.yaml": _REF_TARGET,
     "opensrm/spec/v2/examples/slos/payment-latency-p99.yaml": _REF_TARGET,
