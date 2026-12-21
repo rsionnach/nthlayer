@@ -409,6 +409,18 @@ def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys,
     assert reason == why
 
 
+def test_a_comprehension_target_does_not_rebind_a_parser_name(tmp_path, capsys):
+    # A comprehension has its own scope (Python reference, "Displays for lists,
+    # sets and dictionaries"); its target does not rebind plan in main.
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libcomp plan --format"])})
+    cli_member(root, scripts='libcomp = "lib.comp:main"\n')
+    (root / "lib" / "src" / "lib" / "comp.py").write_text(
+        "import argparse\ndef main():\n    p = argparse.ArgumentParser()\n    s = p.add_subparsers()\n"
+        "    plan = s.add_parser(\"plan\")\n    plan.add_argument(\"--format\")\n"
+        "    names = [plan for plan in (\"a\", \"b\")]\n    return names\n")
+    assert run(root, capsys) == (0, [])
+
+
 def test_a_command_whose_cli_is_built_in_an_async_function_holds(tmp_path, capsys):
     root = workspace(tmp_path, {"a.md": page(command=["lib:libasync --x"])})
     cli_member(root, scripts='libasync = "lib.aio:main"\n')

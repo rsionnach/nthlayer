@@ -302,8 +302,14 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
         name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
     }
     # every binding of a name counts (=, :=, +=, annotated, for and with
-    # targets): a parser name rebound by any of them is no longer one parser
-    targets = [node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)]
+    # targets): a parser name rebound by any of them is no longer one parser.
+    # A comprehension's own target binds in the comprehension's scope, not here.
+    in_comprehension = {
+        id(name) for node in nodes if isinstance(node, ast.comprehension)
+        for name in ast.walk(node.target)
+    }
+    targets = [node.id for node in nodes
+               if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) not in in_comprehension]
     reused = sorted(name for name in bound if targets.count(name) > 1)
     if reused:
         return f"binds {', '.join(reused)} to more than one parser in {building[0][0]}"
