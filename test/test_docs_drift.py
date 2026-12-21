@@ -259,6 +259,94 @@ def test_a_field_citation_without_a_schema_cannot_run(tmp_path, capsys):
     assert run(root, capsys) == (1, [])
 
 
+# --- command ----------------------------------------------------------------
+# A console script is a PEP 621 [project.scripts] entry, "module:function";
+# its CLI is argparse: add_parser("<sub>") names a subcommand, add_argument's
+# leading-dash strings are its option strings, and every parser gets -h/--help.
+
+CLI_SOURCE = '''\
+import argparse
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="libcli")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="cmd")
+    serve = sub.add_parser("serve", help="run")
+    serve.add_argument("--port", type=int)
+    build = sub.add_parser("build")
+    build.add_argument("target")
+    build.add_argument("-o", "--out")
+'''
+
+
+def cli_member(root: Path, scripts: str | None = None) -> None:
+    """Give member 'lib' a pyproject and the argparse CLI above."""
+    if scripts is None:
+        scripts = 'libcli = "lib.cli:main"\nlibpkg = "lib.pkg:main"\nlibgone = "lib.gone:main"\n'
+    (root / "lib" / "pyproject.toml").write_text(f'[project]\nname = "lib"\n\n[project.scripts]\n{scripts}')
+    (root / "lib" / "src" / "lib" / "cli.py").write_text(CLI_SOURCE)
+    (root / "lib" / "src" / "lib" / "pkg").mkdir()
+    (root / "lib" / "src" / "lib" / "pkg" / "__init__.py").write_text(CLI_SOURCE)
+
+
+@pytest.mark.parametrize("command", [
+    "lib:libcli serve --port",
+    "lib:libcli build --out -o",
+    "lib:libcli --verbose",
+    "lib:libcli serve --verbose",        # a root option, given after the subcommand
+    "lib:libcli build --help",           # argparse adds -h/--help
+    "lib:libcli",
+    "lib:libpkg serve --port",           # the module is a package's __init__.py
+])
+def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
+    root = workspace(tmp_path, {"a.md": page(command=[command])})
+    cli_member(root)
+    assert run(root, capsys) == (0, [])
+
+
+@pytest.mark.parametrize("command,why", [
+    ("lib:libcli serve --out", "libcli serve declares no --out"),       # another subcommand's flag
+    ("lib:libcli --port", "libcli declares no --port"),                 # a subcommand's flag, at the root
+    ("lib:libcli deploy", "libcli has no subcommand 'deploy'"),
+    ("lib:nothere", "no console script 'nothere' in [project.scripts]"),
+    ("lib:libgone", "script 'libgone' points at 'lib.gone:main', which has no file under src/"),
+    ("lib:libcli serve 8080", "malformed citation: one subcommand at most"),
+    ("lib:libcli serve --port 8080", "malformed citation: cite flags, not their values or arguments"),
+    ("lib:--verbose", "malformed citation: must be <member>:<script> [subcommand ...] [--flag ...]"),
+])
+def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, why):
+    root = workspace(tmp_path, {"a.md": page(command=[command])})
+    cli_member(root)
+    assert run(root, capsys) == (2, [("site/a.md", "command", command)])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason == why
+
+
+def test_a_command_in_a_member_without_a_pyproject_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libcli")])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason == "no pyproject.toml"
+
+
+def test_a_command_in_a_member_whose_pyproject_does_not_parse_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
+    cli_member(root)
+    (root / "lib" / "pyproject.toml").write_text("[project\n")
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libcli")])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason.startswith("pyproject.toml does not parse: ")
+
+
+def test_a_command_whose_cli_does_not_parse_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libbroken"])})
+    cli_member(root, scripts='libbroken = "lib.broken:main"\n')
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libbroken")])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason.startswith("broken.py does not parse: ")
+
+
 # --- manifest and pages -----------------------------------------------------
 
 

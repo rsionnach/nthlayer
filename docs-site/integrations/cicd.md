@@ -5,6 +5,11 @@ sources:
     - nthlayer/.github/workflows/action-smoke.yml
   symbol:
     - nthlayer-generate/src/nthlayer_generate/cli/apply.py::apply_command
+  command:
+    - nthlayer-generate:nthlayer plan --format --output
+    - nthlayer-generate:nthlayer validate
+    - nthlayer-generate:nthlayer apply --output-dir
+    - nthlayer-workers:nthlayer-workers gate
 ---
 
 # CI/CD
