@@ -1,7 +1,8 @@
 # Decision: workers as event-triggered reconcilers with leases
 
-**Status:** PROPOSED 2026-12-20, awaiting Rob. Nothing here applies until it
-is DECIDED; the implementation beads are filed deferred under epic opensrm-emlf.
+**Status:** DECIDED 2026-12-20 (Rob merged nthlayer #314). The
+implementation beads under epic opensrm-emlf are open; core and common go
+first.
 
 **Context:** the docs restructure (opensrm-wwfc.2, checkpoint 4) wrote the
 workers operator page from the published 5.7.1 package and found that the
@@ -123,7 +124,7 @@ per-module leases; the epic carries it as a note, not a bead.
 
 ## Cross-references
 
-- Epic opensrm-emlf (deferred until DECIDED), its beads in work order:
+- Epic opensrm-emlf, its beads in work order:
   - core: opensrm-8fn6 (change feed), opensrm-s85o (module leases),
     opensrm-rmf9 (idempotent put)
   - common: opensrm-4m8e (client feed iterator and lease helpers)
