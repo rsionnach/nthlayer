@@ -201,13 +201,21 @@ def script_module(member_dir: Path, script: str) -> Path | str:
     if not pyproject.is_file():
         return "no pyproject.toml"
     try:
-        scripts = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("scripts", {})
-    except tomllib.TOMLDecodeError as e:
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         return f"pyproject.toml does not parse: {e}"
+    if not isinstance(project, dict):
+        return "[project] in pyproject.toml is not a table"
+    scripts = project.get("scripts", {})
+    if not isinstance(scripts, dict):
+        return "[project.scripts] in pyproject.toml is not a table"
     target = scripts.get(script)
     if not isinstance(target, str):
         return f"no console script {script!r} in [project.scripts]"
-    module = target.partition(":")[0].strip().replace(".", "/")
+    dotted = target.partition(":")[0].strip()
+    if not all(part.isidentifier() for part in dotted.split(".")):
+        return f"script {script!r} points at {target!r}, which is not <module>:<function>"
+    module = dotted.replace(".", "/")
     for f in (member_dir / "src" / f"{module}.py", member_dir / "src" / module / "__init__.py"):
         if f.is_file():
             return f
@@ -231,6 +239,28 @@ def _scopes(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
     return scopes
 
 
+def _adds_help(call: ast.Call) -> bool:
+    """Whether a parser constructor provably keeps argparse's -h/--help.
+
+    It does with no add_help or a literal add_help=True, and no prefix_chars
+    or one containing '-'. Anything else, add_help=False, a computed value,
+    **kwargs or a positional past prog that may carry either, reads as no
+    help, so a cited -h/--help is stale rather than assumed.
+    """
+    if len(call.args) > 1:  # past prog, a positional may be add_help or prefix_chars
+        return False
+    for kw in call.keywords:
+        if kw.arg is None:
+            return False
+        if kw.arg == "add_help" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True):
+            return False
+        # argparse names help with '-' only when prefix_chars contains it
+        if kw.arg == "prefix_chars" and not (isinstance(kw.value, ast.Constant)
+                                             and isinstance(kw.value.value, str) and "-" in kw.value.value):
+            return False
+    return True
+
+
 def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, set[str]]] | str:
     """Read an argparse CLI built in one function of one module, without running it.
 
@@ -238,8 +268,9 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
     object with its subcommand (a nested subcommand is not top level), and
     the option strings each name's add_argument calls declare (a group's
-    under its parser). Parsers are told apart by name, so the CLI is read in
-    the one scope (a function, or the module body) that calls ArgumentParser.
+    under its parser; -h/--help under a parser that keeps them). Parsers are
+    told apart by name, so the CLI is read in the one scope (a function, or
+    the module body) that calls ArgumentParser.
 
     Returns the reason, a str, instead when it cannot be read that way:
     ArgumentParser is called in no scope or in more than one, the scope binds
@@ -282,10 +313,27 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     bound = roots | set(group_of) | {
         name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
     }
-    targets = [
-        t.id for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))
-        for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)
-    ]
+    # Every binding of a name counts, so a parser name rebound by any of them
+    # is no longer one parser: Name targets (=, :=, +=, annotated, for, with)
+    # here, except-as, import-as and match captures in the loop below. A
+    # comprehension's own target binds in the comprehension's scope, not here.
+    in_comprehension = {
+        id(name) for node in nodes if isinstance(node, ast.comprehension)
+        for name in ast.walk(node.target)
+    }
+    targets = [node.id for node in nodes
+               if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) not in in_comprehension]
+    # and the bindings that are not Name nodes: except ... as, import ... as,
+    # and match captures
+    for node in nodes:
+        if isinstance(node, ast.ExceptHandler) and node.name:
+            targets.append(node.name)
+        elif isinstance(node, ast.alias):
+            targets.append(node.asname or node.name.partition(".")[0])
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            targets.append(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            targets.append(node.rest)
     reused = sorted(name for name in bound if targets.count(name) > 1)
     if reused:
         return f"binds {', '.join(reused)} to more than one parser in {building[0][0]}"
@@ -296,7 +344,10 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
         if called(call, "add_parser", top) and call.args
         and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)
     }
-    options: dict[str, set[str]] = {}
+    options: dict[str, set[str]] = {
+        name: {"-h", "--help"} for name, call in assigns
+        if (name in roots or name in subs) and _adds_help(call)
+    }
     for node in nodes:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                 and node.func.attr == "add_argument" and isinstance(node.func.value, ast.Name):
@@ -340,9 +391,7 @@ def check_command(member_dir: Path, command: str) -> str | None:
         scope = {name for name, sub in subs.items() if sub == subcommands[0]}
         if not scope:
             return f"{script} has no subcommand {subcommands[0]!r}"
-    # argparse adds -h/--help to every parser; add_help=False is not read here,
-    # so -h/--help always hold.
-    declared = {"-h", "--help"}.union(*(options.get(name, set()) for name in scope))
+    declared = set().union(*(options.get(name, set()) for name in scope))
     missing = [f for f in flags if f not in declared]
     if missing:
         where = f"{script} {subcommands[0]}" if subcommands else script
@@ -479,18 +528,39 @@ def cited_path(cite: str) -> str:
     return cite.partition("::")[0].rstrip("/")
 
 
-def run_affected(cfg: dict, changed: list[str]) -> list[str]:
-    """Pages with a path or symbol citation equal to, or a directory above, a changed path."""
+def command_paths(cite: str, members: list[str], root: Path | None) -> list[str]:
+    """The files a command citation is read from: the member's pyproject.toml,
+    and, with a root to resolve it under, the console script's module."""
+    try:
+        member, command = split_member(cite, members, ":")
+    except ValueError:
+        return []  # malformed: check reports it
+    paths = [f"{member}/pyproject.toml"]
+    words = command.split()
+    if root is not None and words:
+        module = script_module(root / member, words[0])
+        if isinstance(module, Path):
+            paths.append(f"{member}/{module.relative_to(root / member).as_posix()}")
+    return paths
+
+
+def run_affected(cfg: dict, changed: list[str], root: Path | None = None) -> list[str]:
+    """Pages with a path or symbol citation equal to, or a directory above, a
+    changed path, or a command citation read from a changed file."""
     pages, _ = declarations(cfg)
 
     def touches(cite: str) -> bool:
         p = cited_path(cite)
         return any(c == p or c.startswith(p + "/") for c in changed)
 
+    def reads_changed(cite: str) -> bool:
+        return any(p in changed for p in command_paths(cite, cfg["members"], root))
+
     return [
         page
         for page, sources in sorted(pages.items())
         if any(touches(cite) for kind in ("path", "symbol") for cite in sources.get(kind, []))
+        or any(reads_changed(cite) for cite in sources.get("command", []))
     ]
 
 
@@ -505,11 +575,14 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("affected")
     a.add_argument("--config", type=Path, required=True)
     a.add_argument("--changed", nargs="+", required=True)
+    a.add_argument("--root", type=Path,
+                   help="the member checkouts, to match a command citation's console-script module "
+                        "(without it, only the member's pyproject.toml)")
     args = ap.parse_args(argv)
     try:
         cfg = load_config(args.config)
         if args.cmd == "affected":
-            for page in run_affected(cfg, args.changed):
+            for page in run_affected(cfg, args.changed, args.root.resolve() if args.root else None):
                 print(page)
             return 0
         stale, count, uncited = run_check(cfg, args.root.resolve())

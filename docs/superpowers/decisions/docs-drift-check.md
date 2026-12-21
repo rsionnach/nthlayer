@@ -59,9 +59,11 @@ own config (cm-exes).
    finding: the page, the citation, and why. Exit 1 means it could not run
    (bad config, unreadable manifest, a named member missing). Exit 1 is
    never a pass.
-2. **`affected --changed <path>...`** lists the pages that cite any of the
-   given paths, or a symbol in them. This is the input for the R5 round-0
-   advisory below. It always exits 0 when it ran.
+2. **`affected --changed <path>... [--root <dir>]`** lists the pages that
+   cite any of the given paths, or a symbol in them, or a command read from
+   one of them (the member's `pyproject.toml`, and with `--root` the console
+   script's module). This is the input for the R5 round-0 advisory below.
+   It always exits 0 when it ran.
 3. **Nightly CI job (`docs-drift.yml`).** Every member is checked out at
    `main` side by side, as the seam tests do, and `check` runs. A stale
    citation turns the job red, and the job summary lists the findings. It
@@ -94,10 +96,16 @@ own config (cm-exes).
   body) that calls `ArgumentParser`, with parsers told apart by name (an
   argument group's flags count as its parser's). A CLI built across modules
   or functions, one with more than one `ArgumentParser` (a `parents=[...]`
-  helper), or one that binds a parser or group name twice (`p =
-  sub.add_parser(...)` per subcommand) reads as stale with that reason;
-  cite the handler's `symbol` for it instead. `affected` does not match
-  command citations to changed paths (follow-up opensrm-ejor).
+  helper), or one that binds a parser or group name twice, by any binding
+  (`p = sub.add_parser(...)` per subcommand, a walrus, a `for`, `with`,
+  `except ... as`, `import ... as` or `match` capture), reads as stale with
+  that reason; cite the handler's `symbol` for it instead. `-h`/`--help`
+  hold only on a parser that keeps them: no `add_help`, or a literal
+  `add_help=True`, and a `prefix_chars` with `-`; a computed value,
+  `**kwargs` or a positional past `prog` reads as no help (opensrm-ejor).
+  `affected` matches a command citation to its member's `pyproject.toml`,
+  and with `--root` to the console script's module too; a CLI change in
+  another module of the member is not matched.
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`
   names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
