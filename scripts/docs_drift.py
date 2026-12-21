@@ -237,10 +237,13 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     Returns the root parser names (bound to ArgumentParser(...)), each name
     bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
     object with its subcommand (a nested subcommand is not top level), and
-    the option strings each name's add_argument calls declare. Parsers are
-    told apart by name, so the CLI is read in the one function (or the module
-    body) that calls ArgumentParser, and a parser name bound twice there is
-    refused: why not, as a string, when it cannot be read that way.
+    the option strings each name's add_argument calls declare (a group's
+    under its parser). Parsers are told apart by name, so the CLI is read in
+    the one scope (a function, or the module body) that calls ArgumentParser.
+
+    Returns the reason, a str, instead when it cannot be read that way:
+    ArgumentParser is called in no scope or in more than one, the scope binds
+    more than one ArgumentParser, or it binds a parser or group name twice.
     """
     def called(call: ast.Call, method: str, on: set[str] | None = None) -> bool:
         f = call.func
@@ -260,7 +263,9 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     building = [(name, nodes) for name, nodes in _scopes(tree)
                 if any(called(call, "ArgumentParser") for _, call in assigns_in(nodes))]
     if len(building) != 1:
-        where = ", ".join(name for name, _ in building) or "no function"
+        if not building:
+            return "builds no ArgumentParser"
+        where = ", ".join(name for name, _ in building)
         return f"builds an ArgumentParser in {where}, not in exactly one function"
     nodes = building[0][1]
     assigns = assigns_in(nodes)
@@ -317,17 +322,17 @@ def check_command(member_dir: Path, command: str) -> str | None:
         raise ValueError("cite flags, not their values or arguments")
     if len(subcommands) > 1:
         raise ValueError("one subcommand at most")
-    found = script_module(member_dir, script)
-    if isinstance(found, str):
-        return found
+    module_or_why = script_module(member_dir, script)
+    if isinstance(module_or_why, str):
+        return module_or_why
     try:
-        tree = ast.parse(found.read_text(encoding="utf-8"))
+        tree = ast.parse(module_or_why.read_text(encoding="utf-8"))
     except SyntaxError as e:
-        return f"{found.name} does not parse: {e.msg}"
-    read = argparse_tree(tree)
-    if isinstance(read, str):
-        return f"{found.name} {read}; cite the handler's symbol"
-    roots, subs, options = read
+        return f"{module_or_why.name} does not parse: {e.msg}"
+    cli_or_why = argparse_tree(tree)
+    if isinstance(cli_or_why, str):
+        return f"{module_or_why.name} {cli_or_why}; cite the handler's symbol"
+    roots, subs, options = cli_or_why
     # argparse reads a root option only before the subcommand, so a cited
     # subcommand's flags are checked against its own parser alone.
     scope = set(roots)
@@ -335,7 +340,8 @@ def check_command(member_dir: Path, command: str) -> str | None:
         scope = {name for name, sub in subs.items() if sub == subcommands[0]}
         if not scope:
             return f"{script} has no subcommand {subcommands[0]!r}"
-    # argparse adds -h/--help to every parser unless add_help=False.
+    # argparse adds -h/--help to every parser; add_help=False is not read here,
+    # so -h/--help always hold.
     declared = {"-h", "--help"}.union(*(options.get(name, set()) for name in scope))
     missing = [f for f in flags if f not in declared]
     if missing:

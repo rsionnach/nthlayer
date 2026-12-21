@@ -407,6 +407,15 @@ def test_a_command_whose_cli_is_built_in_an_async_function_holds(tmp_path, capsy
     assert run(root, capsys) == (0, [])
 
 
+def test_a_command_whose_module_builds_no_parser_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libnone"])})
+    cli_member(root, scripts='libnone = "lib.none:main"\n')
+    (root / "lib" / "src" / "lib" / "none.py").write_text("def main():\n    return 0\n")
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libnone")])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason == "none.py builds no ArgumentParser; cite the handler's symbol"
+
+
 def test_a_command_in_a_member_without_a_pyproject_is_stale(tmp_path, capsys):
     root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
     assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libcli")])

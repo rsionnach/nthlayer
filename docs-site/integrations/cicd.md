@@ -8,8 +8,8 @@ sources:
   command:
     - nthlayer-generate:nthlayer plan --format --output
     - nthlayer-generate:nthlayer validate
-    - nthlayer-generate:nthlayer apply --output-dir
-    - nthlayer-workers:nthlayer-workers gate
+    - nthlayer-generate:nthlayer apply --output-dir --skip --lint
+    - nthlayer-workers:nthlayer-workers gate --service --commit-sha --core-url
 ---
 
 # CI/CD

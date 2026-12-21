@@ -95,8 +95,9 @@ own config (cm-exes).
   argument group's flags count as its parser's). A CLI built across modules
   or functions, one with more than one `ArgumentParser` (a `parents=[...]`
   helper), or one that binds a parser or group name twice (`p =
-  sub.add_parser(...)` per subcommand) reads as stale with that reason; cite the handler's `symbol` for it instead. `affected` does not
-  match command citations to changed paths.
+  sub.add_parser(...)` per subcommand) reads as stale with that reason;
+  cite the handler's `symbol` for it instead. `affected` does not match
+  command citations to changed paths (follow-up opensrm-ejor).
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`
   names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
