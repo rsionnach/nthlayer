@@ -208,6 +208,13 @@ def test_plan_fail(tmp_path):
     assert out["status"] == "fail" and int(out["errors"]) >= 1 and out["should_fail"] == "true"
 
 
+def test_plan_fail_keeps_its_sarif_and_comment(tmp_path):
+    # Recorded: plan exits 1 for the broken manifest yet writes both files.
+    out, work, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="broken.yaml")
+    assert json.loads((work / out["sarif_file"]).read_text())["version"] == "2.1.0"
+    assert (work / ".nthlayer-output" / "comment.md").read_text().startswith("<!-- nthlayer -->")
+
+
 def test_plan_fail_with_fail_on_none_does_not_fail(tmp_path):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="broken.yaml", fail_on="none")
     assert out["status"] == "fail" and out["should_fail"] == "false"
@@ -269,10 +276,11 @@ def test_warning_threshold(tmp_path):
 
 def test_missing_sarif_leaves_no_sarif_output(tmp_path):
     fx = scenario(tmp_path, "pass")
+    # Derived from "pass" by one change: plan writes no SARIF file.
     (fx / "plan-sarif.file").unlink()
-    (fx / "plan-sarif.code").write_text("1\n")
-    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    out, work, _ = run_action(tmp_path, fx, service="s.yaml")
     assert "sarif_file" not in out and out["status"] == "pass"
+    assert not (work / ".nthlayer-output" / "results.sarif").exists()
 
 
 # ---- validate and apply -----------------------------------------------------

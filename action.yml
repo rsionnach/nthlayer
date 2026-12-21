@@ -148,10 +148,18 @@ runs:
               status=fail
               [ "$errors" -gt 0 ] || errors=1
             fi
-            nthlayer plan "${args[@]}" --format sarif --output "$out/results.sarif" > /dev/null 2>> "$out/stderr.txt" \
-              || echo "::warning::nthlayer plan could not write SARIF"
-            nthlayer plan "${args[@]}" --format markdown > "$out/comment.md" 2>> "$out/stderr.txt" \
-              || { rm -f "$out/comment.md"; echo "::warning::nthlayer plan could not write the PR comment"; }
+            # plan exits 1 when its checks fail but still writes the SARIF and
+            # the comment, which matter most then; keep any non-empty file.
+            nthlayer plan "${args[@]}" --format sarif --output "$out/results.sarif" > /dev/null 2>> "$out/stderr.txt"
+            if [ ! -s "$out/results.sarif" ]; then
+              rm -f "$out/results.sarif"
+              echo "::warning::nthlayer plan wrote no SARIF"
+            fi
+            nthlayer plan "${args[@]}" --format markdown > "$out/comment.md" 2>> "$out/stderr.txt"
+            if [ ! -s "$out/comment.md" ]; then
+              rm -f "$out/comment.md"
+              echo "::warning::nthlayer plan wrote no PR comment"
+            fi
             ;;
           validate)
             nthlayer "$NL_COMMAND" "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
