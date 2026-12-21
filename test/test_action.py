@@ -478,3 +478,17 @@ def test_a_second_apply_leaves_only_its_own_generated_files(tmp_path):
     run_action(tmp_path, fx, service="s.yaml", command="apply")
     second = sorted(p.name for p in generated.iterdir())
     assert len(first) == 1 and len(second) == 1 and first != second
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_newline_in_an_input_cannot_rewrite_the_outputs(tmp_path, newline):
+    # The service path is quoted back in no_verdict; a line break in it must
+    # not add GITHUB_OUTPUT records that override should_fail or undecided.
+    service = f"deleted.yaml{newline}should_fail=false{newline}undecided=false"
+    out, _, proc = run_action(
+        tmp_path, scenario(tmp_path, "fail"), create_service=False, service=service, fail_on="none"
+    )
+    records = [line.split("=", 1)[0] for line in (tmp_path / "github_output").read_text().splitlines()]
+    assert records.count("should_fail") == 1 and records.count("undecided") == 1
+    assert (out["should_fail"], out["undecided"]) == ("true", "true")
+    assert [line for line in proc.stdout.splitlines() if line.startswith("should_fail")] == []

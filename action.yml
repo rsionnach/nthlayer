@@ -120,6 +120,10 @@ runs:
           fi
         done
 
+        # An input quoted back in a message or an output goes on one line: a
+        # newline would start a new workflow command or GITHUB_OUTPUT record.
+        one_line() { local v="${1//$'\r'/ }"; printf '%s' "${v//$'\n'/ }"; }
+
         args=("$NL_SERVICE")
         if [ -n "$NL_ENVIRONMENT" ] && [ "$NL_ENVIRONMENT" != "prod" ]; then
           args+=(--env "$NL_ENVIRONMENT")
@@ -141,7 +145,7 @@ runs:
         # A manifest that is not there is never a verdict: generate reports it
         # as an ordinary failed check (exit 1), which fail-on: none would pass.
         if [ ! -f "$NL_SERVICE" ] || [ ! -r "$NL_SERVICE" ]; then
-          no_verdict="service manifest '$NL_SERVICE' is not a readable file"
+          no_verdict="service manifest '$(one_line "$NL_SERVICE")' is not a readable file"
           echo "::error::$no_verdict"
           undecided=true
           errors=1
@@ -195,7 +199,7 @@ runs:
               if [ "$code" -eq 0 ]; then status=pass; else errors=1; fi
               ;;
             *)
-              no_verdict="command '$NL_COMMAND' is not supported; use plan, validate or apply"
+              no_verdict="command '$(one_line "$NL_COMMAND")' is not supported; use plan, validate or apply"
               echo "::error::$no_verdict"
               undecided=true
               errors=1
@@ -210,7 +214,7 @@ runs:
         # usage error or a crash.
         if [ -n "$code" ] && [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
           undecided=true
-          no_verdict="nthlayer $NL_COMMAND exited $code"
+          no_verdict="nthlayer $(one_line "$NL_COMMAND") exited $code"
         elif [ "$NL_COMMAND" = plan ] && [ -n "$code" ] && [ "$plan_readable" != true ]; then
           undecided=true
           no_verdict="nthlayer plan exited $code and its JSON result could not be read"
@@ -221,7 +225,7 @@ runs:
           error) [ "$errors" -gt 0 ] && should_fail=true ;;
           warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
           none) ;;
-          *) echo "::error::fail-on '$NL_FAIL_ON' is not one of error, warning, none"; should_fail=true ;;
+          *) echo "::error::fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"; should_fail=true ;;
         esac
 
         {
