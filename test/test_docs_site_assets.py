@@ -28,6 +28,8 @@ _Loader.add_multi_constructor("tag:yaml.org,2002:python/", lambda loader, suffix
 CONFIG = yaml.load((REPO / "mkdocs.yml").read_text(), Loader=_Loader)
 DOCS = REPO / CONFIG["docs_dir"]
 LOCAL_CSS = [c for c in CONFIG.get("extra_css", []) if "://" not in c]
+# Guard the parametrize below: an empty list would collect no case and pass.
+assert LOCAL_CSS, "mkdocs.yml has no local extra_css"
 
 
 def css_urls(text: str) -> list[str]:
@@ -37,10 +39,6 @@ def css_urls(text: str) -> list[str]:
         target = chunk.split(")", 1)[0].strip().strip("'\"")
         out.append(target)
     return out
-
-
-def test_the_config_names_local_stylesheets():
-    assert LOCAL_CSS, "mkdocs.yml has no local extra_css"
 
 
 @pytest.mark.parametrize("css", LOCAL_CSS)
