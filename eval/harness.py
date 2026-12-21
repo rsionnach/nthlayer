@@ -132,10 +132,39 @@ async def run_case(
 
 async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
                  rng: random.Random, result: RunResult) -> None:
-    scored = case.answer_key["scored_service"]
+    await post_signals(case, client, rng, result)
+    await drive(case, config, client, result)
+
+
+def correlate_module(config: RunConfig, client: CoreAPIClient) -> CorrelateSessionModule:
+    """Correlate as the eval runs it: windows close at once (gap 0)."""
+    return CorrelateSessionModule(
+        client=client, gap_seconds=0.0,
+        change_lookback_seconds=config.lookback_seconds,
+        change_skew_seconds=config.skew_seconds,
+    )
+
+
+def respond_module(config: RunConfig, client: CoreAPIClient) -> RespondModule:
+    return RespondModule(client=client, config=RespondConfig(
+        model=config.model, root_cause_threshold=config.root_cause_threshold,
+    ))
+
+
+async def post_signals(case: Case, client: CoreAPIClient, rng: random.Random,
+                       result: RunResult, *, now: datetime | None = None) -> None:
+    """Post ``case``'s changes, decoys and breaches to core, timed against
+    ``now`` (default: the clock), and record the change IDs drawn from
+    ``rng`` in ``result``.
+
+    Correlate reads breaches past a cursor it never moves back, skipping any
+    at or before it. On one core, a later case must therefore be posted at a
+    later whole second than the case before it.
+    """
     # T is the first breach; a case may place signals after it (positive ``at``).
     latest = max([0, *(s["at"] for s in case.signals)])
-    t = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=latest + T_OFFSET_SECONDS)
+    now = now or datetime.now(UTC)
+    t = now.replace(microsecond=0) - timedelta(seconds=latest + T_OFFSET_SECONDS)
 
     changes = [s for s in case.signals if s["kind"] == "change"] + build_decoys(case)
     result.change_ids = assign_change_ids(changes, rng)
@@ -147,11 +176,23 @@ async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
         elif signal["kind"] == "quality_breach":
             await _post_quality_breach(client, signal, t)
 
-    correlate = CorrelateSessionModule(
-        client=client, gap_seconds=0.0,
-        change_lookback_seconds=config.lookback_seconds,
-        change_skew_seconds=config.skew_seconds,
-    )
+
+async def drive(case: Case, config: RunConfig, client: CoreAPIClient, result: RunResult, *,
+                correlate: CorrelateSessionModule | None = None,
+                respond: RespondModule | None = None,
+                known_snapshot_ids: set[str] | None = None) -> None:
+    """Drive the posted case through correlate and respond until settled.
+
+    By default each call builds its own modules, as one eval run does. A
+    caller that keeps modules for many cases on one core (Night Shift) passes
+    them in, and ``known_snapshot_ids``: the snapshot IDs core held before this
+    case's signals were posted. Only snapshots and incidents new to this call
+    are this case's, so an earlier case's never stands in for it. On the
+    eval's fresh store everything is new, so the eval's result is unchanged.
+    """
+    scored = case.answer_key["scored_service"]
+    known = set(known_snapshot_ids or ())
+    correlate = correlate or correlate_module(config, client)
     seen = 0
     for _ in range(MAX_CORRELATE_CYCLES):
         await correlate.process_cycle()
@@ -160,25 +201,30 @@ async def _drive(case: Case, config: RunConfig, client: CoreAPIClient,
             break
         seen = count
     snapshots = [s for s in await _snapshots(client)
-                 if (s.get("data") or {}).get("domain", {}).get("service") == scored]
+                 if s.get("id") not in known
+                 and (s.get("data") or {}).get("domain", {}).get("service") == scored]
     if not snapshots:
         result.stage_error = "correlate_no_snapshot"
         return
     result.snapshot = snapshots[0]
 
-    respond = RespondModule(client=client, config=RespondConfig(
-        model=config.model, root_cause_threshold=config.root_cause_threshold,
-    ))
+    respond = respond or respond_module(config, client)
+    earlier = set((await respond.get_state())["incidents"])
     incidents: dict[str, Any] = {}
     for _ in range(MAX_RESPOND_CYCLES):
         await respond.process_cycle()
         incidents = (await respond.get_state())["incidents"]
         if incidents and all(i["state"] in _SETTLED for i in incidents.values()):
             break
-    plain = [_plain(i) for i in incidents.values()]
+    plain = [_plain(i) for key, i in incidents.items() if key not in earlier]
     result.incident, result.other_incidents = scored_incident(plain, result.snapshot["id"])
     if result.incident is None:
         result.stage_error = "respond_no_incident"
+
+
+async def snapshot_ids(client: CoreAPIClient) -> set[str]:
+    """The IDs of the correlation snapshots core holds now."""
+    return {s["id"] for s in await _snapshots(client) if s.get("id")}
 
 
 def scored_incident(incidents: list[dict], snapshot_id: str) -> tuple[dict | None, list[dict]]:

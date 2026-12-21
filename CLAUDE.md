@@ -469,7 +469,9 @@ examples, generator-specific scripts.
 - `eval/` — the respond eval (opensrm-pf17): incident cases from public
   postmortems (`cases/`, two synthetic `sample-*` cases that never count),
   `harness.py` (one case once through real core and workers in one
-  process), `grade.py` (scores from the pipeline's structured results),
+  process; `post_signals` and `drive` also take a caller's core client,
+  clock and long-lived modules, for Night Shift, opensrm-tmws),
+  `grade.py` (scores from the pipeline's structured results),
   `run_eval.py` (all cases N times to a JSON and Markdown report in
   `reports/`), and `models.yaml` (model to training cutoff; a model missing
   there stops a run before any paid call). An operator tool, never imported
@@ -600,9 +602,10 @@ examples, generator-specific scripts.
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
     test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
-  - `eval-harness.yml` — `test/test_eval_harness.py` and
-    `test/test_eval_grade.py`: the respond eval's case files, harness,
-    grader and `run_eval.py`, on the canned LLM stub, core and workers in
+  - `eval-harness.yml` — `test/test_eval_harness.py`,
+    `test/test_eval_grade.py` and `test/test_eval_harness_drive.py`
+    (cases on one core with shared modules, opensrm-tmws): the respond
+    eval's case files, harness, grader and `run_eval.py`, on the canned LLM stub, core and workers in
     one process, siblings at `main`; nightly, and on PRs/pushes touching
     `eval/`, the tests or the workflow (opensrm-pf17.2).
   - `component-state-seam.yml` — `test/test_component_state_seam.py`:
