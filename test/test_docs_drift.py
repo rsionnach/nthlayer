@@ -415,6 +415,32 @@ def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, 
     "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
     "match 1:\n    case p:\n        pass\n",
     "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    # import p.x binds p; *p and **p capture in a match; with ... as and += rebind
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "import p.x\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "match []:\n    case [*p]:\n        pass\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "match {}:\n    case {**p}:\n        pass\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "with sub.add_parser(\"apply\") as p:\n    p.add_argument(\"--output-dir\")\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "p += 1\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
 ])
 def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys, source, why):
     root = workspace(tmp_path, {"a.md": page(command=["lib:librebind --format"])})
@@ -684,19 +710,21 @@ def test_affected_does_not_match_a_sibling_with_a_shared_prefix(tmp_path, capsys
 
 
 @pytest.mark.parametrize("changed,with_root,listed", [
-    ("lib/src/lib/cli.py", True, True),          # the console script's module
-    ("lib/src/lib/cli.py", False, False),        # unresolvable without the checkouts
-    ("lib/pyproject.toml", False, True),         # where the script is declared
-    ("lib/src/lib/pkg/__init__.py", True, False),  # another script's module
-    ("lib/src/lib/core.py", True, False),
+    ("lib/src/lib/cli.py", True, ["site/a.md"]),      # the console script's module
+    ("lib/src/lib/cli.py", False, []),                # unresolvable without the checkouts
+    ("lib/pyproject.toml", False, ["site/a.md", "site/c.md"]),  # where scripts are declared
+    ("lib/pyproject.toml", True, ["site/a.md", "site/c.md"]),
+    ("lib/src/lib/pkg/__init__.py", True, []),        # another script's module
+    ("lib/src/lib/core.py", True, []),
 ])
 def test_affected_lists_pages_whose_command_reads_a_changed_file(tmp_path, capsys, changed, with_root, listed):
     root = workspace(tmp_path, {"a.md": page(command=["lib:libcli serve --port"]),
-                                "b.md": page(command=["nope:libcli"])})   # malformed: check's to report
+                                "b.md": page(command=["nope:libcli"]),    # malformed: check's to report
+                                "c.md": page(command=["lib: "])})         # no script: its member's pyproject only
     cli_member(root)
     argv = ["affected", "--config", str(root / "docs" / "docs-drift.yaml"), "--changed", changed]
     assert docs_drift.main(argv + (["--root", str(root)] if with_root else [])) == 0
-    assert capsys.readouterr().out.splitlines() == (["site/a.md"] if listed else [])
+    assert capsys.readouterr().out.splitlines() == listed
 
 
 @pytest.mark.parametrize("pyproject", [
