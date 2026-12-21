@@ -301,6 +301,43 @@ def test_a_citation_naming_no_member_is_stale(tmp_path, capsys, cite):
     assert lines[0].endswith("malformed citation: must start with a member (docs, lib) then '/'")
 
 
+@pytest.mark.parametrize("old,new", [
+    ("roots:\n  - \"site/**/*.md\"\n", "roots: []\n"),
+    ("roots:\n  - \"site/**/*.md\"\n", ""),
+    ("members: [docs, lib]\n", "members: []\n"),
+    ("members: [docs, lib]\n", ""),
+])
+def test_a_config_with_no_roots_or_members_cannot_run(tmp_path, capsys, old, new):
+    # An empty roots list would check nothing and pass: it must not.
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/gone.py"])})
+    cfg = root / "docs" / "docs-drift.yaml"
+    text = cfg.read_text()
+    assert old in text
+    cfg.write_text(text.replace(old, new))
+    assert run(root, capsys) == (1, [])
+
+
+def summary(capsys) -> str:
+    return capsys.readouterr().err.strip()
+
+
+def test_a_page_two_roots_match_is_counted_once(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": "# uncited\n", "b.md": page(path=["lib/src/lib/core.py"])},
+                     config_extra="")
+    cfg = root / "docs" / "docs-drift.yaml"
+    cfg.write_text(cfg.read_text().replace('  - "site/**/*.md"\n', '  - "site/**/*.md"\n  - "site/a.md"\n'))
+    code = docs_drift.main(["check", "--config", str(cfg), "--root", str(root)])
+    assert (code, summary(capsys)) == (0, "docs-drift: 1 citations, 0 stale; 1 pages cite nothing")
+
+
+def test_a_page_the_manifest_cites_is_not_counted_uncited(tmp_path, capsys):
+    # A README-like page under the roots with no front matter, cited in the manifest.
+    manifest = "site/a.md:\n  sources:\n    path: [lib/src/lib/core.py]\n"
+    root = workspace(tmp_path, {"a.md": "# no front matter\n", "b.md": "# uncited\n"}, manifest=manifest)
+    code = docs_drift.main(["check", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root)])
+    assert (code, summary(capsys)) == (0, "docs-drift: 1 citations, 0 stale; 1 pages cite nothing")
+
+
 def test_a_member_not_checked_out_cannot_run(tmp_path, capsys):
     root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/core.py"])})
     cfg = root / "docs" / "docs-drift.yaml"
@@ -329,6 +366,15 @@ def test_affected_lists_pages_citing_a_changed_path(tmp_path, capsys):
                             "--changed", "lib/src/lib/core.py"])
     assert code == 0
     assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md"]
+
+
+def test_affected_treats_a_cited_path_literally_not_as_a_glob(tmp_path, capsys):
+    # The decision doc defines a path citation as a file or directory; a
+    # glob-looking citation matches only itself.
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/*.py"])})
+    docs_drift.main(["affected", "--config", str(root / "docs" / "docs-drift.yaml"),
+                     "--changed", "lib/src/lib/core.py"])
+    assert capsys.readouterr().out.splitlines() == []
 
 
 def test_affected_does_not_match_a_sibling_with_a_shared_prefix(tmp_path, capsys):

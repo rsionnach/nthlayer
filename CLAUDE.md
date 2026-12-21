@@ -399,8 +399,11 @@ examples, generator-specific scripts.
     `test/test_three_tier_refs.py` (opensrm-1uth);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
     fake nthlayer replaying `test/fixtures/action/`, recorded from the
-    pinned generate by `record.sh`); and
-    `test/test_release_please_tags.py` (opensrm-j6ou).
+    pinned generate by `record.sh`);
+    `test/test_release_please_tags.py` (opensrm-j6ou); and
+    `test/test_docs_site_assets.py` (opensrm-wwfc.3: every extra_css file
+    and every url() in it exists, which `mkdocs build --strict` does not
+    check).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on
     PRs (opensrm-z1kq).
   - `error-budget-seam.yml` — `test/test_error_budget_seam.py` against

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import fnmatch
 import json
 import sys
 from pathlib import Path
@@ -323,7 +322,7 @@ def run_affected(cfg: dict, changed: list[str]) -> list[str]:
         for kind in ("path", "symbol"):
             for cite in sources.get(kind, []):
                 p = cited_paths(kind, cite).rstrip("/")
-                if any(c == p or c.startswith(p + "/") or fnmatch.fnmatch(c, p) for c in changed):
+                if any(c == p or c.startswith(p + "/") for c in changed):
                     hit.append(page)
                     break
             else:
