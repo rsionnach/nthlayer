@@ -100,7 +100,7 @@ def page(**sources) -> str:
     lines = ["---", "title: t", "sources:"]
     for kind, items in sources.items():
         lines.append(f"  {kind}:")
-        lines += [f"    - {i}" for i in items]
+        lines += [f"    - {json.dumps(i)}" for i in items]  # quoted: a JSON string is a YAML scalar
     return "\n".join(lines) + "\n---\n\n# Page\n"
 
 
@@ -284,6 +284,8 @@ def main():
     output = build.add_argument_group("output")
     exclusive = output.add_mutually_exclusive_group()
     exclusive.add_argument("--json")
+    # a lambda is its own scope: argparse runs this only if it is called
+    later = lambda: build.add_argument("--hidden")  # noqa: E731
 
     def reset():
         # a function nested in main is its own scope: this parser is not main's
@@ -303,7 +305,7 @@ def entry():
 def cli_member(root: Path, scripts: str | None = None) -> None:
     """Give member 'lib' a pyproject and the argparse CLI above."""
     if scripts is None:
-        scripts = 'libcli = "lib.cli:main"\nlibpkg = "lib.pkg:main"\nlibgone = "lib.gone:main"\n'
+        scripts = 'libcli = "lib.cli:main"\nlibpkg = "lib.pkg:main"\nlibgone = "lib.gone:main"\nlibbad = 1\n'
     (root / "lib" / "pyproject.toml").write_text(f'[project]\nname = "lib"\n\n[project.scripts]\n{scripts}')
     (root / "lib" / "src" / "lib" / "cli.py").write_text(CLI_SOURCE)
     (root / "lib" / "src" / "lib" / "pkg").mkdir()
@@ -317,6 +319,7 @@ def cli_member(root: Path, scripts: str | None = None) -> None:
     "lib:libcli --verbose",
     "lib:libcli config",
     "lib:libcli build --help",           # argparse adds -h/--help
+    "lib:libcli serve -h",
     "lib:libcli",
     "lib:libpkg serve --port",           # the module is a package's __init__.py
 ])
@@ -332,6 +335,9 @@ def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
     # argparse reads a root option only before the subcommand
     ("lib:libcli serve --verbose", "libcli serve declares no --verbose"),
     ("lib:libcli show", "libcli has no subcommand 'show'"),             # nested under config
+    ("lib:libcli build --hidden", "libcli build declares no --hidden"),  # only inside a lambda
+    ("lib:libbad", "no console script 'libbad' in [project.scripts]"),  # not a "module:function" string
+    ("lib: ", "malformed citation: must be <member>:<script> [subcommand] [--flag ...]"),
     ("lib:libcli serve --json", "libcli serve declares no --json"),     # build's group, not serve's
     ("lib:libcli deploy", "libcli has no subcommand 'deploy'"),
     ("lib:nothere", "no console script 'nothere' in [project.scripts]"),
