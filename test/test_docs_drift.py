@@ -281,6 +281,19 @@ def main():
     config_sub = config.add_subparsers(dest="action")
     show = config_sub.add_parser("show")
     show.add_argument("--all")
+
+    def reset():
+        # a function nested in main is its own scope: this parser is not main's
+        parser = None
+        return parser
+
+    return parser
+
+
+def entry():
+    # main builds the CLI; this rebinding of parser, in another function, is not read
+    parser = main()
+    parser.parse_args()
 '''
 
 
@@ -320,12 +333,36 @@ def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
     ("lib:libgone", "script 'libgone' points at 'lib.gone:main', which has no file under src/"),
     ("lib:libcli serve 8080", "malformed citation: one subcommand at most"),
     ("lib:libcli serve --port 8080", "malformed citation: cite flags, not their values or arguments"),
+    ("lib:libcli serve --port=8080", "malformed citation: cite flags, not their values or arguments"),
     ("lib:--verbose", "malformed citation: must be <member>:<script> [subcommand ...] [--flag ...]"),
 ])
 def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, why):
     root = workspace(tmp_path, {"a.md": page(command=[command])})
     cli_member(root)
     assert run(root, capsys) == (2, [("site/a.md", "command", command)])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason == why
+
+
+@pytest.mark.parametrize("source,why", [
+    # p is rebound for each subcommand, so its options cannot be told apart
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "p = sub.add_parser(\"apply\")\np.add_argument(\"--output-dir\")\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    # two root parsers, in two functions
+    (
+    "import argparse\ndef main():\n    parser = argparse.ArgumentParser()\n"
+    "    parser.add_argument(\"--format\")\n"
+    "def other():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--unrelated\")\n",
+    "rebind.py builds an ArgumentParser in main, other, not in exactly one function; cite the handler's symbol"),
+])
+def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys, source, why):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:librebind --format"])})
+    cli_member(root, scripts='librebind = "lib.rebind:main"\n')
+    (root / "lib" / "src" / "lib" / "rebind.py").write_text(source)
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:librebind --format")])
     [(_, _, _, reason)], _, _ = check(root)
     assert reason == why
 

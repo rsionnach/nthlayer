@@ -214,21 +214,34 @@ def script_module(member_dir: Path, script: str) -> Path | str:
     return f"script {script!r} points at {target!r}, which has no file under src/"
 
 
-def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, set[str]]]:
-    """Read an argparse CLI built in one module, without running it.
+def _scopes(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
+    """Each function's own nodes, and the module's, never a nested function's."""
+    def own(body: list[ast.stmt]) -> list[ast.AST]:
+        nodes: list[ast.AST] = []
+        stack: list[ast.AST] = list(body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            nodes.append(node)
+            stack.extend(ast.iter_child_nodes(node))
+        return nodes
+    scopes = [("<module>", own(tree.body))]
+    scopes += [(f.name, own(f.body)) for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return scopes
+
+
+def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, set[str]]] | str:
+    """Read an argparse CLI built in one function of one module, without running it.
 
     Returns the root parser names (bound to ArgumentParser(...)), each name
     bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
     object with its subcommand (a nested subcommand is not top level), and
-    the option strings each name's add_argument calls declare.
+    the option strings each name's add_argument calls declare. Parsers are
+    told apart by name, so the CLI is read in the one function (or the module
+    body) that calls ArgumentParser, and a parser name bound twice there is
+    refused: why not, as a string, when it cannot be read that way.
     """
-    assigns = [
-        (node.targets[0].id, node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call)
-    ]
-
     def called(call: ast.Call, method: str, on: set[str] | None = None) -> bool:
         f = call.func
         if on is None:
@@ -236,7 +249,30 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
         return isinstance(f, ast.Attribute) and f.attr == method and isinstance(f.value, ast.Name) \
             and f.value.id in on
 
+    def assigns_in(nodes: list[ast.AST]) -> list[tuple[str, ast.Call]]:
+        return [
+            (node.targets[0].id, node.value)
+            for node in nodes
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call)
+        ]
+
+    building = [(name, nodes) for name, nodes in _scopes(tree)
+                if any(called(call, "ArgumentParser") for _, call in assigns_in(nodes))]
+    if len(building) != 1:
+        where = ", ".join(name for name, _ in building) or "no function"
+        return f"builds an ArgumentParser in {where}, not in exactly one function"
+    nodes = building[0][1]
+    assigns = assigns_in(nodes)
     roots = {name for name, call in assigns if called(call, "ArgumentParser")}
+    bound = roots | {name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")}
+    targets = [
+        t.id for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)
+    ]
+    reused = sorted(name for name in bound if targets.count(name) > 1)
+    if reused:
+        return f"binds {', '.join(reused)} to more than one parser in {building[0][0]}"
     top = {name for name, call in assigns if called(call, "add_subparsers", roots)}
     subs = {
         name: call.args[0].value
@@ -245,7 +281,7 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
         and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)
     }
     options: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                 and node.func.attr == "add_argument" and isinstance(node.func.value, ast.Name):
             flags = {a.value for a in node.args
@@ -262,7 +298,7 @@ def check_command(member_dir: Path, command: str) -> str | None:
     script, rest = words[0], words[1:]
     first_flag = next((i for i, w in enumerate(rest) if w.startswith("-")), len(rest))
     subcommands, flags = rest[:first_flag], rest[first_flag:]
-    if any(not f.startswith("-") for f in flags):
+    if any(not f.startswith("-") or "=" in f for f in flags):
         raise ValueError("cite flags, not their values or arguments")
     if len(subcommands) > 1:
         raise ValueError("one subcommand at most")
@@ -273,7 +309,10 @@ def check_command(member_dir: Path, command: str) -> str | None:
         tree = ast.parse(found.read_text(encoding="utf-8"))
     except SyntaxError as e:
         return f"{found.name} does not parse: {e.msg}"
-    roots, subs, options = argparse_tree(tree)
+    read = argparse_tree(tree)
+    if isinstance(read, str):
+        return f"{found.name} {read}; cite the handler's symbol"
+    roots, subs, options = read
     # argparse reads a root option only before the subcommand, so a cited
     # subcommand's flags are checked against its own parser alone.
     scope = set(roots)
