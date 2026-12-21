@@ -1,0 +1,306 @@
+"""action.yml's run step, executed as GitHub would run it [opensrm-crpf].
+
+The step's script is read from action.yml and run with bash. Its env block is
+resolved the way the runner resolves it (``${{ inputs.X }}`` from the inputs
+given, defaults from action.yml), and ``nthlayer`` on PATH is a fake that
+replays what published nthlayer-generate printed for the same invocation:
+test/fixtures/action/<scenario>/, recorded by record.sh from the release the
+action pins (fixtures/action/VERSION). The hostile cases are derived from
+those recordings by one change each, named in the test.
+
+Outcomes are read from the step's GITHUB_OUTPUT, never from its log text.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+ACTION = REPO / "action.yml"
+FIXTURES = REPO / "test" / "fixtures" / "action"
+EXPR = re.compile(r"\$\{\{\s*inputs\.([a-z0-9-]+)\s*\}\}")
+
+FAKE_NTHLAYER = r'''#!/usr/bin/env python3
+"""Replays a recorded nthlayer-generate invocation (test_action.py)."""
+import os, shutil, sys
+args = sys.argv[1:]
+log = os.environ.get("FAKE_ARGV_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write("\0".join(args) + "\n")
+cmd = args[0]
+key = cmd
+if cmd == "plan":
+    fmt = args[args.index("--format") + 1]
+    key = "plan-" + fmt
+base = os.path.join(os.environ["FAKE_FIXTURES"], key)
+if not os.path.exists(base + ".code"):
+    sys.stderr.write("fake nthlayer: no fixture " + key + "\n")
+    sys.exit(99)
+if key == "plan-sarif" and os.path.exists(base + ".file"):
+    shutil.copyfile(base + ".file", args[args.index("--output") + 1])
+sys.stdout.write(open(base + ".out").read())
+sys.stderr.write(open(base + ".err").read())
+sys.exit(int(open(base + ".code").read()))
+'''
+
+
+def load_action() -> dict:
+    return yaml.safe_load(ACTION.read_text())
+
+
+def run_step(action: dict) -> dict:
+    return next(s for s in action["runs"]["steps"] if s.get("id") == "run")
+
+
+def recorded_version() -> str:
+    return (FIXTURES / "VERSION").read_text().strip()
+
+
+def scenario(tmp_path: Path, name: str) -> Path:
+    """A writable copy of a recorded scenario."""
+    dst = tmp_path / "fixtures" / name
+    shutil.copytree(FIXTURES / name, dst)
+    return dst
+
+
+def parse_output(path: Path) -> dict:
+    out, lines, i = {}, path.read_text().splitlines(), 0
+    while i < len(lines):
+        line = lines[i]
+        if "<<" in line and "=" not in line.split("<<")[0]:
+            name, delim = line.split("<<", 1)
+            body = []
+            i += 1
+            while lines[i] != delim:
+                body.append(lines[i])
+                i += 1
+            out[name] = "\n".join(body)
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            out[name] = value
+        i += 1
+    return out
+
+
+def run_action(tmp_path: Path, fixtures: Path, **inputs: str) -> tuple[dict, Path, subprocess.CompletedProcess]:
+    action = load_action()
+    step = run_step(action)
+    given = {name: str(spec.get("default", "")) for name, spec in action["inputs"].items()}
+    given.update({k.replace("_", "-"): v for k, v in inputs.items()})
+
+    def resolve(value: str) -> str:
+        return EXPR.sub(lambda m: given[m.group(1)], value)
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    fake = bindir / "nthlayer"
+    fake.write_text(FAKE_NTHLAYER.replace("/usr/bin/env python3", sys.executable, 1))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    output = tmp_path / "github_output"
+    output.write_text("")
+    env = {
+        "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+        "FAKE_FIXTURES": str(fixtures),
+        "FAKE_ARGV_LOG": str(tmp_path / "argv.log"),
+    }
+    env.update({k: resolve(str(v)) for k, v in step["env"].items()})
+    proc = subprocess.run(
+        ["bash", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True, timeout=60
+    )
+    return parse_output(output), work, proc
+
+
+def argv_log(tmp_path: Path) -> list[list[str]]:
+    log = tmp_path / "argv.log"
+    if not log.exists():
+        return []
+    return [line.split("\0") for line in log.read_text().splitlines()]
+
+
+# ---- the pin and the fixtures agree ---------------------------------------
+
+
+def test_install_step_pins_the_recorded_release():
+    install = next(s for s in load_action()["runs"]["steps"] if "pip install" in s.get("run", ""))
+    pins = re.findall(r"nthlayer-generate==([0-9][^' ]*)", install["run"])
+    assert pins == [recorded_version()]
+
+
+def test_recorded_scenarios_are_the_expected_outcomes():
+    # Guards the fixtures themselves: a re-recording that turned the broken
+    # manifest into a pass would make every failure test below vacuous.
+    def code(name: str, key: str) -> int:
+        return int((FIXTURES / name / f"{key}.code").read_text())
+
+    assert code("pass", "plan-json") == 0
+    assert json.loads((FIXTURES / "pass" / "plan-json.out").read_text())["summary"]["errors"] == 0
+    assert code("fail", "plan-json") == 1
+    assert json.loads((FIXTURES / "fail" / "plan-json.out").read_text())["summary"]["status"] == "fail"
+    assert code("usage", "plan-json") == 2
+    assert code("fail", "validate") == 1 and code("pass", "validate") == 0
+
+
+# ---- no expression reaches a shell ----------------------------------------
+
+
+def test_no_run_script_contains_an_expression():
+    for step in load_action()["runs"]["steps"]:
+        assert "${{" not in step.get("run", ""), step["name"]
+
+
+def test_an_input_is_never_executed(tmp_path):
+    marker = tmp_path / "work" / "pwned"
+    out, _, _ = run_action(
+        tmp_path, scenario(tmp_path, "pass"), service="x.yaml; touch pwned", environment="$(touch pwned)"
+    )
+    assert not marker.exists()
+    first = argv_log(tmp_path)[0]
+    assert first[:2] == ["plan", "x.yaml; touch pwned"]
+    assert first[first.index("--env") + 1] == "$(touch pwned)"
+
+
+# ---- plan --------------------------------------------------------------------
+
+
+def test_plan_pass(tmp_path):
+    out, work, proc = run_action(tmp_path, scenario(tmp_path, "pass"), service="checkout-api.yaml")
+    assert proc.returncode == 0
+    assert (out["status"], out["errors"], out["warnings"], out["should_fail"]) == ("pass", "0", "0", "false")
+    assert json.loads(out["json_result"])["summary"]["status"] == "pass"
+    assert json.loads((work / out["sarif_file"]).read_text())["version"] == "2.1.0"
+    assert (work / ".nthlayer-output" / "comment.md").read_text().startswith("<!-- nthlayer -->")
+
+
+def test_plan_runs_only_flags_plan_accepts(tmp_path):
+    run_action(
+        tmp_path, scenario(tmp_path, "pass"), service="s.yaml", environment="staging",
+        prometheus_url="http://prom:9090",
+    )
+    calls = argv_log(tmp_path)
+    assert [c[0] for c in calls] == ["plan", "plan", "plan"]
+    for call in calls:
+        assert "--prometheus-url" not in call
+        assert call[1:4] == ["s.yaml", "--env", "staging"]
+
+
+def test_prod_environment_passes_no_env_flag(tmp_path):
+    run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml")
+    assert all("--env" not in call for call in argv_log(tmp_path))
+
+
+def test_plan_fail(tmp_path):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="broken.yaml")
+    assert out["status"] == "fail" and int(out["errors"]) >= 1 and out["should_fail"] == "true"
+
+
+def test_plan_fail_with_fail_on_none_does_not_fail(tmp_path):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="broken.yaml", fail_on="none")
+    assert out["status"] == "fail" and out["should_fail"] == "false"
+
+
+def test_usage_error_fails_even_with_fail_on_none(tmp_path):
+    fx = scenario(tmp_path, "usage")
+    for key in ("plan-sarif", "plan-markdown"):  # every plan call in that run is equally invalid
+        for ext in ("out", "err", "code"):
+            shutil.copyfile(fx / f"plan-json.{ext}", fx / f"{key}.{ext}")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml", fail_on="none")
+    assert out["status"] == "fail" and out["should_fail"] == "true" and int(out["errors"]) >= 1
+
+
+def test_stderr_noise_does_not_corrupt_the_result(tmp_path):
+    # Derived from "pass" by one change: generate also writes to stderr.
+    fx = scenario(tmp_path, "pass")
+    (fx / "plan-json.err").write_text("WARNING: something on stderr\n{not json\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert (out["status"], out["errors"], out["should_fail"]) == ("pass", "0", "false")
+
+
+def test_unreadable_result_is_a_failure_not_a_pass(tmp_path):
+    # Derived from "pass" by one change: stdout is not JSON, exit still 0.
+    fx = scenario(tmp_path, "pass")
+    (fx / "plan-json.out").write_text("Traceback (most recent call last):\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml", fail_on="none")
+    assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+
+
+def test_result_without_summary_is_a_failure(tmp_path):
+    # Derived from "pass" by one change: the summary block is missing.
+    fx = scenario(tmp_path, "pass")
+    doc = json.loads((fx / "plan-json.out").read_text())
+    del doc["summary"]
+    (fx / "plan-json.out").write_text(json.dumps(doc))
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert out["status"] == "fail" and out["should_fail"] == "true"
+
+
+def test_nonzero_exit_with_zero_errors_is_a_failure(tmp_path):
+    # Derived from "pass" by one change: exit 1 while the summary says 0 errors.
+    fx = scenario(tmp_path, "pass")
+    (fx / "plan-json.code").write_text("1\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+
+
+def test_warning_threshold(tmp_path):
+    # Derived from "pass" by one change: the summary reports one warning.
+    fx = scenario(tmp_path, "pass")
+    doc = json.loads((fx / "plan-json.out").read_text())
+    doc["summary"]["warnings"] = 1
+    doc["summary"]["status"] = "warn"
+    (fx / "plan-json.out").write_text(json.dumps(doc))
+    assert run_action(tmp_path, fx, service="s.yaml")[0]["should_fail"] == "false"
+    assert run_action(tmp_path, fx, service="s.yaml", fail_on="warning")[0]["should_fail"] == "true"
+
+
+def test_missing_sarif_leaves_no_sarif_output(tmp_path):
+    fx = scenario(tmp_path, "pass")
+    (fx / "plan-sarif.file").unlink()
+    (fx / "plan-sarif.code").write_text("1\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert "sarif_file" not in out and out["status"] == "pass"
+
+
+# ---- validate and apply -----------------------------------------------------
+
+
+@pytest.mark.parametrize("command", ["validate", "apply"])
+def test_exit_code_commands(tmp_path, command):
+    ok, _, _ = run_action(tmp_path / "ok", scenario(tmp_path / "ok", "pass"), service="s.yaml", command=command)
+    bad, _, _ = run_action(tmp_path / "bad", scenario(tmp_path / "bad", "fail"), service="s.yaml", command=command)
+    assert (ok["status"], ok["should_fail"]) == ("pass", "false")
+    assert (bad["status"], bad["errors"], bad["should_fail"]) == ("fail", "1", "true")
+    assert "json_result" not in ok
+
+
+def test_apply_writes_under_the_output_dir_and_never_pushes(tmp_path):
+    run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", command="apply")
+    (call,) = argv_log(tmp_path)
+    assert call[call.index("--output-dir") + 1] == ".nthlayer-output/generated"
+    assert not {"--push-grafana", "--push-ruler"} & set(call)
+
+
+@pytest.mark.parametrize("command", ["lint", "generate-alerts", "check-deploy", ""])
+def test_unsupported_command_fails(tmp_path, command):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", command=command, fail_on="none")
+    assert out["status"] == "fail" and out["should_fail"] == "true"
+    assert argv_log(tmp_path) == []
+
+
+def test_unknown_fail_on_fails(tmp_path):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on="sometimes")
+    assert out["should_fail"] == "true"

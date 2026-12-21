@@ -103,8 +103,10 @@ examples, generator-specific scripts.
 
 - `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `AGENTS.md`,
   `ATTRIBUTION.md`, `LICENSING_COMPLIANCE.md` — project metadata.
-- `action.yml` — GitHub Action for `uses: rsionnach/nthlayer@<tag>`;
-  delegates to nthlayer-generate at a pinned version.
+- `action.yml` — GitHub Action for `uses: rsionnach/nthlayer@<sha>`;
+  delegates to nthlayer-generate at a pinned version and runs `plan`,
+  `validate` or `apply`, failing closed on a result it cannot read
+  (opensrm-crpf).
 - `mkdocs.yml`, `docs-site/`, `documentation/` — docs site source.
   `docs/assets/` holds the README banner.
 - `docs/` — project-level documentation:
@@ -382,7 +384,10 @@ examples, generator-specific scripts.
     `test/test_r5_state.py` (opensrm-flni);
     `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
-    `test/test_three_tier_refs.py` (opensrm-1uth); and
+    `test/test_three_tier_refs.py` (opensrm-1uth);
+    `test/test_action.py` (opensrm-crpf: action.yml's run step against a
+    fake nthlayer replaying `test/fixtures/action/`, recorded from the
+    pinned generate by `record.sh`); and
     `test/test_release_please_tags.py` (opensrm-j6ou).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on
     PRs (opensrm-z1kq).
@@ -488,6 +493,10 @@ examples, generator-specific scripts.
     the runner's own save and restore, core and workers in one process,
     siblings at `main`; nightly, and on PRs/pushes touching the test, the
     workflow or `pyproject.toml` (opensrm-gjf0, from opensrm-youu).
+  - `action-smoke.yml` — the GitHub Action run as consumers run it
+    (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
+    manifest passes and one the parser refuses fails the action; nightly
+    and on PRs touching `action.yml` (opensrm-crpf).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.

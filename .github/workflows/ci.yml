@@ -30,6 +30,9 @@ name: CI
 #     retrospective commands against the real core, and the harness library's
 #     quiet-period floor (opensrm-mtxr); its content checks
 #     (opensrm-yze8); nightly + PR.
+#   - .github/workflows/action-smoke.yml: the GitHub Action, `uses: ./`, against
+#     the generate release it pins; a valid manifest passes, a broken one fails
+#     (opensrm-crpf); nightly + PR.
 #   - .github/workflows/release.yml: meta-v* tag publish to PyPI.
 #
 # Per-component Python testing remains the responsibility of each sibling repo.
@@ -126,6 +129,13 @@ jobs:
       # adapter runs under common in demo.sh (it uses datetime.UTC).
       - name: reviewer-adapter tests
         run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+
+      # action.yml's run step (opensrm-crpf): the step's own script under
+      # bash, against a fake nthlayer replaying recorded nthlayer-generate
+      # output (test/fixtures/action/, from the pinned release); no network.
+      # The real action against real generate is action-smoke.yml.
+      - name: action tests
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_action.py
 
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a

@@ -1,0 +1,88 @@
+{
+  "checks": {
+    "alert_generation": {
+      "alert_count": 2,
+      "message": "2 alerts will be generated",
+      "status": "pass"
+    },
+    "dashboard_generation": {
+      "dashboard_count": 1,
+      "message": "1 dashboards will be generated",
+      "status": "pass"
+    },
+    "recording_rules": {
+      "message": "15 recording rules will be generated",
+      "rule_count": 15,
+      "status": "pass"
+    },
+    "slo_definition": {
+      "message": "2 SLOs defined",
+      "slo_count": 2,
+      "status": "pass"
+    }
+  },
+  "command": "plan",
+  "metadata": {
+    "resources": {
+      "alerts": [
+        {
+          "count": 2,
+          "severity": "info"
+        }
+      ],
+      "backstage": [
+        {
+          "output": "backstage.json",
+          "service": "checkout-api",
+          "slo_count": 2,
+          "team": "sre-checkout",
+          "tier": "critical",
+          "type": "backstage_entity"
+        }
+      ],
+      "dashboard": [
+        {
+          "description": "Auto-generated monitoring dashboard",
+          "name": "checkout-api-dashboard",
+          "panels": "12+"
+        }
+      ],
+      "recording-rules": [
+        {
+          "count": 11,
+          "interval": "30s",
+          "type": "checkout-api_slo_metrics"
+        },
+        {
+          "count": 4,
+          "interval": "30s",
+          "type": "checkout-api_health_metrics"
+        }
+      ],
+      "slos": [
+        {
+          "name": "checkout-availability",
+          "objective": 99.95,
+          "window": "30d"
+        },
+        {
+          "name": "checkout-latency-p99",
+          "objective": 99.0,
+          "window": "30d"
+        }
+      ]
+    },
+    "service_yaml": "checkout-api.yaml"
+  },
+  "service": "checkout-api",
+  "summary": {
+    "errors": 0,
+    "passed": 4,
+    "status": "pass",
+    "total": 4,
+    "total_resources": 7,
+    "warnings": 0
+  },
+  "timestamp": "2026-12-21T09:17:09.139876+00:00",
+  "version": "1.0"
+}
