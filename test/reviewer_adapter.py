@@ -39,7 +39,8 @@ gets an A1 §4.3 ``nthlayer.outcome``; a block and a lens answer get none.
   had no entry. A key without ``gate_head`` that more than one gate passed
   gives none of them an outcome (``escape_ambiguous_record``), since which
   gate missed it is not recorded, and so does a ``gate_head`` that is not 7
-  to 40 lower-case hex (``escape_gate_head_unreadable``) or names none of
+  to 40 lower-case hex, or whose record has no readable verdict head
+  (``escape_gate_head_unreadable``), or that names none of
   the bead's passed gates (``escape_gate_head_unmatched``) (opensrm-ipem).
 - ``correct`` (source ``escape_window_silence``, type ``none``) when the
   manifest's ``outcome_signal.window`` has passed since the decision, no
@@ -377,10 +378,10 @@ def _repos(record: dict) -> list[str]:
     return sorted(diff_range) if isinstance(diff_range, dict) else []
 
 
-HEX = frozenset("0123456789abcdef")
+_HEX = frozenset("0123456789abcdef")
 
 
-def passed_gates(records_decisions: list[tuple[dict, list[Decision]]]
+def passed_heads(records_decisions: list[tuple[dict, list[Decision]]]
                  ) -> dict[tuple[str, str], list[str | None]]:
     """Each (bead, repo) a gate passed for, with the verdict head of every
     record that passed it, one per record (a grouped gate's members and batch
@@ -396,7 +397,7 @@ def passed_gates(records_decisions: list[tuple[dict, list[Decision]]]
 
 def _readable_gate_head(gate_head: object) -> bool:
     """A prefix a verdict head_sha (40 lower-case hex, r5_record) can have."""
-    return isinstance(gate_head, str) and 7 <= len(gate_head) <= 40 and set(gate_head) <= HEX
+    return isinstance(gate_head, str) and 7 <= len(gate_head) <= 40 and set(gate_head) <= _HEX
 
 
 def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelta,
@@ -404,7 +405,7 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
                      passed: dict[tuple[str, str], list[str | None]] | None = None
                      ) -> Outcome | None:
     """The outcome of one gate pass, or None (counted in ``summary.skipped``).
-    ``passed`` is passed_gates over the whole replay; without it, each key is
+    ``passed`` is passed_heads over the whole replay; without it, each key is
     taken as passed by this record alone."""
     repos = _repos(record)
     if not repos:
@@ -495,7 +496,7 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
         raise SystemExit(f"[reviewer-adapter] no {RECORD_GLOB} under {records_dir}")
     if window is not None and now is None:
         raise ValueError("outcomes need the time they are judged at")
-    read: list[tuple[dict, list[Decision]]] = []
+    records: list[tuple[dict, list[Decision]]] = []
     for path in paths:
         try:
             record = json.loads(path.read_text())
@@ -507,12 +508,12 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
             summary.records += 1
             summary.skipped["record:not_an_object"] += 1
             continue
-        read.append((record, decisions_from_record(record, summary)))
-    decisions = [d for _, found in read for d in found]
+        records.append((record, decisions_from_record(record, summary)))
+    decisions = [d for _, found in records for d in found]
     outcomes: list[Outcome] = []
     if window is not None:
-        passed = passed_gates(read)
-        for record, found in read:
+        passed = passed_heads(records)
+        for record, found in records:
             outcomes.extend(outcomes_from_record(record, found, window, now, summary, passed))
     decisions.sort(key=lambda d: (d.timestamp, d.id))
     outcomes = sorted(no_correct_before_an_incorrect(outcomes, summary),

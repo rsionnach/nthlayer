@@ -168,6 +168,10 @@ SYNTHETIC_ENV = {
 # Timestamp is when its ground truth was determined), and no outcome for an
 # entry without one (opensrm-qfdv). The two below have none: neither gate's
 # record holds a verdict, so neither is a gate decision to give an outcome.
+#
+# And ``gate_head``: a prefix (7 to 40 lower-case hex) of the verdict head_sha
+# of the one gate that missed the escape. A bead that passed more than one
+# gate needs it, or the adapter gives none of them an outcome (opensrm-ipem).
 KNOWN_ESCAPES = {
     ("opensrm-oh27", "nthlayer-workers"): {
         "lens": "provenance", "severity": "CRITICAL",

@@ -148,9 +148,10 @@ examples, generator-specific scripts.
   after a review (`decision_type` = `gate`), with no confidence or reversals, at
   each event's own time, paced. A gate pass gets an A1 §4.3
   `nthlayer.outcome` (opensrm-qfdv): `incorrect` (`marked_escape`) at the
-  time a `KNOWN_ESCAPES` entry's `determined` names (only for the gate whose
-  verdict head its `gate_head` names, when it has one; a bead passed more than
-  once needs one, opensrm-ipem), or `correct`
+  time a `KNOWN_ESCAPES` entry's `determined` names. An entry's `gate_head`
+  limits it to the gate whose verdict head it prefixes; without one, a bead
+  that passed more than one gate gets no outcome (`escape_ambiguous_record`,
+  opensrm-ipem). Or `correct`
   (`escape_window_silence`) once the manifest's `outcome_signal.window` has
   passed with no escape and no candidate in `PENDING_ESCAPE_CANDIDATES`;
   none at all before the first confirmed escape. `demo/specs/r5-gate.yaml`

@@ -750,7 +750,7 @@ def test_a_blocked_regate_does_not_make_the_escape_ambiguous(tmp_path, escapes):
     assert [(o.value, o.source) for o in outcomes] == [("incorrect", "marked_escape")]
 
 
-def test_the_sweep_table_holds_only_traced_open_candidates():
+def test_the_2026_12_21_sweep_table_is_pinned():
     """The 2026-12-21 sweep (opensrm-tmlc): what it left pending, and when."""
     swept = datetime.datetime(2026, 12, 21, 20, 42, 19, tzinfo=datetime.UTC)
     assert swept == A.CANDIDATES_SWEPT_THROUGH
