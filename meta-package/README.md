@@ -31,10 +31,12 @@ These used to print a warning and exit 0, so a pipeline that relied on that
 now fails.
 
 - Drop the flag (or the `--only` type) that asks for what cannot happen.
+- A failing generator or a metric-discovery error is now a real failure: fix
+  it, as its error output says.
 - Not ready? Pin `nthlayer<3`, which keeps generate 5.x.
 
 Details: the
-[nthlayer-generate 6.0.0 changelog](https://github.com/rsionnach/nthlayer-generate/blob/main/CHANGELOG.md).
+[nthlayer-generate 6.0.0 release notes](https://github.com/rsionnach/nthlayer-generate/releases/tag/v6.0.0).
 
 ## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
 
