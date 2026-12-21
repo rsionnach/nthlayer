@@ -119,8 +119,8 @@ runs:
           args+=(--env "$NL_ENVIRONMENT")
         fi
 
-        # fail: the run itself failed or its result could not be read. That is
-        # never a pass, whatever fail-on says [decisions/fail-closed.md].
+        # Each command's branch below sets these; until one does, the run has
+        # not passed.
         errors=0
         warnings=0
         status=fail
@@ -144,7 +144,9 @@ runs:
               warnings=0
               echo "::error::nthlayer plan exit $code; its JSON result could not be read"
             fi
-            if [ "$code" -ne 0 ]; then
+            # A failed exit or a failed status is at least one error, so
+            # fail-on: error catches it even if the summary counted none.
+            if [ "$code" -ne 0 ] || [ "$status" = fail ]; then
               status=fail
               [ "$errors" -gt 0 ] || errors=1
             fi
@@ -162,7 +164,7 @@ runs:
             fi
             ;;
           validate)
-            nthlayer "$NL_COMMAND" "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
+            nthlayer validate "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
             code=${PIPESTATUS[0]}
             ;;
           apply)
@@ -183,7 +185,8 @@ runs:
 
         # Undecided: the command did not run to a verdict (a usage error,
         # a crash, or a plan result that could not be read). It fails the
-        # step even with fail-on: none, because it is not a pass.
+        # step even with fail-on: none, because it is not a pass
+        # (docs/superpowers/decisions/fail-closed.md).
         undecided=false
         if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then undecided=true; fi
         if [ "$NL_COMMAND" = plan ] && [ "$plan_readable" != true ]; then undecided=true; fi
@@ -202,7 +205,7 @@ runs:
           echo "warnings=$warnings"
           echo "should_fail=$should_fail"
           if [ -s "$out/results.sarif" ]; then echo "sarif_file=$out/results.sarif"; fi
-          if [ -s "$out/result.json" ]; then
+          if [ "$plan_readable" = true ]; then
             delim="NTHLAYER_JSON_$RANDOM$RANDOM"
             echo "json_result<<$delim"
             cat "$out/result.json"

@@ -243,6 +243,7 @@ def test_unreadable_result_is_a_failure_not_a_pass(tmp_path):
     (fx / "plan-json.out").write_text("Traceback (most recent call last):\n")
     out, _, _ = run_action(tmp_path, fx, service="s.yaml", fail_on="none")
     assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+    assert "json_result" not in out
 
 
 def test_result_without_summary_is_a_failure(tmp_path):
@@ -261,6 +262,16 @@ def test_nonzero_exit_with_zero_errors_is_a_failure(tmp_path):
     (fx / "plan-json.code").write_text("1\n")
     out, _, _ = run_action(tmp_path, fx, service="s.yaml")
     assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+
+
+def test_failed_status_with_zero_errors_is_an_error(tmp_path):
+    # Derived from "pass" by one change: status fail, errors still 0, exit 0.
+    fx = scenario(tmp_path, "pass")
+    doc = json.loads((fx / "plan-json.out").read_text())
+    doc["summary"]["status"] = "fail"
+    (fx / "plan-json.out").write_text(json.dumps(doc))
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert (out["status"], out["errors"], out["should_fail"]) == ("fail", "1", "true")
 
 
 def test_warning_threshold(tmp_path):
