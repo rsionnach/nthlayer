@@ -33,7 +33,15 @@ gets an A1 §4.3 ``nthlayer.outcome``; a block and a lens answer get none.
 
 - ``incorrect`` (source ``marked_escape``, type ``defect``) when a
   ``scripts/r5_corpus.py`` KNOWN_ESCAPES entry names the gate, at the entry's
-  ``determined`` time. An entry without one gives no outcome.
+  ``determined`` time. An entry without one gives no outcome. An entry's
+  optional ``gate_head`` (a prefix of the passed verdict's ``head_sha``)
+  names the one gate it escaped: the bead's other gates are judged as if it
+  had no entry. A key without ``gate_head`` that more than one gate passed
+  gives none of them an outcome (``escape_ambiguous_record``), since which
+  gate missed it is not recorded, and so does a ``gate_head`` that is not 7
+  to 40 lower-case hex, or whose record has no readable verdict head
+  (``escape_gate_head_unreadable``), or that names none of
+  the bead's passed gates (``escape_gate_head_unmatched``) (opensrm-ipem).
 - ``correct`` (source ``escape_window_silence``, type ``none``) when the
   manifest's ``outcome_signal.window`` has passed since the decision, no
   escape candidate on the gate awaits vetting (PENDING_ESCAPE_CANDIDATES),
@@ -117,12 +125,17 @@ OUTCOME_TYPES = {INCORRECT: "defect", CORRECT: "none"}
 # ends after that time could hold a candidate nobody has listed: it gets no
 # `correct` (ruling condition 2). A new sweep updates the table and moves
 # the time forward. Marked escapes are unaffected: they are confirmed.
-CANDIDATES_SWEPT_THROUGH = datetime.datetime(2026, 12, 7, tzinfo=datetime.UTC)
+#
+# Sweep of 2026-12-21 (opensrm-tmlc): qdem, oljj and wdhy traced and ruled not
+# escapes (qdem closed without a fix as srm/v1-only; oljj's gap was outside
+# omij's diff; wdhy's lines predate wnub's goldens-only range), as were the
+# bugs filed since the first sweep against gated beads. tyid's two open bugs
+# join 8vyl. The traces: planning/2026-12-21-tmlc-escape-verdicts.md at the
+# ecosystem root.
+CANDIDATES_SWEPT_THROUGH = datetime.datetime(2026, 12, 21, 20, 42, 19, tzinfo=datetime.UTC)
 PENDING_ESCAPE_CANDIDATES = {
-    ("opensrm-2no9", "nthlayer-generate"): ("opensrm-qdem",),
     ("opensrm-b9m8", "nthlayer-generate"): ("opensrm-8vyl",),
-    ("opensrm-omij", "nthlayer"): ("opensrm-oljj",),
-    ("opensrm-wnub", "nthlayer-generate"): ("opensrm-wdhy",),
+    ("opensrm-tyid", "nthlayer-common"): ("opensrm-gqx0", "opensrm-y7u9"),
 }
 
 # OpenSRM v2's Duration (spec/v2/schema.json): an integer and a unit.
@@ -353,11 +366,48 @@ def _gate_beads(record: dict) -> list[str]:
     return [*(members if isinstance(members, list) else []), record.get("target_bead")]
 
 
-def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelta,
-                     now: datetime.datetime, summary: Summary) -> Outcome | None:
-    """The outcome of one gate pass, or None (counted in ``summary.skipped``)."""
+def _verdict_head(record: dict) -> str | None:
+    """The head_sha of the record's last verdict_recorded event, if readable."""
+    heads = [e.get("head_sha") for e in record.get("audit_trail") or []
+             if isinstance(e, dict) and e.get("event") == "verdict_recorded"]
+    return heads[-1] if heads and isinstance(heads[-1], str) and heads[-1] else None
+
+
+def _repos(record: dict) -> list[str]:
     diff_range = record.get("diff_range")
-    repos = sorted(diff_range) if isinstance(diff_range, dict) else []
+    return sorted(diff_range) if isinstance(diff_range, dict) else []
+
+
+_HEX = frozenset("0123456789abcdef")
+
+
+def passed_heads(records_decisions: list[tuple[dict, list[Decision]]]
+                 ) -> dict[tuple[str, str], list[str | None]]:
+    """Each (bead, repo) a gate passed for, with the verdict head of every
+    record that passed it, one per record (a grouped gate's members and batch
+    each get the record's)."""
+    passed: dict[tuple[str, str], list[str | None]] = {}
+    for record, decisions in records_decisions:
+        if any(d.type == GATE and d.value == PASS for d in decisions):
+            head = _verdict_head(record)
+            for key in {(bead, repo) for bead in _gate_beads(record) for repo in _repos(record)}:
+                passed.setdefault(key, []).append(head)
+    return passed
+
+
+def _readable_gate_head(gate_head: object) -> bool:
+    """A prefix a verdict head_sha (40 lower-case hex, r5_record) can have."""
+    return isinstance(gate_head, str) and 7 <= len(gate_head) <= 40 and set(gate_head) <= _HEX
+
+
+def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelta,
+                     now: datetime.datetime, summary: Summary,
+                     passed: dict[tuple[str, str], list[str | None]] | None = None
+                     ) -> Outcome | None:
+    """The outcome of one gate pass, or None (counted in ``summary.skipped``).
+    ``passed`` is passed_heads over the whole replay; without it, each key is
+    taken as passed by this record alone."""
+    repos = _repos(record)
     if not repos:
         summary.skipped["outcome:no_repo"] += 1
         return None
@@ -368,8 +418,26 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
         except r5_corpus.CorpusError:
             summary.skipped["outcome:escape_ambiguous"] += 1
             return None
-        if hit is not None:
-            escapes.append(hit[1])
+        if hit is None:
+            continue
+        key, escape = hit
+        heads = (passed or {}).get(key, [])
+        if "gate_head" not in escape:
+            if len(heads) > 1:
+                summary.skipped["outcome:escape_ambiguous_record"] += 1
+                return None
+        else:
+            gate_head, head = escape["gate_head"], _verdict_head(record)
+            if not _readable_gate_head(gate_head) or head is None:
+                summary.skipped["outcome:escape_gate_head_unreadable"] += 1
+                return None
+            if passed is not None and not any(h and h.startswith(gate_head) for h in heads):
+                # Names no gate this bead passed: which one missed it is unknown.
+                summary.skipped["outcome:escape_gate_head_unmatched"] += 1
+                return None
+            if not head.startswith(gate_head):
+                continue  # another of this bead's gates missed it
+        escapes.append(escape)
     if escapes:
         times = [_instant(escape.get("determined")) for escape in escapes]
         if None in times:
@@ -397,12 +465,14 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
 
 
 def outcomes_from_record(record: dict, decisions: list[Decision], window: datetime.timedelta,
-                         now: datetime.datetime, summary: Summary) -> list[Outcome]:
+                         now: datetime.datetime, summary: Summary,
+                         passed: dict[tuple[str, str], list[str | None]] | None = None
+                         ) -> list[Outcome]:
     """The outcome of each gate pass among one record's decisions."""
     out = []
     for d in decisions:
         if d.type == GATE and d.value == PASS:
-            outcome = outcome_for_gate(record, d, window, now, summary)
+            outcome = outcome_for_gate(record, d, window, now, summary, passed)
             if outcome is not None:
                 out.append(outcome)
     return out
@@ -426,8 +496,7 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
         raise SystemExit(f"[reviewer-adapter] no {RECORD_GLOB} under {records_dir}")
     if window is not None and now is None:
         raise ValueError("outcomes need the time they are judged at")
-    decisions: list[Decision] = []
-    outcomes: list[Outcome] = []
+    records: list[tuple[dict, list[Decision]]] = []
     for path in paths:
         try:
             record = json.loads(path.read_text())
@@ -439,10 +508,13 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
             summary.records += 1
             summary.skipped["record:not_an_object"] += 1
             continue
-        found = decisions_from_record(record, summary)
-        decisions.extend(found)
-        if window is not None:
-            outcomes.extend(outcomes_from_record(record, found, window, now, summary))
+        records.append((record, decisions_from_record(record, summary)))
+    decisions = [d for _, found in records for d in found]
+    outcomes: list[Outcome] = []
+    if window is not None:
+        passed = passed_heads(records)
+        for record, found in records:
+            outcomes.extend(outcomes_from_record(record, found, window, now, summary, passed))
     decisions.sort(key=lambda d: (d.timestamp, d.id))
     outcomes = sorted(no_correct_before_an_incorrect(outcomes, summary),
                       key=lambda o: (o.timestamp, o.id))

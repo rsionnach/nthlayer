@@ -650,6 +650,116 @@ def test_one_confirmed_escape_lets_the_corrects_through(tmp_path, escapes):
     assert summary.skipped == {}
 
 
+# A bead gated more than once (opensrm-ipem): an escape names the gate that
+# missed it by gate_head, a prefix of that gate's verdict head_sha.
+
+OTHER = "c0ffee1"
+
+
+def _regated(head: str = OTHER, state_: str = "CLEAN") -> dict:
+    """gate() run again on the same bead, ending on another commit."""
+    record = copy.deepcopy(gate(state_))
+    record["started_at"] = "2026-11-20T10:00:00+00:00"
+    for event in record["audit_trail"]:
+        if event.get("event") == "commit_made":
+            event["sha"] = head
+        if event.get("event") == "verdict_recorded":
+            event["head_sha"] = head + "0" * 33
+    r5_record.build(record)  # still a record the parser accepts
+    return record
+
+
+def _load(tmp_path: Path, now: datetime.datetime = DUE + datetime.timedelta(days=30)):
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _regated())
+    summary = A.Summary()
+    return A.load(tmp_path, summary, WINDOW, now)[1], summary
+
+
+def test_an_escape_without_gate_head_on_a_bead_passed_twice_gives_neither_an_outcome(
+        tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    outcomes, summary = _load(tmp_path)
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_ambiguous_record": 2}
+
+
+@pytest.mark.parametrize(("gate_head", "missed"), [
+    (FIX1, "first"), (FIX1 + "0" * 33, "first"), (OTHER, "second")])
+def test_gate_head_marks_only_the_gate_that_passed_that_head(tmp_path, escapes, gate_head,
+                                                            missed):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = {**_escape(), "gate_head": gate_head}
+    outcomes, summary = _load(tmp_path)
+    first, second = _gate_decision(gate()).id, _gate_decision(_regated()).id
+    assert first != second
+    wrong = first if missed == "first" else second
+    right = second if missed == "first" else first
+    assert sorted((o.decision_id, o.value) for o in outcomes) == sorted(
+        [(wrong, "incorrect"), (right, "correct")])
+    assert summary.skipped == {}
+
+
+@pytest.mark.parametrize("gate_head", ["abc", "", 1234567, None, "ABCDEF1", FIX1 + "0" * 34,
+                                       "fix1zzz"])
+def test_an_unreadable_gate_head_gives_no_outcome(escapes, gate_head):
+    """Present but unreadable (null included) is never read as absent."""
+    escapes.known[("opensrm-fx.1", "nthlayer")] = {**_escape(), "gate_head": gate_head}
+    outcomes, summary = _outcomes(gate())
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_gate_head_unreadable": 1}
+
+
+def test_a_gate_head_naming_no_gate_of_the_bead_gives_no_outcome(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = {**_escape(), "gate_head": "deadbee"}
+    outcomes, summary = _load(tmp_path)
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_gate_head_unmatched": 2}
+
+
+def test_a_member_gated_alone_then_in_a_batch_was_passed_twice(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _grouped(_regated()))
+    summary = A.Summary()
+    assert A.load(tmp_path, summary, WINDOW, DUE + datetime.timedelta(days=30))[1] == []
+    assert summary.skipped == {"outcome:escape_ambiguous_record": 2}
+
+
+@pytest.mark.parametrize("twin", ["dry_run", "refused"])
+def test_a_record_that_gives_no_decision_does_not_make_the_escape_ambiguous(
+        tmp_path, escapes, twin):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    other = _regated()
+    if twin == "dry_run":
+        other["dry_run"] = True
+    else:
+        other["completed_passes"][0].pop("name")  # summary_without_name
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", other)
+    summary = A.Summary()
+    outcomes = A.load(tmp_path, summary, WINDOW, DUE)[1]
+    assert [(o.value, o.source) for o in outcomes] == [("incorrect", "marked_escape")]
+
+
+def test_a_blocked_regate_does_not_make_the_escape_ambiguous(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _regated(state_=REVIEWED_NON_CLEAN[0]))
+    summary = A.Summary()
+    outcomes = A.load(tmp_path, summary, WINDOW, DUE)[1]
+    assert [(o.value, o.source) for o in outcomes] == [("incorrect", "marked_escape")]
+
+
+def test_the_2026_12_21_sweep_table_is_pinned():
+    """The 2026-12-21 sweep (opensrm-tmlc): what it left pending, and when."""
+    swept = datetime.datetime(2026, 12, 21, 20, 42, 19, tzinfo=datetime.UTC)
+    assert swept == A.CANDIDATES_SWEPT_THROUGH
+    assert A.PENDING_ESCAPE_CANDIDATES == {
+        ("opensrm-b9m8", "nthlayer-generate"): ("opensrm-8vyl",),
+        ("opensrm-tyid", "nthlayer-common"): ("opensrm-gqx0", "opensrm-y7u9"),
+    }
+
+
 def test_load_without_a_window_gives_no_outcomes(tmp_path, escapes):
     escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
     _write(tmp_path, "a", gate())
