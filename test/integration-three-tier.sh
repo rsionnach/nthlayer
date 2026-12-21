@@ -49,18 +49,8 @@ CORE_URL="http://localhost:${CORE_PORT}"
 FRONTDOOR_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKSPACE_ROOT="$(cd "${FRONTDOOR_ROOT}/.." && pwd)"
 TEST_DIR="${FRONTDOOR_ROOT}/test"
-WORK_DIR="$(mktemp -d -t three-tier-XXXXXX)"
-STATE_DB="${WORK_DIR}/three-tier.db"
 SPECS_DIR="${FRONTDOOR_ROOT}/demo/specs"
 ASSERTIONS="${TEST_DIR}/three_tier_assertions.py"
-
-# Worker process runs from nthlayer-bench's venv so the assertions script
-# (which imports nthlayer_bench.sre.case_bench) and nthlayer_workers (which
-# the worker process needs) both resolve. nthlayer-bench depends on
-# nthlayer-common; we use uv --directory per-call to pick the right venv.
-RUN_CORE="uv run --directory ${WORKSPACE_ROOT}/nthlayer-core"
-RUN_WORKERS="uv run --directory ${WORKSPACE_ROOT}/nthlayer-workers"
-RUN_BENCH="uv run --directory ${WORKSPACE_ROOT}/nthlayer-bench"
 
 CORE_PID=""
 WORKERS_PID=""
@@ -86,6 +76,21 @@ tt_pass() { pass "$@"; }
 # Source the shared boot/teardown library (opensrm-saun.2.1).
 # shellcheck source=./_three_tier_lib.sh
 source "$(dirname "$0")/_three_tier_lib.sh"
+
+# After the lib, which refuses a bad THREE_TIER_RELOCK before any work dir
+# exists (opensrm-ruhn).
+WORK_DIR="$(mktemp -d -t three-tier-XXXXXX)"
+STATE_DB="${WORK_DIR}/three-tier.db"
+
+# The lib sets TT_UV_RUN: --frozen unless THREE_TIER_RELOCK=1 (opensrm-ruhn).
+# Each call names its own sibling's venv with uv --directory. The assertions
+# script runs through RUN_BENCH, from nthlayer-bench's venv, because it
+# imports nthlayer_bench.sre.case_bench; nthlayer-bench depends on
+# nthlayer-common.
+RUN_CORE="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-core"
+RUN_WORKERS="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-workers"
+RUN_BENCH="${TT_UV_RUN} --directory ${WORKSPACE_ROOT}/nthlayer-bench"
+info "uv: ${TT_UV_MODE}"
 
 # ---------------------------------------------------------------------------
 # Teardown — registered before any process starts so an early failure cleans up

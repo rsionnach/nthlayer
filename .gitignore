@@ -115,12 +115,6 @@ SESSION*.md
 PHASE*.md
 WEEK*.md
 
-# Presentation build artifacts
-presentations/node_modules/
-presentations/.slidev/
-presentations/dist/
-presentations/package-lock.json
-
 # Local demo/testing data
 demo-data/
 test-output/

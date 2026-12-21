@@ -60,8 +60,11 @@ Each active component has its own `CLAUDE.md`.
   learn. Communicates with core via HTTP API only.
 - `nthlayer-bench/` — Tier 3 Textual TUI operator interface.
   Communicates with core via HTTP API only.
-- `nthlayer-override-adapter/` — ingests human overrides (Slack, Jira,
-  webhooks) and binds each to its verdict by decision ID.
+- `nthlayer-override-adapter/` — ingests human overrides over HTTP (one
+  canonical override, a batch, or any tool's webhook through a configured
+  field mapping) and binds each to its verdict by decision ID. It has no
+  Slack- or Jira-specific code; a native Slack adapter is deferred
+  (opensrm-jmy.17).
 - `opensrm/` — OpenSRM specification (no code deps).
 - `nthlayer-common/` — shared library: LLM wrappers, providers,
   identity resolution, errors, tier definitions, manifest parser,
@@ -100,10 +103,14 @@ examples, generator-specific scripts.
 
 - `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `AGENTS.md`,
   `ATTRIBUTION.md`, `LICENSING_COMPLIANCE.md` — project metadata.
-- `action.yml` — GitHub Action for `uses: rsionnach/nthlayer@<tag>`;
-  delegates to nthlayer-generate at a pinned version.
-- `mkdocs.yml`, `docs-site/`, `documentation/`, `presentations/` —
-  docs site source + design assets.
+- `action.yml` — GitHub Action for `uses: rsionnach/nthlayer@<sha>`;
+  delegates to nthlayer-generate at a pinned version and runs `plan`,
+  `validate` or `apply`, failing closed on a result it cannot read
+  (opensrm-crpf).
+- `mkdocs.yml`, `docs-site/`, `documentation/` — docs site source.
+  Dark only, styled by `docs-site/stylesheets/nthlayer.css` to match the
+  architecture hub, with the hub's self-hosted fonts (opensrm-wwfc.3).
+  `docs/assets/` holds the README banner.
 - `docs/` — project-level documentation:
   - `docs/specs/` — current NthLayer specifications.
   - `docs/roadmap/` — proposed/upcoming feature specs.
@@ -138,9 +145,20 @@ examples, generator-specific scripts.
   through `scripts/r5_record.py` (a record it refuses emits nothing) and
   emits one A1 §4.1 `nthlayer.decision` per blocking lens's review
   (`decision_type` = the lens, `pass` | `block`) and per verdict recorded
-  after a review (`decision_type` = `gate`), with no confidence, reversals or outcomes, at
-  each event's own time, paced. `demo/specs/r5-gate.yaml` measures it and
-  `demo/demo.sh reviewer` replays it. Tests: `test/test_reviewer_adapter.py`,
+  after a review (`decision_type` = `gate`), with no confidence or reversals, at
+  each event's own time, paced. A gate pass gets an A1 §4.3
+  `nthlayer.outcome` (opensrm-qfdv): `incorrect` (`marked_escape`) at the
+  time a `KNOWN_ESCAPES` entry's `determined` names. An entry's `gate_head`
+  limits it to the gate whose verdict head it prefixes; without one, a bead
+  that passed more than one gate gets no outcome (`escape_ambiguous_record`,
+  opensrm-ipem). Or `correct`
+  (`escape_window_silence`) once the manifest's `outcome_signal.window` has
+  passed with no escape and no candidate in `PENDING_ESCAPE_CANDIDATES`;
+  none at all before the first confirmed escape. `demo/specs/r5-gate.yaml`
+  (v2) measures it with A1's outcomes ratio and `demo/demo.sh reviewer`
+  replays it; the demo Prometheus runs `created-timestamp-zero-ingestion`
+  so `increase()` counts a replay's burst. The collector test checks the
+  ratio returns a replay's counts. Tests: `test/test_reviewer_adapter.py`,
   run by `ci.yml`.
 - `scripts/` — tooling that operates ON the workspace, the category
   hard rule 1 was amended to permit:
@@ -149,8 +167,9 @@ examples, generator-specific scripts.
     in the ecosystem, deliberately: a checker that imported the packages
     it checks would fail exactly when they are broken. The workspace
     root's `.claude/bin/eco-doctor.sh` is a shim that execs this.
-    Public surface, all 18 module-level functions:
+    Public surface, all 21 module-level functions:
     - entry point — `main`
+    - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
     - discovery / reporting — `discover_repos`, `check_repo`,
       `check_currency`, `duplicate_name_findings`,
       `duplicate_script_findings`
@@ -169,7 +188,10 @@ examples, generator-specific scripts.
     console script means a co-install's binary depends on install order.
 
     Finding classes (the `/r5-supervise` pre-flight classifies by prefix;
-    the authoritative list is `eco_doctor.py`'s module docstring):
+    the authoritative list is `eco_doctor.py`'s `RANGE_PREFIXES` and
+    `CURRENCY_PREFIXES`, which its docstring table and
+    `test/test_eco_doctor_classes.py` keep in step; the summary under the
+    findings says what is true of each class present, opensrm-ttcr):
     - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
       `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`,
       `SIBLING-MISSING`, `PARSE-ERROR`
@@ -260,6 +282,10 @@ examples, generator-specific scripts.
     `members`, `batch_size` and `dropped` (opensrm-thm6.3; spec section 6
     v1.20); a record without them is a single-bead gate, and a batch over the
     soft cap is a note.
+    A `fixes_applied` event's optional `dispute_actors` (fingerprint to
+    `human` or `service`) becomes the fix round's `dispute_actors`, kept for
+    the findings that round left `disputed` (opensrm-ra58; spec section 6
+    v1.21); a round with no actor has no key.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when
@@ -269,12 +295,25 @@ examples, generator-specific scripts.
     as its batch bead, members and dropped members (opensrm-thm6.4), and the
     merge is bound to that head
     (`--match-head-commit`, no `--auto`). Doc-only (`.md`, `.rst`,
-    `.txt`), release-please and dependabot PRs are exempt. A merge it cannot
+    `.txt`, and static `.html`/`.svg`/`.png`/`.jpg`/`.gif`/`.webp`/`.woff2` under
+    `docs-site/`, opensrm-73q8), release-please and dependabot PRs are exempt. A merge it cannot
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
     PR that changes the record format is refused with that case named, and
     the owner merges it by hand (opensrm-pu5l). It reads the command with
     `shell_scan.py`. Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
+  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
+    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses
+    `git pull`/`merge`/`rebase`/`reset`/`checkout`/`switch` aimed at a
+    member's main checkout while another session's live lock belongs to a
+    repo whose gate reads it. Which gates read a checkout is derived from the
+    repos (the gated repo, the front door via the `.claude/bin` shims,
+    `"../<member>"` paths in `pyproject.toml` and `conftest.py`, every
+    sibling for tests reading `NTHLAYER_ECOSYSTEM_ROOT`); a lock counts until
+    `r5-lock.sh`'s absolute TTL; anything it cannot read refuses. Sibling
+    worktrees are exempt. Reads commands with `shell_scan.py`. Standard
+    library and git only. Tests: `test/test_r5_pull_check.py`, on the
+    runner's Python and on 3.9.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -330,6 +369,22 @@ examples, generator-specific scripts.
     writes the tag, commit and how far main is ahead to the job summary
     (opensrm-1uth). Standard library and `gh`. Tests:
     `test/test_three_tier_refs.py`, on the runner's Python and on 3.9.
+  - `docs_drift.py` — the docs drift check (opensrm-wwfc.5; decision
+    `docs/superpowers/decisions/docs-drift-check.md`). Pages declare what
+    they describe in front matter (`sources:` with `path`, `symbol`, `env`,
+    `field`, `command`: a console script, subcommand and flags read
+    statically from the member's argparse CLI, opensrm-ross), or in
+    `docs/docs-sources.yaml` for files that cannot carry it;
+    `docs-drift.yaml` names the roots, members and v2 schema. `check`
+    exits 2 on a citation that no longer holds in the member checkouts
+    under `--root`, 1 when it cannot run, and `--list-uncited` names the
+    pages that cite nothing (opensrm-5ju4); `affected --changed` lists the
+    pages citing changed paths, or a command citation whose member
+    `pyproject.toml` or (with `--root`) console-script module changed
+    (opensrm-ejor), which `/r5-supervise` round 0 logs as the advisory
+    `docs_drift_advisory` event. Reads files and parses Python with `ast`;
+    runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
+    `docs-drift.yml`.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
@@ -351,7 +406,8 @@ examples, generator-specific scripts.
   - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
     (opensrm-u5dw.1) and `eval/` (opensrm-pf17.2); the `test_eco_doctor.sh` regression suite
-    (opensrm-8hn3); `test/test_r5_baseline.py` (opensrm-6kqs.1);
+    (opensrm-8hn3); `test/test_eco_doctor_classes.py` (opensrm-ttcr);
+    `test/test_r5_baseline.py` (opensrm-6kqs.1);
     `test/test_r5_corpus.py` (opensrm-6kqs.2);
     `test/test_r5_findings.py` (opensrm-6kqs.3);
     `test/test_r5_record.py` (opensrm-6kqs.4);
@@ -359,10 +415,17 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
+    `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
-    `test/test_three_tier_refs.py` (opensrm-1uth); and
-    `test/test_release_please_tags.py` (opensrm-j6ou).
+    `test/test_three_tier_refs.py` (opensrm-1uth);
+    `test/test_action.py` (opensrm-crpf: action.yml's run step against a
+    fake nthlayer replaying `test/fixtures/action/`, recorded from the
+    pinned generate by `record.sh`);
+    `test/test_release_please_tags.py` (opensrm-j6ou); and
+    `test/test_docs_site_assets.py` (opensrm-wwfc.3: every extra_css file
+    and every url() in it exists, which `mkdocs build --strict` does not
+    check).
   - `meta-resolve.yml` — `scripts/meta-resolve-check.sh`, nightly and on
     PRs (opensrm-z1kq).
   - `error-budget-seam.yml` — `test/test_error_budget_seam.py` against
@@ -371,11 +434,18 @@ examples, generator-specific scripts.
     and generate's deliberate skips pinned by bead (opensrm-zo0o). The
     test takes the ecosystem root from `NTHLAYER_ECOSYSTEM_ROOT`, which the
     workflow sets; a local run must set it too (opensrm-x7y2).
+  - `slo-kind-seam.yml` — `test/test_slo_kind_selection_seam.py`: every
+    read of an SLO's kind in generate, workers, core and bench src/ either
+    leaves judgment SLOs out (they load as `availability`, opensrm-5r2q) or
+    is in its `LEDGER` with a reason, and no entry is stale; consumer
+    source at `main`, nothing installed; nightly and on PRs (opensrm-gsln).
   - `demo-specs.yml` — `test/test_demo_specs_load.py`: every manifest in
-    `demo/specs` loads through the published nthlayer-common; every demo
-    SLO must declare `indicator.query`, and the loaded SLOs must be exactly
-    the file's, each with that query (opensrm-gx3e). Also
-    `test/test_demo_specs_migrate.py`: the same files migrate with the
+    `demo/specs` loads through the published nthlayer-common; every SLO of
+    an srm/v1 demo spec must declare `indicator.query`, and the loaded SLOs
+    must be exactly the file's, each with that query (opensrm-gx3e);
+    `r5-gate.yaml` is v2, its `outcomes` judgment SLO held to its own shape
+    (opensrm-qfdv). Also
+    `test/test_demo_specs_migrate.py`: the srm/v1 files migrate with the
     published nthlayer-generate, keeping their SLOs: classical ones by name
     and query, judgment ones by type, loaded as `{service}-{type}`
     (opensrm-jg1e, opensrm-a742).
@@ -454,6 +524,19 @@ examples, generator-specific scripts.
     grader and `run_eval.py`, on the canned LLM stub, core and workers in
     one process, siblings at `main`; nightly, and on PRs/pushes touching
     `eval/`, the tests or the workflow (opensrm-pf17.2).
+  - `component-state-seam.yml` — `test/test_component_state_seam.py`:
+    every module `nthlayer-workers serve` registers saves its state to the
+    real core app and restores it into a fresh module unchanged, through
+    the runner's own save and restore, core and workers in one process,
+    siblings at `main`; nightly, and on PRs/pushes touching the test, the
+    workflow or `pyproject.toml` (opensrm-gjf0, from opensrm-youu).
+  - `action-smoke.yml` — the GitHub Action run as consumers run it
+    (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
+    manifest passes and one the parser refuses fails the action; nightly
+    and on PRs touching `action.yml` (opensrm-crpf).
+  - `docs-drift.yml` — `test/test_docs_drift.py` and
+    `scripts/docs_drift.py check` over this repo's citations, every member
+    checked out at `main` side by side; nightly and on PRs (opensrm-wwfc.5).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.

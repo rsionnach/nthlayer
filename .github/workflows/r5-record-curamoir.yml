@@ -56,15 +56,15 @@ jobs:
   curamoir-validator:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/curamoir
           ref: e64708098b6b34dff3a0f766f379a90fda2b458f
           path: curamoir
 
       - name: install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: r5_record's round 0 through cúramóir's validator
         env:
@@ -79,15 +79,15 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: rsionnach/curamoir
           ref: main
           path: curamoir
 
       - name: install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: which cúramóir
         run: git -C curamoir log -1 --format='curamoir main at %H (%cs)' >> "$GITHUB_STEP_SUMMARY"

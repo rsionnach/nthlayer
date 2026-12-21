@@ -14,6 +14,20 @@
 
 set -euo pipefail
 
+# No workflow runs this script, so nothing needs it to relock: every uv call
+# below is --frozen, and it refuses THREE_TIER_RELOCK=1 (or any value but
+# unset and 0, the three-tier lib's frozen values) rather than ignore it
+# (opensrm-ruhn, opensrm-f96t).
+case "${THREE_TIER_RELOCK:-}" in
+    ""|0) ;;
+    *) echo "learn-recommendations-integration.sh always runs uv --frozen; unset THREE_TIER_RELOCK (got '${THREE_TIER_RELOCK}')" >&2
+       exit 2 ;;
+esac
+# The same words as _three_tier_lib.sh's frozen arm; this harness does not
+# source the lib.
+TT_UV_MODE="frozen: siblings' uv.lock files are not rewritten"
+echo "uv: ${TT_UV_MODE}"
+
 fail() {
   echo "FAIL: $*" >&2
   exit 1
@@ -57,7 +71,7 @@ EOF
 
 # 2. Build a plan file (via Python; bypasses --incident path which requires core)
 PLAN_FILE="$WORK/plan.yaml"
-uv run --directory "$WORKERS_ROOT" python <<EOF
+uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
 from datetime import datetime, timezone
 from pathlib import Path
 from nthlayer_workers.learn.recommendations import (
@@ -121,7 +135,7 @@ chmod +x "$STUB_GH_DIR/gh"
 
 # 5. Run --apply-to (no --pr first; verify writes + comment preservation)
 PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
-  uv run --directory "$WORKERS_ROOT" \
+  uv run --frozen --directory "$WORKERS_ROOT" \
     python -m nthlayer_workers.learn recommendations \
       --from "$PLAN_FILE" \
       --apply-to "$SPECS_DIR"
@@ -139,7 +153,7 @@ echo "✓ --apply-to wrote manifest, comment preserved"
 # 6. Reset for the --pr path
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" checkout fraud-detect.yaml
 PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
-  uv run --directory "$WORKERS_ROOT" \
+  uv run --frozen --directory "$WORKERS_ROOT" \
     python -m nthlayer_workers.learn recommendations \
       --from "$PLAN_FILE" \
       --apply-to "$SPECS_DIR" \
@@ -210,7 +224,7 @@ EOF
 # Build plan with one add_dependency recommendation.
 # All values hardcoded for deterministic test runs.
 PLAN_FILE_ADD_DEP="$WORK/plan-add-dep.yaml"
-uv run --directory "$WORKERS_ROOT" python <<EOF
+uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
 from datetime import datetime, timezone
 from pathlib import Path
 from nthlayer_workers.learn.recommendations import (
@@ -242,7 +256,7 @@ echo "✓ plan-add-dep.yaml generated"
 # Apply with --json (structured stdout for jq).
 APPLY1_JSON="$WORK/apply1.json"
 PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
-  uv run --directory "$WORKERS_ROOT" \
+  uv run --frozen --directory "$WORKERS_ROOT" \
     python -m nthlayer_workers.learn recommendations \
       --from "$PLAN_FILE_ADD_DEP" \
       --apply-to "$ADD_DEP_SPECS" \
@@ -256,7 +270,7 @@ PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
 # Structural manifest assertion via Python YAML parse.
 # Verifies the dep exists at spec.dependencies[].{name, type} — not a
 # string-pattern match (which would false-positive on comment text).
-uv run --directory "$WORKERS_ROOT" python <<EOF
+uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
 import yaml
 from pathlib import Path
 doc = yaml.safe_load(Path("$ADD_DEP_SPECS/payments-api.yaml").read_text())
@@ -279,7 +293,7 @@ echo "✓ Section 7: add_dependency APPLY_CLEAN path"
 # via sort_keys so the comparison is semantic (dep identity), not
 # textual (insensitive to ruamel.yaml's serialisation choices).
 snapshot_deps() {
-  uv run --directory "$WORKERS_ROOT" python <<EOF > "$1"
+  uv run --frozen --directory "$WORKERS_ROOT" python <<EOF > "$1"
 import json, yaml
 from pathlib import Path
 doc = yaml.safe_load(Path("$ADD_DEP_SPECS/payments-api.yaml").read_text())
@@ -294,7 +308,7 @@ snapshot_deps "$DEPS_BEFORE"
 # Re-run the SAME plan against the now-modified specs dir.
 APPLY2_JSON="$WORK/apply2.json"
 PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
-  uv run --directory "$WORKERS_ROOT" \
+  uv run --frozen --directory "$WORKERS_ROOT" \
     python -m nthlayer_workers.learn recommendations \
       --from "$PLAN_FILE_ADD_DEP" \
       --apply-to "$ADD_DEP_SPECS" \

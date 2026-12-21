@@ -30,6 +30,32 @@
 #     trap on macOS); colour and emoji are the caller's choice.
 
 # ---------------------------------------------------------------------------
+# uv against sibling checkouts (opensrm-ruhn)
+# ---------------------------------------------------------------------------
+
+# Every `uv run` a harness aims at a sibling checkout (core, workers, bench,
+# common) goes through TT_UV_RUN. It is `uv run --frozen` by default: a plain
+# `uv run` relocks a sibling whose uv.lock is stale against the editable
+# ../nthlayer-common, which every common release makes it, and a local run
+# then leaves a rewritten uv.lock in that sibling's main checkout, which
+# leaks into every other lane's gate (seen 2026-12-18 in core and bench).
+#
+# THREE_TIER_RELOCK=1 drops --frozen. integration-three-tier.yml sets it on
+# both its jobs: their `released` leg tests each released component against
+# the latest released nthlayer-common by letting uv relock against it
+# (opensrm-1uth), on fresh checkouts where a rewritten lock is thrown away.
+# Declared, never inferred from the environment. Unset or 0 is frozen; any
+# other value is refused.
+case "${THREE_TIER_RELOCK:-}" in
+    ""|0) TT_UV_RUN="uv run --frozen"
+          TT_UV_MODE="frozen: siblings' uv.lock files are not rewritten" ;;
+    1)    TT_UV_RUN="uv run"
+          TT_UV_MODE="relock (THREE_TIER_RELOCK=1): uv may rewrite siblings' uv.lock files" ;;
+    *)    printf 'THREE_TIER_RELOCK must be 1, 0 or unset, not %q\n' "${THREE_TIER_RELOCK}" >&2
+          return 2 ;;
+esac
+
+# ---------------------------------------------------------------------------
 # Output helpers (intentionally minimal — callers can override)
 # ---------------------------------------------------------------------------
 
@@ -164,13 +190,13 @@ boot_three_tier_stack() {
     workspace_root="$(cd "${test_dir}/../.." && pwd)"
     # Resolve the environment first, so the health deadline below times
     # the service, not a cold uv install.
-    uv run --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
+    ${TT_UV_RUN} --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
         python -c "import nthlayer_common.telemetry, prometheus_client" \
         || tt_fail "fake-service environment (nthlayer-common[otel] + prometheus-client) did not resolve"
     # The collector's gRPC host port follows docker-compose.yml's
     # NTHLAYER_TEST_OTLP_GRPC_PORT, so a caller that remaps it still gets
     # fake-service's events (and does not send them to another stack's).
-    uv run --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
+    ${TT_UV_RUN} --directory "${workspace_root}/nthlayer-common" --extra otel --with prometheus-client \
         python "${test_dir}/fake-service.py" --name fraud-detect --type ai-gate --port "${fake_port}" \
         --otlp-endpoint "http://localhost:${NTHLAYER_TEST_OTLP_GRPC_PORT:-4317}" \
         >"${work_dir}/fake.log" 2>&1 &

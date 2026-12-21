@@ -1,0 +1,84 @@
+# The GitHub Action (action.yml) run as consumers run it, `uses: ./`, against
+# the nthlayer-generate release it pins [opensrm-crpf]. test/test_action.py
+# covers the step script's edge cases offline; this is the one place the real
+# install and the real compiler are exercised.
+#
+# Two legs: a valid srm/v2 manifest must pass, and a manifest the parser
+# refuses must fail the action. The second leg runs with continue-on-error and
+# a following step asserts the outcome, so a regression to fail-open (the
+# action passing a broken manifest) turns this job red.
+name: action-smoke
+
+on:
+  pull_request:
+    paths:
+      - action.yml
+      - .github/workflows/action-smoke.yml
+      - test/fixtures/action/**
+      - docs-site/examples/**
+  push:
+    branches: [main]
+    paths:
+      - action.yml
+      - .github/workflows/action-smoke.yml
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: valid manifest passes
+        id: good
+        uses: ./
+        with:
+          service: docs-site/examples/checkout-api.yaml
+          comment: 'false'
+          upload-sarif: 'false'
+
+      - name: check the valid run's outputs
+        env:
+          STATUS: ${{ steps.good.outputs.status }}
+          ERRORS: ${{ steps.good.outputs.errors }}
+          UNDECIDED: ${{ steps.good.outputs.undecided }}
+          SARIF: ${{ steps.good.outputs.sarif-file }}
+          RESULT: ${{ steps.good.outputs.json-result }}
+        run: |
+          test "$STATUS" = pass
+          test "$ERRORS" = 0
+          test "$UNDECIDED" = false
+          test -s "$SARIF"
+          printf '%s' "$RESULT" | python3 -c 'import json,sys; assert json.load(sys.stdin)["summary"]["status"] == "pass"'
+
+      - name: write a manifest the parser refuses
+        run: |
+          # spec.owner is required (opensrm spec/v2/schema.json).
+          printf 'apiVersion: opensrm.nthlayer.io/v2\nkind: ServiceManifest\nmetadata:\n  name: broken\nspec: {}\n' > "$RUNNER_TEMP/broken.yaml"
+
+      - name: broken manifest fails
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          service: ${{ runner.temp }}/broken.yaml
+          comment: 'false'
+          upload-sarif: 'false'
+
+      - name: check the broken run failed
+        env:
+          OUTCOME: ${{ steps.bad.outcome }}
+          STATUS: ${{ steps.bad.outputs.status }}
+          ERRORS: ${{ steps.bad.outputs.errors }}
+          UNDECIDED: ${{ steps.bad.outputs.undecided }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$STATUS" = fail
+          test "$ERRORS" -ge 1
+          # A refused manifest is a verdict (generate read it and failed it).
+          test "$UNDECIDED" = false

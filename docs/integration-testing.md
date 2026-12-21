@@ -16,12 +16,15 @@ cross-reference.
   (opensrm-92z3.1). CI: `.github/workflows/demo-paths.yml` (push/PR to
   main and nightly, with a sparse checkout of core's main).
 - `test/test_demo_specs_load.py` — every manifest in `demo/specs` loads
-  through the published nthlayer-common. Every demo SLO must declare
+  through the published nthlayer-common. Every SLO of an srm/v1 demo spec must declare
   `indicator.query`, and the loaded SLOs must be exactly the file's,
-  each with that query unchanged as `indicator_query` (opensrm-gx3e). The live counterpart of nthlayer-common's snapshot
-  test (opensrm-t93o). Runs in <1s, no Docker.
+  each with that query unchanged as `indicator_query` (opensrm-gx3e).
+  The live counterpart of nthlayer-common's snapshot test (opensrm-t93o).
+  `r5-gate.yaml` is v2: its one SLO, an `outcomes` judgment SLO, loads
+  with no query of its own, and its `outcome_signal.window` is the one
+  `test/reviewer_adapter.py` reads (opensrm-qfdv). Runs in <1s, no Docker.
   CI: `.github/workflows/demo-specs.yml` (push/PR to main, nightly).
-- `test/test_demo_specs_migrate.py` — every manifest in `demo/specs`
+- `test/test_demo_specs_migrate.py` — every srm/v1 manifest in `demo/specs`
   migrates with the published nthlayer-generate (`nthlayer
   migrate-manifest`) to a v2 manifest that loads, with the same SLOs:
   a classical SLO keeps its name and query; a judgment SLO keeps its type
@@ -76,6 +79,16 @@ cross-reference.
   (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
   It also asserts the breach's SLO, value and target reach the prompt
   (opensrm-pf17.1).
+- `test/test_component_state_seam.py` — the component-state seam
+  (opensrm-gjf0, from opensrm-youu): the runner `nthlayer-workers serve`
+  builds, with every module it registers (a module with no entry in the
+  test, or an entry for a module no longer registered, fails it). Each
+  stateful module is given state shaped from its own `get_state()`, the
+  runner's shutdown save PUTs it to the real core app, a second runner's
+  restore GETs it into fresh modules, and their `get_state()` must equal
+  what was saved; a stateless module must save `{}`. No Docker. CI:
+  `.github/workflows/component-state-seam.yml`, siblings at `main`
+  (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_eval_harness.py` and `test/test_eval_grade.py` — the respond
   eval (opensrm-pf17.2, `eval/README.md`): case-file validation, decoys and
   change IDs; the sample cases run through the real core app and workers'
@@ -275,6 +288,25 @@ the pinned Prometheus in `test/test_demo_generate.sh`).
 Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
 demo never rewrites a sibling's `uv.lock`, however stale a common release has
 made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
+
+The three-tier harnesses do the same by default (opensrm-ruhn): every `uv run`
+that `integration-three-tier.sh`, `integration-thresholds.sh`, `e2e-test.sh`,
+`learn-recommendations-integration.sh` and `_three_tier_lib.sh` aim at a
+sibling is `--frozen`, through the lib's `TT_UV_RUN`, and each run prints its
+mode. `THREE_TIER_RELOCK=1` drops `--frozen`; any value but `1`, `0` or unset
+is refused. `integration-three-tier.yml` sets it on both its jobs, because the
+`released` leg tests released components against the latest released
+nthlayer-common by letting uv relock (opensrm-1uth), on fresh checkouts. Set
+it locally only in a throwaway workspace: it rewrites the siblings' `uv.lock`.
+The two harnesses no workflow runs (`e2e-test.sh`,
+`learn-recommendations-integration.sh`) are always frozen: each refuses
+`THREE_TIER_RELOCK` set to anything but unset or `0`, before it makes
+anything, and prints its mode (opensrm-f96t). The same test checks all of
+this, the workflow's two jobs included, and that each harness that boots the
+stack aims its `uv` calls at the front door's siblings, not at directories
+inside it (opensrm-f6t4). The frozen check itself is
+`test/check_uv_frozen.py`, which tests its own reading of each `uv` spelling
+first.
 
 ### Linux hosts
 

@@ -30,6 +30,9 @@ name: CI
 #     retrospective commands against the real core, and the harness library's
 #     quiet-period floor (opensrm-mtxr); its content checks
 #     (opensrm-yze8); nightly + PR.
+#   - .github/workflows/action-smoke.yml: the GitHub Action, `uses: ./`, against
+#     the generate release it pins; a valid manifest passes, a broken one fails
+#     (opensrm-crpf); nightly + PR.
 #   - .github/workflows/release.yml: meta-v* tag publish to PyPI.
 #
 # Per-component Python testing remains the responsibility of each sibling repo.
@@ -44,7 +47,7 @@ jobs:
   shell-syntax:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: bash -n on demo/, test/ and scripts/ shell scripts
         run: |
@@ -63,10 +66,10 @@ jobs:
   python-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: ruff check on test/, demo/, scripts/ and eval/
         run: uvx ruff@0.15.15 check test/ demo/ scripts/ eval/
@@ -77,6 +80,11 @@ jobs:
       # dedicated workflows (demo-paths, demo-start-lock) exist for tests that do.
       - name: eco-doctor regression test
         run: bash test/test_eco_doctor.sh
+
+      # eco-doctor's finding classes and summary footer (opensrm-ttcr). No 3.9
+      # leg: eco_doctor.py reads TOML with tomllib, so it needs 3.11.
+      - name: eco-doctor class tests
+        run: uv run --no-project --with pytest pytest -q test/test_eco_doctor_classes.py
 
       # r5_baseline's tests (opensrm-6kqs.1). Standard library plus pytest, over
       # synthetic fixtures, one per archive pattern (opensrm-6kqs.8); no network.
@@ -117,9 +125,22 @@ jobs:
       # §4.1 nthlayer.decision events, over synthetic records built with
       # test_r5_record.py's fixtures and r5_findings' parser; no network, no
       # collector (the emitting path needs nthlayer-common[otel] and runs in
-      # `demo/demo.sh reviewer`).
+      # `demo/demo.sh reviewer`). On 3.11, nthlayer-common's floor, as the
+      # adapter runs under common in demo.sh (it uses datetime.UTC).
       - name: reviewer-adapter tests
-        run: uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+
+      # action.yml's run step (opensrm-crpf): the step's own script under
+      # bash, against a fake nthlayer replaying recorded nthlayer-generate
+      # output (test/fixtures/action/, from the pinned release); no network.
+      # The real action against real generate is action-smoke.yml.
+      - name: action tests
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_action.py
+
+      # The docs site's stylesheets and the fonts they load exist
+      # (opensrm-wwfc.3); mkdocs build --strict checks neither.
+      - name: docs site asset tests
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_docs_site_assets.py
 
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a
@@ -145,6 +166,15 @@ jobs:
         run: uv run --no-project --with pytest pytest -q test/test_r5_merge_check.py
       - name: r5-merge-check tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_check.py
+
+      # r5_pull_check's tests (opensrm-pt22): the pull guard behind the
+      # r5-pull-gate hook, over a throwaway ecosystem of real git repos and a
+      # linked worktree in tmp_path. Standard library plus pytest and git; on
+      # 3.9 too, as the shim runs.
+      - name: r5-pull-check tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_pull_check.py
+      - name: r5-pull-check tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_pull_check.py
 
       # r5_state's tests (opensrm-flni): the guarded writer of a gate's
       # r5-active-<repo>.json, over a synthetic lock and state in tmp_path.

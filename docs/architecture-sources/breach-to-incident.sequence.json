@@ -1,0 +1,268 @@
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "From quality breach to incident",
+  "locale": "en",
+  "output": "breach-to-incident.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "index.html"
+ },
+ "participants": [
+  {
+   "id": "prom",
+   "type": "external",
+   "label": "Prometheus",
+   "sublabel": "decision counters",
+   "explanation": "Holds the judgment SLI series your decision and reversal events produce. Measure reads the ratio from here."
+  },
+  {
+   "id": "measure",
+   "type": "backend",
+   "label": "measure",
+   "sublabel": "worker, every 60s",
+   "explanation": "Evaluates every judgment SLO each cycle. It writes a quality_breach verdict only on the HEALTHY to BREACH transition, so a breach that persists is reported once. Severity is deterministic (budget-consumption buckets), never an LLM. Source: nthlayer-workers measure/worker.py."
+  },
+  {
+   "id": "core",
+   "type": "database",
+   "label": "nthlayer-core",
+   "sublabel": "API + the only writer",
+   "explanation": "Every hand-off in this flow is a record in core. No worker calls another worker. Source: nthlayer-core server.py routes."
+  },
+  {
+   "id": "correlate",
+   "type": "backend",
+   "label": "correlate",
+   "sublabel": "worker, every 10s",
+   "explanation": "Groups events per service into session windows. A quality_breach marks the window as triggered; when the window closes it writes one correlation_snapshot assessment for the whole situation. Source: correlate/worker.py, correlate/session.py."
+  },
+  {
+   "id": "respond",
+   "type": "backend",
+   "label": "respond",
+   "sublabel": "worker, every 30s",
+   "explanation": "Opens an incident per snapshot (or per orphan breach as a fallback), opens a case in core straight away, then runs four agents: triage; investigation with communication; remediation; a final communication. In worker mode every remediation proposal waits for a person. Source: respond/worker.py, respond/coordinator.py PIPELINE."
+  },
+  {
+   "id": "llm",
+   "type": "cloud",
+   "label": "LLM provider",
+   "sublabel": "NTHLAYER_MODEL",
+   "explanation": "Called through nthlayer_common.llm. Respond's four agents use it, and correlate asks it for a short summary of each snapshot (5 second timeout; the snapshot is written without it on failure)."
+  },
+  {
+   "id": "bench",
+   "type": "frontend",
+   "label": "Operator in bench",
+   "sublabel": "terminal UI",
+   "explanation": "The bench lists open cases and the verdict chain behind each. On a remediation proposal: a approves (writes an approval verdict), x rejects (writes an override, then resolves the case). Source: nthlayer-bench screens/case_detail.py, sre/remediation_approve.py, sre/remediation_reject.py."
+  }
+ ],
+ "segments": [
+  {
+   "from": 165,
+   "to": 265,
+   "label": "Detect"
+  },
+  {
+   "from": 285,
+   "to": 415,
+   "label": "Correlate"
+  },
+  {
+   "from": 435,
+   "to": 625,
+   "label": "Respond proposes"
+  },
+  {
+   "from": 645,
+   "to": 775,
+   "label": "A person decides"
+  },
+  {
+   "from": 795,
+   "to": 905,
+   "label": "Act, only if switched on"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m1",
+   "from": "measure",
+   "to": "prom",
+   "y": 180,
+   "label": "query judgment ratio"
+  },
+  {
+   "id": "m2",
+   "from": "prom",
+   "to": "measure",
+   "y": 208,
+   "label": "current SLI",
+   "variant": "return"
+  },
+  {
+   "id": "m3",
+   "from": "measure",
+   "to": "core",
+   "y": 235,
+   "label": "POST /verdicts quality_breach",
+   "variant": "emphasis",
+   "note": "only on HEALTHY to BREACH"
+  },
+  {
+   "id": "m4",
+   "from": "correlate",
+   "to": "core",
+   "y": 300,
+   "label": "GET new breach verdicts"
+  },
+  {
+   "id": "m5",
+   "from": "core",
+   "to": "correlate",
+   "y": 328,
+   "label": "breaches since cursor",
+   "variant": "return"
+  },
+  {
+   "id": "m6",
+   "from": "correlate",
+   "to": "llm",
+   "y": 355,
+   "label": "summarise window",
+   "variant": "dashed"
+  },
+  {
+   "id": "m7",
+   "from": "correlate",
+   "to": "core",
+   "y": 385,
+   "label": "POST correlation_snapshot",
+   "variant": "emphasis",
+   "note": "when the session window closes"
+  },
+  {
+   "id": "m8",
+   "from": "respond",
+   "to": "core",
+   "y": 450,
+   "label": "GET correlation snapshots"
+  },
+  {
+   "id": "m9",
+   "from": "core",
+   "to": "respond",
+   "y": 478,
+   "label": "new snapshot",
+   "variant": "return"
+  },
+  {
+   "id": "m10",
+   "from": "respond",
+   "to": "core",
+   "y": 506,
+   "label": "POST /cases (incident)",
+   "variant": "emphasis",
+   "note": "eager: before any agent runs"
+  },
+  {
+   "id": "m11",
+   "from": "respond",
+   "to": "llm",
+   "y": 550,
+   "label": "triage, investigate, remediate"
+  },
+  {
+   "id": "m12",
+   "from": "llm",
+   "to": "respond",
+   "y": 578,
+   "label": "structured answers",
+   "variant": "return"
+  },
+  {
+   "id": "m13",
+   "from": "respond",
+   "to": "core",
+   "y": 605,
+   "label": "POST verdicts + proposal",
+   "note": "incident waits for approval"
+  },
+  {
+   "id": "m14",
+   "from": "bench",
+   "to": "core",
+   "y": 660,
+   "label": "GET open cases + chain"
+  },
+  {
+   "id": "m15",
+   "from": "core",
+   "to": "bench",
+   "y": 688,
+   "label": "case with proposal",
+   "variant": "return"
+  },
+  {
+   "id": "m16",
+   "from": "bench",
+   "to": "core",
+   "y": 716,
+   "label": "a: POST approval verdict",
+   "variant": "security"
+  },
+  {
+   "id": "m17",
+   "from": "bench",
+   "to": "core",
+   "y": 755,
+   "label": "x: POST /override, resolve case",
+   "variant": "security",
+   "note": "a reject wins over an approval"
+  },
+  {
+   "id": "m18",
+   "from": "respond",
+   "to": "core",
+   "y": 810,
+   "label": "GET proposal's children"
+  },
+  {
+   "id": "m19",
+   "from": "core",
+   "to": "respond",
+   "y": 838,
+   "label": "approved",
+   "variant": "return"
+  },
+  {
+   "id": "m20",
+   "from": "respond",
+   "to": "core",
+   "y": 875,
+   "label": "POST /outcome confirmed, resolve case",
+   "variant": "emphasis",
+   "note": "RESPOND_APPROVED_ACTIONS (default off)"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "amber",
+   "title": "Respond proposes, a human decides",
+   "items": [
+    "Remediation never runs an action itself. With RESPOND_APPROVED_ACTIONS off (the default) an approved proposal just waits; it can still be rejected.",
+    "With it on, respond runs the approved action once, from its own safe-action registry, then confirms the outcome."
+   ]
+  },
+  {
+   "dot": "cyan",
+   "title": "If correlate is behind",
+   "items": [
+    "Respond also opens an incident from a quality_breach that no snapshot has picked up within its fallback threshold, so one slow worker does not lose a breach."
+   ]
+  }
+ ]
+}

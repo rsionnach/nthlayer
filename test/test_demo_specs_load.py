@@ -11,8 +11,11 @@ Why it matters (opensrm-saun.1): the v1 parser once read a top-level
 loaded with no query, the worker collected NO_DATA for all of them, and
 nothing failed until the three-tier integration run.
 
-What it holds each demo spec to: every SLO declares ``indicator.query``, and
-the loaded SLOs are exactly the file's, each with that query unchanged.
+What it holds each srm/v1 demo spec to: every SLO declares
+``indicator.query``, and the loaded SLOs are exactly the file's, each with
+that query unchanged. ``r5-gate.yaml`` is v2 (opensrm-qfdv): its one SLO is an
+``outcomes`` judgment SLO, which declares no query (measure builds A1's
+ratio for it), so it is held to its own shape below.
 
 The manifests are the demo's own files, not fixtures written for this test,
 and the expected values are read from the YAML without the parser. Nothing
@@ -39,13 +42,14 @@ from nthlayer_common.manifest import load_manifest
 DEMO_SPECS_DIR = Path(__file__).resolve().parents[1] / "demo" / "specs"
 
 # Listed, not globbed. test_every_demo_spec_is_listed keeps it complete.
-DEMO_SPECS = [
+V1_SPECS = [
     "checkout-svc.yaml",
     "fraud-detect.yaml",
     "order-service.yaml",
     "payment-api.yaml",
-    "r5-gate.yaml",
 ]
+V2_SPECS = ["r5-gate.yaml"]
+DEMO_SPECS = sorted(V1_SPECS + V2_SPECS)
 
 
 def _declared_queries(spec_path: Path) -> dict[str, str]:
@@ -77,7 +81,14 @@ def test_every_demo_spec_is_listed():
     assert on_disk == DEMO_SPECS
 
 
-@pytest.mark.parametrize("spec_name", DEMO_SPECS)
+def test_each_spec_is_in_the_version_list_its_file_declares():
+    for name in DEMO_SPECS:
+        version = yaml.safe_load((DEMO_SPECS_DIR / name).read_text())["apiVersion"]
+        assert (name in V2_SPECS) == (version == "opensrm.nthlayer.io/v2"), (name, version)
+        assert (name in V1_SPECS) == (version == "srm/v1"), (name, version)
+
+
+@pytest.mark.parametrize("spec_name", V1_SPECS)
 def test_demo_spec_loads_with_its_indicator_queries(spec_name: str):
     """Every SLO in the file loads, carrying its declared
     ``indicator.query`` unchanged as ``indicator_query``."""
@@ -106,45 +117,60 @@ def test_fraud_detect_reversal_rate_is_a_judgment_slo():
     assert reversal.indicator_query == declared_query
 
 
+def _r5_gate_judgment_items() -> list:
+    doc = yaml.safe_load((DEMO_SPECS_DIR / "r5-gate.yaml").read_text())
+    return doc["spec"]["judgment_slo"]
+
+
 def test_r5_gate_outcomes_is_a_judgment_slo():
-    """r5-gate's ``outcomes`` SLO, the reviewer's known escape rate of clean
-    gates (opensrm-lw3j), is evaluated by measure only as a judgment SLO: in
-    srm/v1 that means named for its type. It must load as type ``outcomes``
-    with the file's own query."""
-    spec_path = DEMO_SPECS_DIR / "r5-gate.yaml"
-    declared_query = _declared_queries(spec_path)["outcomes"]
+    """r5-gate's one SLO is the file's one ``judgment_slo`` item, an
+    ``outcomes`` judgment SLO with no query of its own, so measure applies
+    A1's contract ratio to it (opensrm-qfdv). v2 names an inline item
+    ``{service}-{type}``; its target and window are the file's."""
+    (item,) = _r5_gate_judgment_items()
+    manifest = load_manifest(DEMO_SPECS_DIR / "r5-gate.yaml")
+    (slo,) = manifest.slos
 
-    manifest = load_manifest(spec_path)
-    by_name = {slo.name: slo for slo in manifest.slos}
-    escapes = by_name["outcomes"]
+    assert manifest.name == "r5-gate"
+    assert slo.name == "r5-gate-outcomes"
+    assert slo.judgment_type == item["judgment_type"] == "outcomes"
+    assert slo.indicator_query is None
+    assert slo.target == item["target"]["desired_outcome_rate"] * 100
+    assert slo.window == item["measurement"]["window"]
 
-    assert escapes.judgment_type == "outcomes"
-    assert escapes.indicator_query == declared_query
 
-
-def test_r5_gate_query_reads_what_the_adapter_and_collector_write():
-    """The escape-rate query must select the series test/reviewer_adapter.py's
-    events become: its service and gate pass decisions, and A1 §4.3's
-    ``incorrect`` outcomes, under the metric and label names the collector
-    exports (test_otel_collector.py pins those end to end). A typo in any of
-    them reads an empty numerator, so a healthy SLO forever."""
+def test_r5_gate_outcome_window_is_what_the_adapter_reads():
+    """The adapter waits the manifest's ``outcome_signal.window`` (ruling
+    condition 3), which v2 requires on an outcomes SLO and AUTHORING §5
+    wants comfortably shorter than the measurement window."""
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import reviewer_adapter as adapter
+
+    (item,) = _r5_gate_judgment_items()
+    window = adapter.outcome_window(DEMO_SPECS_DIR / "r5-gate.yaml")
+    assert window == adapter.parse_duration(item["outcome_signal"]["window"])
+    assert window < adapter.parse_duration(item["measurement"]["window"])
+    assert adapter.DEFAULT_MANIFEST == DEMO_SPECS_DIR / "r5-gate.yaml"
+
+
+def test_r5_gate_contract_ratio_reads_what_the_adapter_and_collector_write():
+    """The ratio measure evaluates (nthlayer-common's judgment_ratio_query)
+    must select the series test/reviewer_adapter.py's outcomes become: its
+    service and A1 §4.3's values, under the metric and label names the
+    collector exports (test_otel_collector.py pins those end to end)."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import reviewer_adapter as adapter
+    from nthlayer_common.manifest.judgment_series import judgment_ratio_query
     from test_otel_collector import COUNTERS, EXPECTED_AFTER_1
 
-    def labels(metric: str) -> set:
-        return {name for key in EXPECTED_AFTER_1[metric] for name, _ in key}
-
-    query = _declared_queries(DEMO_SPECS_DIR / "r5-gate.yaml")["outcomes"]
-    decisions = {"service": adapter.SERVICE_NAME, "decision_type": adapter.GATE,
-                 "decision_value": adapter.PASS}
-    outcomes = {"service": adapter.SERVICE_NAME, "outcome_value": "incorrect"}
-    for metric, selector in (("nthlayer_decisions_total", decisions),
-                             ("nthlayer_outcomes_total", outcomes)):
-        assert metric in COUNTERS
-        assert set(selector) <= labels(metric)
-        matchers = ",".join(f'{k}="{v}"' for k, v in selector.items())
-        assert f"{metric}{{{matchers}}}" in query
-
+    labels = {name for key in EXPECTED_AFTER_1["nthlayer_outcomes_total"] for name, _ in key}
+    query = judgment_ratio_query("outcomes", adapter.SERVICE_NAME, "30d")
+    assert "nthlayer_outcomes_total" in COUNTERS
+    assert {"service", "outcome_value"} <= labels
+    assert f'nthlayer_outcomes_total{{service="{adapter.SERVICE_NAME}",outcome_value="{adapter.INCORRECT}"}}' in query
+    assert f'outcome_value=~"{adapter.CORRECT}|{adapter.INCORRECT}"' in query
+    assert load_manifest(DEMO_SPECS_DIR / "r5-gate.yaml").name == adapter.SERVICE_NAME

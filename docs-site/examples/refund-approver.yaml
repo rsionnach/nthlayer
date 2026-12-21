@@ -1,0 +1,159 @@
+# Copied from opensrm spec/v2/examples/services/ai-gate.yaml, without its one
+# external $ref (nthlayer refuses a $ref that resolves outside the manifest's
+# directory). Every docs page about judgment SLOs uses this file.
+# Archetype: ai-gate — a service whose output is a judgment, not just a
+# response.
+#
+# Characteristic shape: everything the `api` archetype has, PLUS a
+# `judgment_slo` block. That block is the point. Classical SLOs tell you
+# the gate answered quickly and without erroring; they cannot tell you it
+# answered *well*. Judgment SLOs measure decision quality — see
+# AUTHORING.md §5 for all eight types.
+#
+# `type: ai-gate` is what permits the judgment_slo block below. The schema
+# rejects judgment SLOs on any other type (opensrm-6w9d) — v1 declared
+# that rule normatively but never enforced it in its shipped schema.
+# An ai-gate is NOT required to declare judgment SLOs, only permitted to.
+apiVersion: opensrm.nthlayer.io/v2
+kind: ServiceManifest
+metadata:
+  name: refund-approver
+  namespace: default
+  annotations:
+    backstage.io/component-ref: "component:default/refund-approver"
+  labels:
+    domain: commerce
+    tier: critical
+spec:
+  owner:
+    group: "group:default/trust-and-safety"
+    escalation: "group:default/sre-on-call"
+    technical_contact: "user:default/sam.okoro"
+
+  service:
+    name: refund-approver
+    type: ai-gate
+    description: "Decides whether a customer refund request is auto-approved, declined, or routed to a human reviewer"
+
+  # Operational health: is the gate up and fast?
+  slo:
+    - apiVersion: openslo/v1
+      kind: SLO
+      metadata:
+        name: refund-approver-availability
+      spec:
+        service: refund-approver
+        objectives:
+          - displayName: "99.9% of decision requests answered"
+            target: 0.999
+    - apiVersion: openslo/v1
+      kind: SLO
+      metadata:
+        name: refund-approver-latency-p99
+        annotations:
+          opensrm.nthlayer.io/latency-threshold: "2s"
+      spec:
+        service: refund-approver
+        objectives:
+          - displayName: "99% of decisions returned under 2 seconds"
+            target: 0.99
+
+  # Decision quality: is the gate RIGHT? 
+  judgment_slo:
+    # How often a human overturns an auto-approval.
+    - service: refund-approver
+      judgment_type: reversal_rate
+      measurement:
+        window: 7d
+        source: lineage
+      target:
+        maximum_reversal_rate: 0.05
+      breach_actions:
+        - notify: "group:default/trust-and-safety"
+        - create_case:
+            priority: P2
+
+    # Confident and wrong is worse than uncertain and wrong: a confident
+    # decision skips the human review that would have caught it.
+    # `service` is optional inline: an item without it belongs to this
+    # manifest's service, and one that sets it must name this service
+    # (CORE §5.1).
+    - judgment_type: high_confidence_failure
+      measurement:
+        confidence_threshold: 0.9
+        window: 30d
+      target:
+        maximum_failure_rate: 0.02
+      breach_actions:
+        - create_case:
+            priority: P1
+        - reduce_autonomy:
+            agent: refund-approver
+            new_autonomy_level: recommend_only
+
+
+  # Error magnitudes are bounds, not SLOs (decision 3c): no error budget, no
+  # complement — breach when the measured value exceeds the bound.
+  judgment_threshold:
+    # Quality must not vary by customer segment.
+    - type: segments
+      metric: reversal_rate
+      measurement:
+        source: lineage
+      segment_dimension: customer_tier
+      segment_values: [enterprise, smb, consumer]
+      bounds:
+        maximum_variance_from_overall: 0.05
+    - type: segments
+      metric: escalation      # the escalation rate; takes no parameters
+      segment_dimension: customer_tier
+      segment_values: [enterprise, smb, consumer]
+      bounds:
+        maximum_variance_from_overall: 0.10
+
+  contracts:
+    - name: refund-decision-api
+      api_ref:
+        openapi: "./api/refund-approver.yaml"
+        operation_id: "decideRefund"
+      promise:
+        availability: 0.999
+        latency_p99: 3s
+      conditions:
+        - "Callers submit the full refund context; partial context is declined, not guessed"
+      breach_semantics:
+        consumer_notification: "webhook:https://trust.example.com/contract-breach"
+      contract_owner: "group:default/trust-and-safety"
+
+  dependencies:
+    - service: "component:default/customer-history"
+      expected_availability: 0.995
+      expected_latency_p99: 200ms
+      fallback:
+        type: fail_open_to_human
+        description: "Route to human review rather than decide without history"
+
+  instrumentation:
+    required_metrics:
+      - name: refund_decisions_total
+        type: counter
+        labels: [outcome, autonomy_level]
+      - name: refund_decision_confidence
+        type: histogram
+        labels: [outcome]
+    required_traces:
+      - span_name: "refund.decide"
+        required_attributes: [refund.amount, refund.reason, decision.confidence]
+      # Emitted by the model provider, not this service: CI verifies it at
+      # the telemetry destination (Addendum A1 §8).
+      - span_name: "anthropic.model_request"
+        emitted_by: provider
+        required_attributes: [gen_ai.response.model, gen_ai.response.id]
+    required_logs:
+      - format: structured
+        required_fields: [timestamp, level, service, trace_id, decision_id]
+    # Without decision records, and the reversal and outcome events that
+    # follow them, none of the judgment SLOs above are computable.
+    required_events:
+      - type: "io.nthlayer.decision.v1"
+        schema_ref: "nthlayer.decision"

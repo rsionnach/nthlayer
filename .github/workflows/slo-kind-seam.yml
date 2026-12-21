@@ -1,0 +1,60 @@
+name: slo-kind-seam
+
+# opensrm-gsln: a judgment SLO loads with slo_type "availability"
+# (nthlayer-common, by design; opensrm-5r2q), so a consumer that selects SLOs
+# by kind must leave judgment SLOs out (opensrm-wdhy). This scans the
+# consumers' source and fails on a read of an SLO's kind that neither leaves
+# them out nor is ledgered with a reason. nthlayer-common's own suite checks
+# its own source; it cannot see the consumers.
+#
+# Source only: nothing is installed. The consumers are checked out at main,
+# side by side as in the workspace, and NTHLAYER_ECOSYSTEM_ROOT points the
+# test at them (opensrm-x7y2); an unset variable or a missing checkout fails
+# the test rather than skipping it. Nightly as well as on PRs, because what
+# breaks it lands in a consumer, not here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "40 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seam:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: nthlayer
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-generate
+          path: nthlayer-generate
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-bench
+          path: nthlayer-bench
+
+      - name: install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: slo-kind seam (consumer source at main)
+        env:
+          NTHLAYER_ECOSYSTEM_ROOT: ${{ github.workspace }}
+        run: >
+          uv run --isolated --no-project --python 3.11 --with pytest
+          pytest -q nthlayer/test/test_slo_kind_selection_seam.py

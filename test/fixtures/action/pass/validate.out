@@ -1,0 +1,12 @@
+╭───────────────────────────────╮
+│  Validate Service Definition  │
+╰───────────────────────────────╯
+
+
+✓ Valid service definition
+
+Service: checkout-api
+Resources: 4
+
+✓ Ready to generate SLOs
+

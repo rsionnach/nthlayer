@@ -1,189 +1,56 @@
-# Service Specifications
+# One manifest per service
 
-A service spec is a YAML file that describes your service and its reliability requirements.
+Each service gets one OpenSRM v2 manifest. The same file feeds both halves of NthLayer: `nthlayer-generate` compiles it at build time, and `nthlayer-core` serves it to the runtime. What goes in the file is on [The OpenSRM manifest](opensrm.md); this page covers where the file goes after you write it.
 
-## Structure
+## At build time: generate
 
-```yaml
-# Basic metadata
-name: payment-api
-team: payments
-tier: critical      # 1, 2, 3 or critical, standard, low
-type: api           # api, worker, stream
+`nthlayer apply` (nthlayer-generate) takes one manifest and writes everything it can build from it:
 
-# Dependencies (optional)
-dependencies:
-  - postgresql
-  - redis
+```console
+$ nthlayer apply checkout-api.yaml --output-dir out
+  ✓ SLOs         2 created
+  ✓ Recording    15 rules
+  ✓ Backstage    1 created
+  ✓ Alerts       2 generated
+  ✓ Dashboard    1 generated
 
-# Custom resources (optional)
-resources:
-  - kind: SLO
-    name: availability
-    spec:
-      objective: 99.95
-      ...
+Applied 21 resources in 0.0s → out/
 ```
 
-## Required Fields
-
-| Field | Description |
-|-------|-------------|
-| `name` | Service identifier (lowercase, hyphens allowed) |
-| `tier` | Priority level: `1`/`critical`, `2`/`standard`, `3`/`low` |
-| `type` | Service type: `api`, `worker`, `stream` |
-
-## Optional Fields
-
-| Field | Description |
-|-------|-------------|
-| `team` | Team responsible for the service |
-| `description` | Human-readable description |
-| `dependencies` | List of technology dependencies |
-| `resources` | Custom SLO and alert configs |
-
-## Service Types
-
-### API (`type: api`)
-
-HTTP/REST services with request/response patterns.
-
-**Default Metrics:**
-
-- `http_requests_total` - Request count by status
-- `http_request_duration_seconds` - Latency histogram
-
-**Default SLOs:**
-
-- Availability: % of non-5xx responses
-- Latency: p99 response time
-
-### Worker (`type: worker`)
-
-Background job processors.
-
-**Default Metrics:**
-
-- `job_processed_total` - Jobs completed
-- `job_duration_seconds` - Processing time
-- `job_failed_total` - Failed jobs
-
-**Default SLOs:**
-
-- Throughput: Jobs processed per minute
-- Success rate: % of successful jobs
-
-### Stream (`type: stream`)
-
-Event/message processors.
-
-**Default Metrics:**
-
-- `messages_processed_total` - Messages handled
-- `consumer_lag` - Messages behind
-- `processing_duration_seconds` - Processing time
-
-**Default SLOs:**
-
-- Throughput: Messages per second
-- Lag: Consumer lag in messages
-
-## Dependencies
-
-List technologies your service depends on:
-
-```yaml
-dependencies:
-  - postgresql
-  - redis
-  - kafka
+```text
+out/
+├── alerts.yaml             Prometheus alert rules
+├── backstage.json          Backstage entity, with the tier's gate thresholds
+├── dashboard.json          Grafana dashboard
+├── recording-rules.yaml    Prometheus recording rules, including the error budget
+└── sloth/checkout-api.yaml Sloth spec for burn-rate alerts
 ```
 
-Each dependency adds:
+It takes one file per run, so a repo of services is one `apply` per manifest. What the SLO rules contain: [SLOs and error budgets](slos.md). Every flag: [apply](../commands/apply.md).
 
-- Dashboard panels with technology-specific metrics
-- Alerts for common failure modes
-- Recording rules for aggregation
+## At run time: core serves the manifests
 
-See [Technologies](../integrations/technologies.md) for all 18 supported technologies.
+`nthlayer-core serve` loads every `*.yaml` and `*.yml` file in the directory named by `NTHLAYER_MANIFESTS_DIR` and keys each manifest by service name. A file that does not load is logged and skipped. Core reads the directory once; after you change a manifest, `POST /manifests/-/reload` makes it re-read changed, new and deleted files.
 
-## Custom Resources
+The workers never open the YAML. They ask core:
 
-Override defaults or add custom configurations:
+| Reader | What it takes from the manifest |
+|---|---|
+| `nthlayer-workers serve`, measure | SLOs and judgment SLOs to evaluate |
+| `nthlayer-workers serve`, correlate | Contracts to compare with observed reliability ([Contracts](contracts.md)) |
+| `nthlayer-workers gate` | The service's tier, when `--tier` is not given ([Tiers](tiers.md)) |
 
-### Custom SLO
+All of them go through `GET /manifests` or `GET /manifests/{service}`. See [core](../runtime/core.md) and [workers](../runtime/workers.md).
 
-```yaml
-resources:
-  - kind: SLO
-    name: availability
-    spec:
-      objective: 99.99        # Override default
-      window: 7d              # Custom window
-      indicator:
-        type: availability
-        query: |
-          sum(rate(http_requests_total{service="payment-api",status!~"5.."}[5m])) /
-          sum(rate(http_requests_total{service="payment-api"}[5m]))
-```
+## Keep one copy
 
-### Custom Alert
+Generate and core must read the same file. If the manifest in your repo says `tier: critical` and the copy in core's directory says `standard`, your alerts page and your deploy gate disagree about the same service. Point both at one directory, or deploy the manifests to core from the same commit you generated from.
 
-```yaml
-resources:
-  - kind: Alert
-    name: high-latency
-    spec:
-      expr: |
-        histogram_quantile(0.99,
-          sum by (le) (rate(http_request_duration_seconds_bucket{service="payment-api"}[5m]))
-        ) > 0.5
-      for: 5m
-      severity: warning
-      annotations:
-        summary: "High latency on payment-api"
-```
+## Sources
 
-## Environment Overrides
-
-Different settings per environment:
-
-```yaml
-# payment-api.yaml
-name: payment-api
-tier: critical
-type: api
-
-environments:
-  production:
-    resources:
-      - kind: SLO
-        name: availability
-        spec:
-          objective: 99.99
-
-  staging:
-    resources:
-      - kind: SLO
-        name: availability
-        spec:
-          objective: 99.9
-```
-
-## Validation
-
-Validate your spec before applying:
-
-```bash
-nthlayer validate payment-api.yaml
-```
-
-```
-✓ payment-api.yaml is valid
-  - 2 SLOs defined
-  - 2 dependencies (postgresql, redis)
-```
-
-## Examples
-
-See the [examples/services](https://github.com/rsionnach/nthlayer/tree/main/examples/services) directory for complete examples.
+- `nthlayer apply` output and file list: published nthlayer-generate 5.0.14, `nthlayer apply docs-site/examples/checkout-api.yaml`
+- nthlayer-generate: `src/nthlayer_generate/demo.py:461` (`apply` takes one `service_yaml`), `src/nthlayer_generate/orchestration/handlers.py:23-58` (SLOs written under `sloth/`), `:317` (Backstage handler)
+- nthlayer-core: `src/nthlayer_core/server.py:101-107` (catalogue from `NTHLAYER_MANIFESTS_DIR`, loaded once), `:1175-1179` (reload endpoint), `:1325-1328` (routes)
+- nthlayer-core: `src/nthlayer_core/catalogue.py:1-13` (workers read manifests from core), `:50-60` (`*.yaml`/`*.yml`), `:118-126` (a failing file is skipped)
+- nthlayer-common: `src/nthlayer_common/api_client.py:406-410` (`get_manifests`, `get_manifest`)
+- nthlayer-workers: `src/nthlayer_workers/measure/worker.py:236` (measure reads manifests from core), `src/nthlayer_workers/correlate/worker.py:546-565` (contracts from core), `src/nthlayer_workers/cli.py:217-227` (gate takes tier from core's manifest)

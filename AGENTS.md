@@ -59,8 +59,8 @@ find demo test scripts -maxdepth 2 -name '*.sh' -type f | xargs -n1 bash -n
 
 # Tests of the workspace tooling in scripts/ (ci.yml); no network
 uv run --no-project --with pytest --with pyyaml pytest -q test/test_r5_*.py
-# The R5 gate records as the reviewer's nthlayer.decision events (ci.yml)
-uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
+# The R5 gate records as the reviewer's decision and outcome events (ci.yml)
+uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
 bash test/test_eco_doctor.sh
 
 # Round 0 through cúramóir's record validator (r5-record-curamoir.yml);
@@ -98,6 +98,9 @@ commands are in the workflow that runs each and in
 - `test/test_error_budget_seam.py` (`error-budget-seam.yml`): needs
   `NTHLAYER_ECOSYSTEM_ROOT` pointing at the directory that holds the
   `opensrm` and `nthlayer-generate` checkouts.
+- `test/test_slo_kind_selection_seam.py` (`slo-kind-seam.yml`): needs
+  `NTHLAYER_ECOSYSTEM_ROOT` pointing at the directory that holds the
+  generate, workers, core and bench checkouts; reads their source only.
 - `test/test_otel_collector.py` (`otel-collector.yml`): needs Docker.
 - `test/test_demo_generate.sh` (`demo-generate.yml`): needs Docker and the
   `nthlayer-generate` and `nthlayer-common` checkouts; `demo.sh start`'s
@@ -105,6 +108,8 @@ commands are in the workflow that runs each and in
 - `test/test_jmy18_smoke.py` (`override-binding-smoke.yml`): needs the
   `nthlayer-core` and `nthlayer-override-adapter` checkouts.
 - `test/test_change_ingestion_seam.py` (`change-ingestion-seam.yml`): needs
+  the `nthlayer-core` and `nthlayer-workers` checkouts.
+- `test/test_component_state_seam.py` (`component-state-seam.yml`): needs
   the `nthlayer-core` and `nthlayer-workers` checkouts.
 - `test/integration-three-tier.sh`, `test/integration-thresholds.sh`,
   `test/e2e-test.sh` (`integration-three-tier.yml`): boot the three tiers

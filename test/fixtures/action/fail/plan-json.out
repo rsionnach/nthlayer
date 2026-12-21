@@ -1,0 +1,24 @@
+{
+  "checks": {
+    "configuration_error": {
+      "message": "Failed to load service: spec.owner is required in v2 manifests",
+      "status": "fail"
+    }
+  },
+  "command": "plan",
+  "metadata": {
+    "resources": {},
+    "service_yaml": "broken.yaml"
+  },
+  "service": "broken",
+  "summary": {
+    "errors": 1,
+    "passed": 0,
+    "status": "fail",
+    "total": 1,
+    "total_resources": 0,
+    "warnings": 0
+  },
+  "timestamp": "2026-12-21T09:17:11.081933+00:00",
+  "version": "1.0"
+}

@@ -10,19 +10,13 @@ repo_url: https://github.com/rsionnach/nthlayer
 
 theme:
   name: material
+  # Dark only, like the architecture hub and nthlayer.io (opensrm-wwfc.3).
   palette:
-    - scheme: slate
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-    - scheme: default
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
+    scheme: slate
+    primary: custom
+    accent: custom
+  # Fonts are self-hosted by stylesheets/nthlayer.css, from architecture/fonts.
+  font: false
   features:
     - navigation.instant
     - navigation.tracking
@@ -64,66 +58,67 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Live Demo: demo.md
-  - Getting Started:
+  - Get started:
     - Installation: getting-started/installation.md
-    - Quick Start: getting-started/quick-start.md
-    - Interactive Setup: commands/setup.md
-    - Your First Service: getting-started/first-service.md
-    - Adoption Path: getting-started/adoption-path.md
-    - OpenSRM Format: concepts/opensrm.md
-  - Generate:
-    - nthlayer apply: commands/apply.md
-    - nthlayer init: commands/init.md
-    - nthlayer migrate: commands/migrate.md
-    - SLO Generation: commands/generate-slo.md
-    - Alert Generation: commands/generate-alerts.md
-    - Dashboard Generation: commands/generate-dashboard.md
-    - Recording Rules: commands/generate-recording-rules.md
-    - Loki Alerts: commands/generate-loki-alerts.md
-    - Technology Templates: integrations/technologies.md
-  - Validate:
-    - Overview: validate/index.md
-    - Contract Verification: commands/verify.md
-    - Policy Validation: commands/validate-spec.md
-    - Metadata Validation: commands/validate-metadata.md
-    - PromQL Linting: validate/linting.md
-  - Protect:
-    - Overview: protect/index.md
-    - Deployment Gates: commands/check-deploy.md
-    - Drift Detection: commands/drift.md
-    - SLO Simulation: commands/simulate.md
-    - SLO Portfolio: commands/portfolio.md
-    - Reliability Scorecard: commands/scorecard.md
-    - Intelligent Alerts: commands/alerts.md
-    - Metric Recommendations: commands/recommend-metrics.md
-  - Dependencies:
-    - nthlayer deps: commands/deps.md
-    - Blast Radius: commands/blast-radius.md
-    - Ownership: commands/ownership.md
-    - Identity: commands/identity.md
-    - Validate SLO: commands/validate-slo.md
-  - Integrations:
-    - CI/CD Pipelines: integrations/cicd.md
-    - Prometheus: integrations/prometheus.md
-    - Mimir/Cortex: integrations/mimir.md
-    - Grafana: integrations/grafana.md
+    - Quick start: getting-started/quick-start.md
+    - Your first service: getting-started/first-service.md
+    - Adoption path: getting-started/adoption-path.md
+    - Run the stack locally: getting-started/run-locally.md
   - Concepts:
-    - Reliability Shift Left: concepts/shift-left.md
-    - Service Tiers: concepts/tiers.md
-    - Contracts & Assumptions: concepts/contracts.md
-    - Deployment Gates: concepts/deployment-gates.md
-    - Service Specs: concepts/service-specs.md
-    - SLOs & Error Budgets: concepts/slos.md
+    - The manifest (OpenSRM): concepts/opensrm.md
+    - Service specs: concepts/service-specs.md
+    - Verdicts: concepts/verdicts.md
+    - Outcomes and overrides: concepts/outcomes.md
+    - Judgment SLOs: concepts/judgment-slos.md
+    - SLOs and error budgets: concepts/slos.md
+    - Service tiers: concepts/tiers.md
+    - Contracts and assumptions: concepts/contracts.md
+    - Deployment gates: concepts/deployment-gates.md
+    - Reliability shift left: concepts/shift-left.md
+  - "Build time: generate":
+    - Interactive setup: commands/setup.md
+    - init: commands/init.md
+    - apply: commands/apply.md
+    - migrate: commands/migrate.md
+    - SLOs: commands/generate-slo.md
+    - Alerts: commands/generate-alerts.md
+    - Dashboards: commands/generate-dashboard.md
+    - Recording rules: commands/generate-recording-rules.md
+    - Loki alerts: commands/generate-loki-alerts.md
+    - Technology templates: integrations/technologies.md
+    - Validation:
+      - Overview: validate/index.md
+      - Policy validation: commands/validate-spec.md
+      - Metadata validation: commands/validate-metadata.md
+      - SLO validation: commands/validate-slo.md
+      - PromQL linting: validate/linting.md
+    - More commands:
+      - SLO simulation: commands/simulate.md
+      - Intelligent alerts: commands/alerts.md
+      - Metric recommendations: commands/recommend-metrics.md
+      - Ownership: commands/ownership.md
+      - Identity: commands/identity.md
+      - Environments: commands/environments.md
+      - SLO management: commands/slo.md
+      - Configuration: commands/config.md
+    - Integrations:
+      - CI/CD pipelines: integrations/cicd.md
+      - Prometheus: integrations/prometheus.md
+      - Mimir/Cortex: integrations/mimir.md
+      - Grafana: integrations/grafana.md
+  - Runtime:
+    - Overview: runtime/index.md
+    - Core: runtime/core.md
+    - Workers: runtime/workers.md
+    - Bench: runtime/bench.md
+    - Override adapter: runtime/override-adapter.md
+    - Deploy protection: protect/index.md
   - Reference:
-    - Commands Overview: commands/index.md
-    - Service YAML Schema: reference/service-yaml.md
-    - Technology Templates: integrations/technologies.md
-    - CLI Reference: reference/cli.md
-    - Environment Management: commands/environments.md
-    - SLO Management: commands/slo.md
-    - Configuration: commands/config.md
-    - Architecture: architecture.md
+    - generate CLI: reference/cli.md
+    - Commands overview: commands/index.md
+    - Manifest fields: reference/service-yaml.md
+    - Environment variables: reference/env-vars.md
+  - Architecture: https://rsionnach.github.io/nthlayer/architecture/
 
 extra:
   social:
@@ -133,7 +128,7 @@ extra:
       link: https://pypi.org/project/nthlayer/
 
 extra_css:
-  - stylesheets/nord.css
+  - stylesheets/nthlayer.css
 
 extra_javascript:
   - javascripts/mermaid-config.js

@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://nthlayer.io">
-    <img src="presentations/public/nthlayer_dark_banner.png" alt="NthLayer" width="400">
+    <img src="docs/assets/nthlayer_dark_banner.png" alt="NthLayer" width="400">
   </a>
 </div>
 
@@ -89,12 +89,12 @@ nthlayer init
 nthlayer apply service.yaml
 ```
 
-In CI, use this repo's GitHub Action:
+In CI, use this repo's GitHub Action, pinned to a commit (it installs a pinned nthlayer-generate release and fails on any result it cannot read):
 
 ```yaml
-- uses: rsionnach/nthlayer@v1
+- uses: rsionnach/nthlayer@<commit sha>
   with:
-    command: apply
+    command: plan
     service: service.yaml
 ```
 
@@ -123,7 +123,7 @@ All open source. Each repo keeps its own changelog, and an integration test acro
 | [`nthlayer-core`][core] | **Tier 1.** Verdict store, case management and the HTTP API. | Implemented, running in evaluation deployments |
 | [`nthlayer-workers`][workers] | **Tier 2.** Five runtime modules: `observe` and `measure` assess SLOs and judgment SLOs against Prometheus, `correlate` groups related events into situations, `respond` proposes actions for a human to approve and run, and `learn` resolves outcomes and proposes manifest changes for human review. | Implemented. `respond` proposes only: execution, notifications and escalation are not wired yet. |
 | [`nthlayer-bench`][bench] | **Tier 3.** Terminal UI for the moments that need a human. | Usable against a running core |
-| [`nthlayer-override-adapter`][adapter] | Ingests human overrides from Slack, Jira, a review UI or any webhook, and binds each one to its verdict by decision ID. | Early. HTTP, batch and webhook ingestion work. |
+| [`nthlayer-override-adapter`][adapter] | Ingests human overrides over HTTP (single, batch, or any tool's webhook through a configured field mapping, so a Slack or Jira automation can send them) and binds each one to its verdict by decision ID. | Early. HTTP, batch and webhook ingestion work. |
 
 ## What's in this repo
 

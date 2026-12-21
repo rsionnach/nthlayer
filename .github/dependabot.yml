@@ -48,3 +48,8 @@ updates:
         update-types:
           - "patch"
           - "minor"
+      ci-actions-major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"

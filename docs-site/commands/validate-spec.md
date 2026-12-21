@@ -1,187 +1,80 @@
 # nthlayer validate-spec
 
-Validate service specifications against organizational policies using OPA/Rego.
+!!! warning "Legacy format only: it does not check srm/v2 manifests"
+    In nthlayer-generate 5.0.14, `validate-spec` understands only the legacy flat format (top-level `service:` and `resources:`). Given an srm/v2 manifest it fails with `service section is required`; given a directory of srm/v2 manifests it finds no files, checks nothing and exits `0`. Filed as opensrm-0rnn. For srm/v2, use `nthlayer validate` instead (see [Validation overview](../validate/index.md)).
 
-## Synopsis
+`nthlayer validate-spec` (from nthlayer-generate) evaluates a service file, or every matching file in a directory, against policies. If the `conftest` binary is on `PATH` and the policy directory exists, it runs `conftest test <file> --policy <dir> --output json --all-namespaces` with your Rego. Otherwise it falls back to checks written in Python, which read the legacy shape.
 
-```bash
-nthlayer validate-spec <file-or-directory> [options]
+## Usage
+
+```
+usage: nthlayer validate-spec [-h] [--policy-dir POLICY_DIR] [--verbose]
+                              file_path
+
+positional arguments:
+  file_path             Path to service.yaml file or directory
+
+options:
+  -h, --help            show this help message and exit
+  --policy-dir POLICY_DIR
+                        Custom policy directory (default: policies/)
+  --verbose, -v         Show detailed output
 ```
 
-## Description
-
-The `validate-spec` command checks service YAML files against policy rules. This catches configuration issues before they cause problems:
-
-- Missing required fields
-- Invalid tier or type values
-- Critical services without proper SLOs
-- Aggressive SLO targets that may be unrealistic
-
-## Options
-
-| Option | Description |
-|--------|-------------|
-| `--policy-dir PATH` | Custom policy directory (default: `policies/`) |
-| `--verbose, -v` | Show detailed policy evaluation |
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | All checks passed |
-| `1` | Warnings found (non-blocking) |
-| `2` | Errors found (blocking) |
+Without `--policy-dir` it looks for a `policies/` directory relative to the current directory. The installed package ships no policies (opensrm-ekx5): the three Rego files (`service.rego`, `slo.rego`, `dependencies.rego`) are in the nthlayer-generate source repository only, and they too read `input.service` and `input.resources`.
 
 ## Examples
 
-### Validate a Single File
+A single srm/v2 manifest, with no conftest installed:
 
 ```bash
-nthlayer validate-spec services/payment-api.yaml
+nthlayer validate-spec examples/refund-approver.yaml
 ```
 
-Output:
 ```
-╭──────────────────────────────────────────────────────────────╮
-│  Policy Validation: payment-api                              │
-╰──────────────────────────────────────────────────────────────╯
+Validator: native (install conftest for full OPA support)
 
-  ✓ Required fields present
-  ✓ Tier value valid (critical)
-  ✓ Type value valid (api)
-  ✓ SLO objectives within range
-  ✓ Critical tier requirements met
+Files to validate: 1
 
-  Result: PASSED (0 errors, 0 warnings)
+✗ refund-approver.yaml
+  ✗  (service.required) service section is required
+  ✗  (resources.required) resources section is required
+
+✗ 2 errors, 0 warnings
 ```
 
-### Validate All Services
+Exit code `2`. A directory holding `checkout-api.yaml` and `refund-approver.yaml`:
 
 ```bash
-nthlayer validate-spec services/
+nthlayer validate-spec examples/
 ```
 
-### With Verbose Output
+```
+Validator: native (install conftest for full OPA support)
 
-```bash
-nthlayer validate-spec services/api.yaml --verbose
+⚠ No service spec files found
 ```
 
-Output:
-```
-Evaluating policies from: policies/
+Exit code `0`. In directory mode it keeps only files whose text contains both `service:` and `resources:`, so srm/v2 files are skipped without a message.
 
-Policy: service.rego
-  ✓ deny_missing_name: PASSED
-  ✓ deny_missing_team: PASSED
-  ✓ deny_invalid_tier: PASSED
-  ✓ deny_invalid_type: PASSED
-  ✓ deny_critical_without_slo: PASSED
+## Exit codes
 
-Policy: slo.rego
-  ✓ deny_invalid_objective: PASSED
-  ⚠ warn_aggressive_objective: 99.99% may be unrealistic
+| Code | When |
+|---|---|
+| 0 | No errors or warnings, or no files matched |
+| 1 | Warnings only |
+| 2 | At least one error, or the path does not exist |
 
-Policy: dependencies.rego
-  ✓ deny_missing_criticality: PASSED
-```
+## Limits
 
-## Built-in Policies
+- Legacy format only, and a v2 directory passes vacuously (opensrm-0rnn).
+- No policies in the installed package; pass `--policy-dir` or keep a `policies/` directory in the working directory.
+- With conftest and your own v2-aware Rego, a single file is evaluated as given, but directory mode still filters out v2 files.
 
-NthLayer includes default policies in `policies/`:
+## Sources
 
-### service.rego
-
-| Rule | Severity | Description |
-|------|----------|-------------|
-| `deny_missing_name` | Error | Service must have a name |
-| `deny_missing_team` | Error | Service must have a team |
-| `deny_invalid_tier` | Error | Tier must be critical/standard/low |
-| `deny_invalid_type` | Error | Type must be api/worker/stream/web/batch/ml |
-| `deny_critical_without_slo` | Error | Critical tier requires SLO |
-
-### slo.rego
-
-| Rule | Severity | Description |
-|------|----------|-------------|
-| `deny_invalid_objective` | Error | Objective must be 0-100 |
-| `warn_aggressive_objective` | Warning | Objectives >99.99% flagged |
-| `warn_critical_low_availability` | Warning | Critical tier <99.9% flagged |
-
-### dependencies.rego
-
-| Rule | Severity | Description |
-|------|----------|-------------|
-| `warn_missing_criticality` | Warning | Dependencies should have criticality |
-| `deny_invalid_database_type` | Error | Database type must be known |
-
-## Custom Policies
-
-Add custom Rego policies to your `policies/` directory:
-
-```rego
-# policies/custom.rego
-package nthlayer.custom
-
-# Deny services without runbook
-deny_missing_runbook[msg] {
-    input.service.tier == "critical"
-    not input.service.runbook_url
-    msg := "Critical services must have a runbook_url"
-}
-
-# Warn about missing description
-warn_missing_description[msg] {
-    not input.service.description
-    msg := "Service should have a description"
-}
-```
-
-## Using conftest
-
-If [conftest](https://www.conftest.dev/) is installed, `validate-spec` uses it for evaluation. Otherwise, it falls back to a native Python implementation.
-
-### Install conftest
-
-```bash
-# macOS
-brew install conftest
-
-# Linux
-curl -sL https://github.com/open-policy-agent/conftest/releases/latest/download/conftest_Linux_x86_64.tar.gz | tar xz
-sudo mv conftest /usr/local/bin/
-```
-
-### Benefits of conftest
-
-- Full OPA/Rego support
-- Faster evaluation
-- Additional output formats (`--output json`)
-
-## CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-- name: Validate Service Specs
-  run: nthlayer validate-spec services/
-```
-
-### Pre-commit Hook
-
-```yaml
-repos:
-  - repo: local
-    hooks:
-      - id: validate-specs
-        name: Validate Service Specs
-        entry: nthlayer validate-spec
-        language: system
-        files: services/.*\.yaml$
-```
-
-## See Also
-
-- [Validation Overview](../validate/index.md)
-- [Contract Verification](./verify.md)
-- [conftest Documentation](https://www.conftest.dev/)
+- nthlayer-generate 5.0.14: `nthlayer validate-spec --help`; run on `docs-site/examples/refund-approver.yaml`, `checkout-api.yaml` (`-v`) and a directory of both, with no conftest on `PATH`
+- nthlayer-generate: `src/nthlayer_generate/cli/validate_spec.py:52-66` (directory filter, `No service spec files found` returns 0), `:88-96` (exit codes), `:128-145` (flags)
+- nthlayer-generate: `src/nthlayer_generate/validation/conftest.py:63-74` (policy directory search), `:100-103` (conftest or native), `:110-119` (conftest command), `:208-300` (native checks: `service.required`, `resources.required`)
+- nthlayer-generate: `policies/service.rego:13-16` (`input.service` required); the installed 5.0.14 wheel has no `.rego` files
+- opensrm beads: opensrm-0rnn

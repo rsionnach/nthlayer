@@ -1,204 +1,98 @@
 # nthlayer identity
 
-Service identity resolution and management for consistent naming across systems.
+!!! warning "Demo data only, apart from `normalize`"
+    In nthlayer-generate 5.0.14, `nthlayer identity` has no data source. Outside `--demo`, `resolve` and `list` start from an empty registry, so they find nothing, and `add-mapping` lasts only for the one command. The only subcommand that does real work on your input is `normalize`.
 
-Services often have different names across systems (Kubernetes, Prometheus, Backstage, etc.). This command helps resolve and normalize service identities.
+`nthlayer identity` (from nthlayer-generate) is meant to map the different names a service has across tools (`payment-svc`, `payment-api-prod`, a Kubernetes deployment, a Backstage component) to one canonical name. It does not read manifests.
 
 ## Usage
 
-```bash
-nthlayer identity <subcommand> [options]
+```
+usage: nthlayer identity [-h] {resolve,list,normalize,add-mapping} ...
+
+    resolve             Resolve a service name to canonical identity
+    list                List all known service identities
+    normalize           Show how a service name gets normalized
+    add-mapping         Add explicit identity mapping
 ```
 
-## Subcommands
+| Subcommand | Arguments and flags |
+|---|---|
+| `resolve` | `name`, `--provider PROVIDER`, `--format {table,json}`, `--demo` |
+| `list` | `--filter FILTER_PATTERN` (glob, e.g. `'payment*'`), `--format {table,json}`, `--demo` |
+| `normalize` | `name`, `--verbose`/`-v`, `--format {table,json}` |
+| `add-mapping` | `raw_name canonical_name`, `--provider PROVIDER`, `--format {table,json}` |
 
-### resolve
-
-Resolve a service name to its canonical identity.
-
-```bash
-nthlayer identity resolve <service-name>
-```
-
-### list
-
-List all known service identities.
-
-```bash
-nthlayer identity list
-```
-
-### normalize
-
-Show how a service name gets normalized.
+## normalize
 
 ```bash
-nthlayer identity normalize <service-name>
+nthlayer identity normalize checkout-api-prod -v
 ```
 
-### add-mapping
+```
+Step 1: Remove environment suffixes
+  checkout-api-prod -> checkout-api
 
-Add an explicit identity mapping.
+Step 2: Remove common type suffixes
+  checkout-api -> checkout
+
+Result: checkout
+```
+
+The name is lowercased, then these rules apply in order: remove an environment suffix (`prod`, `production`, `staging`, `stage`, `dev`, `development`, `qa`, `uat`, `test`), a version suffix (`-v2`), a Java package prefix (`com.acme.`), a type suffix (`service`, `svc`, `api`, `srv`, `app`) and a type prefix. Dots and underscores become hyphens. So `payment-service-prod` normalizes to `payment`.
+
+## resolve, list, add-mapping without `--demo`
 
 ```bash
-nthlayer identity add-mapping <alias> <canonical-name>
+nthlayer identity resolve checkout-api
 ```
 
-## Examples
+```
+No identity match found
 
-### Resolve Service Identity
+Normalized form: checkout
+```
+
+Exit code `1`. `nthlayer identity list` prints `No identities registered`. `nthlayer identity add-mapping checkout checkout-api` prints `Added mapping: checkout -> checkout-api` and `Note: Mapping is in-memory only for this session`; the next command does not see it.
+
+## With `--demo`
+
+`--demo` loads four sample services (`payment-api`, `search-api`, `notification`, `user-service`):
 
 ```bash
-nthlayer identity resolve checkout-svc
+nthlayer identity resolve payment-svc --demo
 ```
 
-Output:
 ```
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ Identity Resolution: checkout-svc                                             │
-╰──────────────────────────────────────────────────────────────────────────────╯
+Match Type: normalized
+Confidence: 85%
 
-Canonical Name: checkout-service
+Canonical: payment-api
+Source: declared
 
-Known Aliases:
-  • checkout-svc (kubernetes deployment)
-  • checkout_service (prometheus metrics)
-  • CheckoutService (backstage)
-
-Resolution Path:
-  Input: checkout-svc
-  Normalized: checkout-svc
-  Matched: checkout-service (similarity: 0.92)
-  Canonical: checkout-service
+Aliases:
+  - pay-svc
+  ...
+External IDs:
+  backstage: component:default/payment-api
+  ...
 ```
 
-### List All Identities
+## Exit codes
 
-```bash
-nthlayer identity list
-```
+| Subcommand | 0 | 1 | 2 |
+|---|---|---|---|
+| `resolve` | Match found | No match | |
+| `list`, `normalize`, `add-mapping` | Always | | |
+| no subcommand | | | Yes |
 
-Output:
-```
-Known Service Identities:
-┌─────────────────────┬────────────────────────────────────────────────────────┐
-│ Canonical Name      │ Aliases                                                │
-├─────────────────────┼────────────────────────────────────────────────────────┤
-│ checkout-service    │ checkout-svc, checkout_service, CheckoutService        │
-│ payment-api         │ payment-service, payments-api, PaymentAPI              │
-│ user-service        │ user-svc, users, UserService                           │
-│ order-service       │ orders, order-api, OrderService                        │
-└─────────────────────┴────────────────────────────────────────────────────────┘
-```
+## Limits
 
-### Show Normalization
+- No data source: the resolver is empty outside `--demo`, and nothing reads a mappings file.
+- `add-mapping` is not saved.
 
-```bash
-nthlayer identity normalize "Payment-API_v2"
-```
+## Sources
 
-Output:
-```
-Normalization Steps:
-  1. Input:      "Payment-API_v2"
-  2. Lowercase:  "payment-api_v2"
-  3. Normalize:  "payment-api-v2"
-  4. Strip:      "payment-api"
-  5. Canonical:  "payment-api"
-```
-
-### Add Custom Mapping
-
-```bash
-nthlayer identity add-mapping "legacy-checkout" "checkout-service"
-```
-
-Output:
-```
-Added mapping: legacy-checkout → checkout-service
-```
-
-## Normalization Rules
-
-Service names are normalized using these rules:
-
-| Rule | Example |
-|------|---------|
-| Lowercase | `PaymentAPI` → `paymentapi` |
-| Replace underscores | `payment_api` → `payment-api` |
-| Strip version suffixes | `service-v2` → `service` |
-| Strip environment suffixes | `service-prod` → `service` |
-| Strip common suffixes | `payment-service` → `payment` (optional) |
-
-## Identity Sources
-
-Identities are discovered from:
-
-1. **service.yaml** - Explicit `service.name` declaration
-2. **Backstage** - Catalog entity names
-3. **Kubernetes** - Deployment/Service names
-4. **Prometheus** - Metric label values
-
-## Configuration
-
-### Custom Mappings File
-
-Create `.nthlayer/identity-mappings.yaml`:
-
-```yaml
-mappings:
-  # Explicit aliases
-  legacy-checkout: checkout-service
-  old-payment-system: payment-api
-
-  # Regex patterns
-  patterns:
-    - match: "^(.+)-prod$"
-      canonical: "$1"
-    - match: "^(.+)_service$"
-      canonical: "$1-service"
-```
-
-### Environment-Specific Names
-
-```yaml
-# service.yaml
-service:
-  name: checkout-service
-  identity:
-    kubernetes: checkout-svc
-    prometheus: checkout_service
-    backstage: CheckoutService
-```
-
-## Use Cases
-
-### Cross-System Correlation
-
-```bash
-# Find all references to a service across systems
-canonical=$(nthlayer identity resolve "$ALERT_SERVICE" | grep "Canonical" | awk '{print $3}')
-echo "Looking for $canonical in all systems..."
-```
-
-### Metric Queries
-
-```bash
-# Get the Prometheus-style name for queries
-prom_name=$(nthlayer identity normalize "$SERVICE" --style prometheus)
-curl "$PROMETHEUS_URL/api/v1/query?query=up{service=\"$prom_name\"}"
-```
-
-### Service Discovery
-
-```bash
-# Resolve service name from Kubernetes event
-k8s_name=$(kubectl get events -o json | jq -r '.items[0].involvedObject.name')
-canonical=$(nthlayer identity resolve "$k8s_name")
-```
-
-## See Also
-
-- [nthlayer ownership](./ownership.md) - Find service owners
-- [nthlayer deps](./deps.md) - View service dependencies
-- [Service YAML Schema](../reference/service-yaml.md)
+- nthlayer-generate 5.0.14: `nthlayer identity --help` and `--help` for each subcommand; `resolve checkout-api`, `list`, `normalize checkout-api-prod -v`, `normalize payment-service-prod`, `add-mapping checkout checkout-api`, `resolve payment-svc --demo`, `list --demo`
+- nthlayer-generate: `src/nthlayer_generate/cli/identity.py:150-189` (resolve: empty `IdentityResolver()` outside demo, exit codes), `:244-280` (list), `:325-365` (normalize), `:396-446` (add-mapping, in-memory only), `:452-551` (flags), `:554-586` (dispatch, no subcommand returns 2)
+- nthlayer-common: `src/nthlayer_common/identity/normalizer.py:24-50` (rules), `:53-93` (lowercase, separators)

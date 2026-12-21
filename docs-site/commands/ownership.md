@@ -1,190 +1,133 @@
 # nthlayer ownership
 
-Resolve service ownership from multiple sources with confidence-based attribution.
+`nthlayer ownership` (from nthlayer-generate) shows who owns a service: the team declared in the manifest, plus any other ownership signals it can find, each with a confidence, and the owner it settles on.
 
-This command queries Backstage, CODEOWNERS, and Kubernetes labels to determine who owns a service.
+In practice, in 5.0.14, the only sources that return anything are the manifest and a CODEOWNERS file. The Backstage, PagerDuty and Kubernetes providers fail to load and are dropped without a message (see [limits](#limits)). And because an srm/v2 manifest must declare `spec.owner.group`, the declared team (confidence 1.0) always wins.
 
 ## Usage
 
-```bash
-nthlayer ownership <service.yaml> [options]
+```
+usage: nthlayer ownership [-h] [--env ENVIRONMENT] [--format {table,json}]
+                          [--backstage-url BACKSTAGE_URL]
+                          [--pagerduty-token PAGERDUTY_TOKEN]
+                          [--k8s-namespace K8S_NAMESPACE]
+                          [--codeowners-root CODEOWNERS_ROOT] [--demo]
+                          service_file
+
+positional arguments:
+  service_file          Path to service YAML file
+
+options:
+  -h, --help            show this help message and exit
+  --env, --environment ENVIRONMENT
+                        Environment name (dev, staging, prod)
+  --format, -f {table,json}
+                        Output format (default: table)
+  --backstage-url BACKSTAGE_URL
+                        Backstage catalog URL (or set NTHLAYER_BACKSTAGE_URL)
+  --pagerduty-token PAGERDUTY_TOKEN
+                        PagerDuty API token (or set PAGERDUTY_API_KEY)
+  --k8s-namespace, --namespace K8S_NAMESPACE
+                        Kubernetes namespace to search
+  --codeowners-root CODEOWNERS_ROOT
+                        Root directory for CODEOWNERS file (default: current
+                        dir)
+  --demo                Show demo output with sample data
 ```
 
-## Options
+Other environment variables: `NTHLAYER_BACKSTAGE_TOKEN`, `NTHLAYER_K8S_NAMESPACE`. CODEOWNERS is looked for at `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS` and `docs/CODEOWNERS` under `--codeowners-root`. `--demo` ignores the file and prints a made-up `payment-api` with all five sources.
 
-| Option | Description |
-|--------|-------------|
-| `--env ENVIRONMENT` | Environment name (dev, staging, prod) |
-| `--format {table,json}` | Output format (default: table) |
-| `--backstage-url URL` | Backstage catalog URL |
-| `--k8s-namespace NAMESPACE` | Kubernetes namespace to search |
-| `--codeowners-root PATH` | Root directory for CODEOWNERS file |
-| `--demo` | Show demo output with sample data |
+## How the owner is chosen
 
-## Environment Variables
+The declared owner comes from the manifest: for srm/v2, the name part of `spec.owner.group` (`group:default/sre-checkout` gives `sre-checkout`). See [AUTHORING.md](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md) for the `owner` block. Each source has a default confidence, and the signal with the highest confidence becomes the owner:
 
-| Variable | Description |
-|----------|-------------|
-| `NTHLAYER_BACKSTAGE_URL` | Default Backstage catalog URL |
-| `KUBECONFIG` | Kubernetes configuration file |
+| Source | Confidence |
+|---|---|
+| declared (manifest) | 1.00 |
+| pagerduty | 0.95 |
+| backstage | 0.90 |
+| codeowners | 0.85 |
+| kubernetes | 0.75 |
+
+If no source supplies a Slack channel, it is inferred as `#team-<owner>`.
 
 ## Examples
 
-### Basic Ownership Resolution
+`examples/checkout-api.yaml`, with a `.github/CODEOWNERS` holding `* @acme/checkout`, and a Backstage URL and PagerDuty token that are both ignored:
 
 ```bash
-nthlayer ownership checkout-service.yaml
+nthlayer ownership examples/checkout-api.yaml --codeowners-root . \
+  --backstage-url http://127.0.0.1:9 --pagerduty-token x
 ```
 
-Output:
 ```
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ Ownership: checkout-service                                                   │
-╰──────────────────────────────────────────────────────────────────────────────╯
+┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
+┃ Source     ┃ Owner          ┃ Confidence ┃ Details             ┃
+┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━┩
+│ declared   │ sre-checkout   │ ██████████ │ service.yaml (team) │
+│ codeowners │ @acme/checkout │ ████████░░ │ .github/CODEOWNERS  │
+└────────────┴────────────────┴────────────┴─────────────────────┘
 
-Primary Owner:
-  Team:        payments-team
-  Confidence:  0.95 (high)
-  Source:      backstage
+Resolved: sre-checkout (declared, confidence: 100%)
 
-Ownership Sources:
-┌─────────────────┬─────────────────┬────────────┬─────────────────────────────┐
-│ Source          │ Owner           │ Confidence │ Details                     │
-├─────────────────┼─────────────────┼────────────┼─────────────────────────────┤
-│ Backstage       │ payments-team   │ 0.95       │ spec.owner in catalog       │
-│ CODEOWNERS      │ @acme/payments  │ 0.85       │ /services/checkout/**       │
-│ Kubernetes      │ team=payments   │ 0.80       │ Label on deployment         │
-│ service.yaml    │ payments-team   │ 1.00       │ service.team field          │
-└─────────────────┴─────────────────┴────────────┴─────────────────────────────┘
-
-On-Call Contact:
-  Name:     Jane Smith
-  Email:    jane.smith@company.com
-  Slack:    @jsmith
-  Schedule: payments-team-primary
-
-Escalation Path:
-  1. payments-team-primary (0-15 min)
-  2. payments-team-secondary (15-30 min)
-  3. payments-team-manager (30+ min)
+Contact:
+  Slack: #team-sre-checkout
 ```
 
-### JSON Output
+JSON, without CODEOWNERS:
 
 ```bash
-nthlayer ownership service.yaml --format json
+nthlayer ownership examples/checkout-api.yaml --format json
 ```
 
 ```json
 {
-  "service": "checkout-service",
-  "primary_owner": {
-    "team": "payments-team",
-    "confidence": 0.95,
-    "source": "backstage"
-  },
-  "sources": [
+  "service": "checkout-api",
+  "owner": "sre-checkout",
+  "owner_type": "team",
+  "confidence": 1.0,
+  "source": "declared",
+  "signals": [
     {
-      "source": "backstage",
-      "owner": "payments-team",
-      "confidence": 0.95
+      "source": "declared",
+      "owner": "sre-checkout",
+      "confidence": 1.0,
+      "owner_type": "team",
+      "metadata": {
+        "field": "team"
+      }
     }
   ],
-  "on_call": {
-    "name": "Jane Smith",
-    "email": "jane.smith@company.com"
+  "contact": {
+    "slack_channel": "#team-sre-checkout",
+    "email": null,
+    "pagerduty_escalation": null,
+    "opsgenie_team": null
   }
 }
 ```
 
-### Demo Mode
+So `jq -r .owner` gives the owner and `jq -r .contact.slack_channel` the channel.
 
-```bash
-nthlayer ownership service.yaml --demo
-```
+## Exit codes
 
-## Ownership Sources
+| Code | When |
+|---|---|
+| 0 | An owner was resolved |
+| 1 | Signals found but no owner resolved |
+| 2 | The manifest does not load, resolution failed, or no signals at all |
 
-### Backstage Catalog (0.95 confidence)
+## Limits
 
-Reads `spec.owner` from Backstage catalog entities:
+- **Backstage, PagerDuty and Kubernetes return nothing.** Their providers import modules that are not in any installed package (`nthlayer.dependencies.providers.backstage`, `nthlayer.providers.pagerduty`, `nthlayer.dependencies.providers.kubernetes`, left over from the pre-split `nthlayer` package). The import fails when the provider is queried, and the resolver discards provider exceptions, so passing `--backstage-url` or `--pagerduty-token` changes nothing and prints no warning (opensrm-tyid).
+- The details column says `service.yaml (team)` for the declared signal whatever the file is called.
+- `--env` has no effect on an srm/v2 manifest.
 
-```yaml
-# catalog-info.yaml
-apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata:
-  name: checkout-service
-spec:
-  owner: payments-team
-```
+## Sources
 
-### CODEOWNERS (0.85 confidence)
-
-Parses GitHub/GitLab CODEOWNERS file:
-
-```
-# CODEOWNERS
-/services/checkout/** @acme/payments
-```
-
-### Kubernetes Labels (0.80 confidence)
-
-Reads labels from Kubernetes resources:
-
-```yaml
-metadata:
-  labels:
-    team: payments
-    owner: payments-team
-```
-
-### service.yaml (1.00 confidence)
-
-Explicit declaration in the service file:
-
-```yaml
-service:
-  name: checkout-service
-  team: payments-team
-```
-
-## Confidence Resolution
-
-When multiple sources provide ownership information:
-
-1. **Unanimous** - All sources agree: highest confidence
-2. **Majority** - Most sources agree: weighted average
-3. **Conflict** - Sources disagree: lowest confidence, requires resolution
-
-## Use Cases
-
-### Incident Response
-
-```bash
-# Find who to page during an incident
-nthlayer ownership failing-service.yaml --format json | jq '.on_call'
-```
-
-### Dependency Notification
-
-```bash
-# Notify owners of affected services before deployment
-for dep in $(nthlayer blast-radius service.yaml --format json | jq -r '.affected_services[].name'); do
-  owner=$(nthlayer ownership $dep.yaml --format json | jq -r '.primary_owner.team')
-  echo "Notifying $owner about $dep"
-done
-```
-
-### Ownership Audit
-
-```bash
-# Find services with unclear ownership
-nthlayer ownership service.yaml --format json | jq 'select(.primary_owner.confidence < 0.8)'
-```
-
-## See Also
-
-- [nthlayer deps](./deps.md) - View service dependencies
-- [nthlayer blast-radius](./blast-radius.md) - Calculate deployment impact
-- [nthlayer identity](./identity.md) - Service identity resolution
+- nthlayer-generate 5.0.14: `nthlayer ownership --help`; runs on `docs-site/examples/checkout-api.yaml` (table, JSON, with CODEOWNERS and dummy Backstage and PagerDuty settings) and `--demo`
+- nthlayer-generate: `src/nthlayer_generate/cli/ownership.py:69-84` (load, declared team), `:89-137` (providers, env vars), `:139-163` (resolve, exit codes), `:197-198` (`service.yaml (team)`), `:243-252` (demo), `:255-298` (flags)
+- nthlayer-generate: `src/nthlayer_generate/identity/ownership_providers/codeowners.py:19-24` (CODEOWNERS paths)
+- nthlayer-common: `src/nthlayer_common/identity/ownership.py:35-46` (default confidences), `:87-102` (`to_dict`), `:170-205` (providers queried, exceptions ignored, highest confidence wins), `:224-225` (inferred Slack channel)
+- nthlayer-common: `src/nthlayer_common/identity/ownership_providers/backstage.py:54`, `pagerduty.py:53`, `kubernetes.py:66` (imports of modules that do not exist; `ModuleNotFoundError` confirmed in the nthlayer-generate 5.0.14 environment, nthlayer-common 5.25.0)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:201-207`, `:409-431` (team from `spec.owner.group`); `src/nthlayer_common/manifest/parser/loader.py:139-145` (`environment` legacy only)

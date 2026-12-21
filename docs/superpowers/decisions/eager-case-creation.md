@@ -89,6 +89,31 @@ unwind is mechanical:
    `respond/coordinator.py`.
 3. Update integration test assertions to wait-triage-first, wait-case-after.
 
+## Addendum 2026-12-16: late creation for a snapshot with no anchor
+
+**Decided:** 2026-12-16 (Rob), recorded 2026-12-21 under epic opensrm-b845
+(Night Shift design, `docs/superpowers/specs/2026-12-16-night-shift-design.md`,
+"Prerequisite", option 1). Bead: opensrm-czlx.
+
+The eager rule above stands for every incident whose snapshot has
+`parent_ids`. What changes is the no-op path under "What's routed to
+no-ops": an incident opened from an infrastructure SLO breach has a snapshot
+with no `parent_ids` (correlate sets them from QUALITY_SCORE events only),
+so it never gets a case and never reaches the Bench. That is no longer
+acceptable: infrastructure incidents must appear in the Bench.
+
+For such an incident respond creates the case late, anchored on the triage
+verdict once triage has produced one. The Bench's lineage walk
+(`GET /verdicts/{id}/ancestors`) must resolve from that anchor; the builder
+confirms it does for an infrastructure breach and tests it.
+
+The rejection of lazy creation above still applies to the eager path, and its
+second reason applies here too: a triage failure must not leave the incident
+without a case. The builder settles the anchor for that path (the first
+verdict respond writes for the incident is the candidate) and tests it.
+Still rejected: anchoring on the snapshot itself, which is an assessment, so
+the lineage walk would 404.
+
 ## Cross-references
 
 Inline code comments that reference this decision (grep target:

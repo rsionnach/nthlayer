@@ -1,0 +1,10 @@
+╭───────────────────────────────╮
+│  Validate Service Definition  │
+╰───────────────────────────────╯
+
+
+✗ Invalid service definition
+
+Errors:
+  • spec.owner is required in v2 manifests
+

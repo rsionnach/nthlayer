@@ -1019,6 +1019,16 @@ DEMO_RULES = TEST_DIR / "rules" / "demo-alerts.yml"
 ACCURACY_DASHBOARD = TEST_DIR / "grafana" / "dashboards" / "nthlayer-verdict-accuracy.json"
 
 
+def _compose_prometheus_flags():
+    """The demo Prometheus's feature flags, read from docker-compose.yml, so
+    this test's Prometheus evaluates queries as the demo's does."""
+    command = yaml.safe_load(COMPOSE.read_text())["services"]["prometheus"]["command"]
+    return [arg for arg in command if arg.startswith("--enable-feature=")]
+
+
+PROMETHEUS_FLAGS = _compose_prometheus_flags()
+
+
 def pinned_prometheus():
     image = yaml.safe_load(COMPOSE.read_text())["services"]["prometheus"]["image"]
     tag = image.rpartition(":")[2]
@@ -1040,7 +1050,7 @@ def prometheus(collector, fake_gate, tmp_path_factory):
         "run", "-d", "--rm", "--network", collector["network"],
         "-v", f"{cfg}:/etc/prometheus/prometheus.yml:ro", "-p", "127.0.0.1::9090",
         image, "--config.file=/etc/prometheus/prometheus.yml",
-        "--storage.tsdb.path=/prometheus",
+        "--storage.tsdb.path=/prometheus", *PROMETHEUS_FLAGS,
         check=False,
     )
     if run.returncode != 0:
@@ -1159,3 +1169,78 @@ def test_verdict_accuracy_reversal_panel_shows_zero_before_any_reversal(promethe
     mine = _fake_series(prometheus, no_reversals)
     assert len(mine) == 1, mine
     assert float(mine[0]["value"][1]) == 0.0, mine
+
+
+# ---------------------------------------------------------------------------
+# The R5 reviewer's outcomes through the collector (opensrm-qfdv)
+# ---------------------------------------------------------------------------
+#
+# Ruling condition 5: after a replay, A1's outcomes ratio over the SLO's
+# window returns the emitted counts. The outcomes are test/reviewer_adapter.py's
+# own, from synthetic gate records (test_reviewer_adapter.py's fixtures) with
+# three of ten gates marked as escapes, sent as one burst, as a replay is.
+# The ratio is nthlayer-common's judgment_ratio_query, the one measure
+# evaluates for demo/specs/r5-gate.yaml, read from the published package.
+
+R5_SERVICE = "r5-gate"
+R5_SPEC = TEST_DIR.parent / "demo" / "specs" / "r5-gate.yaml"
+
+
+def _r5_gate_window():
+    """The outcomes SLO's measurement window, read from the manifest."""
+    (item,) = yaml.safe_load(R5_SPEC.read_text())["spec"]["judgment_slo"]
+    return item["measurement"]["window"]
+
+
+def _contract_ratio_query(window):
+    run = subprocess.run(
+        ["uv", "run", "--isolated", "--no-project", "--python", sys.executable,
+         "--with", NTHLAYER_COMMON, "python", "-c",
+         "import sys\n"
+         "from nthlayer_common.manifest.judgment_series import judgment_ratio_query\n"
+         "print(judgment_ratio_query('outcomes', sys.argv[1], sys.argv[2]))",
+         R5_SERVICE, window],
+        capture_output=True, text=True, timeout=300,
+    )
+    assert run.returncode == 0, run.stderr
+    return run.stdout.strip()
+
+
+def _replayed_outcomes(tmp_path, monkeypatch):
+    """The adapter's outcomes for ten clean gates, three of them escapes."""
+    sys.path.insert(0, str(TEST_DIR))
+    import reviewer_adapter as adapter
+    import test_reviewer_adapter as fixtures
+
+    known = {}
+    monkeypatch.setattr(adapter.r5_corpus, "KNOWN_ESCAPES", known)
+    monkeypatch.setattr(adapter, "PENDING_ESCAPE_CANDIDATES", {})
+    for i in range(10):
+        record = fixtures.gate()
+        record["target_bead"] = f"opensrm-oc.{i}"
+        if i < 3:
+            known[(record["target_bead"], "nthlayer")] = fixtures._escape()
+        (tmp_path / f"r5-state-oc{i}-completed.json").write_text(json.dumps(record))
+    summary = adapter.Summary()
+    _, outcomes = adapter.load(tmp_path, summary, fixtures.WINDOW, fixtures.DUE)
+    assert summary.to_dict()["outcomes"] == {
+        "correct:escape_window_silence": 7, "incorrect:marked_escape": 3}
+    return outcomes
+
+
+def test_r5_gate_outcomes_ratio_reads_a_replay_s_counts(collector, prometheus, tmp_path,
+                                                         monkeypatch):
+    outcomes = _replayed_outcomes(tmp_path, monkeypatch)
+    send(collector, payload({R5_SERVICE: [
+        record("nthlayer.outcome", o.attributes(),
+               int(o.timestamp.timestamp()) * 10**9) for o in outcomes]}))
+    query = _contract_ratio_query(_r5_gate_window())
+    result = promql(prometheus, query, lambda r: bool(r), timeout=60)
+    assert len(result) == 1, (query, result)
+    assert abs(float(result[0]["value"][1]) - 3 / 10) < 1e-9, (query, result)
+
+
+def test_the_demo_prometheus_counts_a_counter_s_first_burst():
+    """Without this flag increase() reads 0 for a series first seen in one
+    burst, and the ratio above has no data (the spike on opensrm-qfdv)."""
+    assert "--enable-feature=created-timestamp-zero-ingestion" in PROMETHEUS_FLAGS

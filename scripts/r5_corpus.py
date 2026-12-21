@@ -161,6 +161,17 @@ SYNTHETIC_ENV = {
 # docs/r5-gate.md and its location from the gated tree named here. A key that
 # matches no entry is refused (exit 2), since a mistyped one would drop an
 # escape silently.
+#
+# An entry may also carry ``determined``: when Rob confirmed the escape, an
+# ISO-8601 time with its offset. test/reviewer_adapter.py emits the gate's
+# ``incorrect`` nthlayer.outcome at that time (A1 section 4.3 T1: an outcome's
+# Timestamp is when its ground truth was determined), and no outcome for an
+# entry without one (opensrm-qfdv). The two below have none: neither gate's
+# record holds a verdict, so neither is a gate decision to give an outcome.
+#
+# And ``gate_head``: a prefix (7 to 40 lower-case hex) of the verdict head_sha
+# of the one gate that missed the escape. A bead that passed more than one
+# gate needs it, or the adapter gives none of them an outcome (opensrm-ipem).
 KNOWN_ESCAPES = {
     ("opensrm-oh27", "nthlayer-workers"): {
         "lens": "provenance", "severity": "CRITICAL",

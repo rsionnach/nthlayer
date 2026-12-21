@@ -1,263 +1,66 @@
-# Adoption Path
+# Adoption path
 
-NthLayer can be adopted incrementally. You don't need to enable all features on day one. This guide walks through a proven three-phase approach that lets teams build confidence before enabling enforcement.
+Adopt NthLayer in the order its parts depend on each other: the compiler first, because it needs nothing deployed, then the runtime, which reads what the compiler produced. Each phase is useful on its own, and you can stop at any of them.
 
-## Overview
+## Phase 1: generate locally
 
-| Phase | What You Do | Risk Level | Time to Value |
-|-------|-------------|------------|---------------|
-| **1. Generate** | Run locally, review output | None | 1 day |
-| **2. Validate** | Add to CI, warnings only | Low | 1 week |
-| **3. Protect** | Enable gates, block deploys | Medium | 2-4 weeks |
+Install only the compiler and run it on one service.
 
----
+```bash
+pip install nthlayer-generate
+nthlayer validate checkout-api.yaml
+nthlayer apply checkout-api.yaml --output-dir generated/checkout-api
+```
 
-## Phase 1: Generate Only
+```
+generated/checkout-api/
+├── alerts.yaml
+├── backstage.json
+├── dashboard.json
+├── recording-rules.yaml
+└── sloth/
+    └── checkout-api.yaml
+```
 
-**Goal**: See what NthLayer produces without any CI/CD integration.
+Load the rule files into Prometheus and the dashboard into Grafana, and compare them with what you run today. [Quick start](quick-start.md) walks through this with the example manifest, and [Your first service](first-service.md) through writing your own.
 
-**Duration**: 1-3 days
+## Phase 2: generate in CI
 
-### Steps
+Keep manifests next to the code and regenerate on every change. Nothing here needs a running NthLayer.
 
-1. **Install NthLayer**
-   ```bash
-   pip install nthlayer
-   ```
+```yaml
+- name: Generate reliability config
+  run: |
+    pip install nthlayer-generate==5.0.14
+    nthlayer validate services/checkout-api.yaml
+    nthlayer apply services/checkout-api.yaml --output-dir generated/checkout-api
+    git diff --exit-code generated/
+```
 
-2. **Create a service spec**
-   ```bash
-   nthlayer init
-   # Or manually create service.yaml
-   ```
+`validate` and `apply` exit 1 on a manifest that does not load. The `git diff` step fails when someone changed a manifest without committing the regenerated files. `apply --lint` also checks the generated alerts with [pint](https://github.com/cloudflare/pint), if it is installed. `apply` takes one manifest, so run it once per service.
 
-3. **Generate artifacts locally**
-   ```bash
-   nthlayer apply services/checkout-api.yaml --output-dir ./generated
-   ```
+## Phase 3: run the runtime
 
-4. **Review the output**
-   ```
-   generated/
-   └── checkout-api/
-       ├── dashboard.json      # Grafana dashboard
-       ├── alerts.yaml         # Prometheus alert rules
-       ├── recording_rules.yaml
-       └── slo.yaml            # SLO definitions
-   ```
+The runtime records decisions as verdicts and watches the error budgets your generated recording rules compute. Workers read `slo:error_budget_remaining:ratio` from Prometheus, so phase 1's rules must be loaded first.
 
-5. **Compare to your existing setup**
-   - Are the generated alerts better than what you have?
-   - Does the dashboard cover what you need?
-   - Are SLO targets reasonable for this service?
+1. **Core.** Start `nthlayer-core serve` (port 8000 by default) with `NTHLAYER_MANIFESTS_DIR` pointing at your manifests and `NTHLAYER_STORE_PATH` at its SQLite file. See [Core](../runtime/core.md).
+2. **Workers.** Start `nthlayer-workers serve --core-url <core> --prometheus-url <prometheus>`. Its five modules run on timers and reach the record only through core. See [Workers](../runtime/workers.md).
+3. **The deploy gate.** In your deploy pipeline, run:
 
-### Success Criteria
+    ```bash
+    nthlayer-workers gate --service checkout-api --core-url http://core:8000
+    ```
 
-- [ ] Generated artifacts look correct
-- [ ] You understand what each file does
-- [ ] You've identified any customizations needed
+    It prints a JSON decision and exits 0 for `APPROVED` or `WARNING`, 2 for `BLOCKED`, and 1 when it could not evaluate. The thresholds come from the manifest's tier: a `critical` service blocks when 10% of its error budget is left; `standard` and `low` only warn. Start by logging the decision without failing the deploy, and enforce exit 2 once you trust it. See [Deploy protection](../protect/index.md).
+4. **Operators.** Run `nthlayer-bench --core-url <core>` for the case queue, and the [override adapter](../runtime/override-adapter.md) to bind human overrides to the verdicts they overturn.
 
-### What You Learn
+To try phase 3 before deploying anything, [run the stack locally](run-locally.md).
 
-- How tier affects defaults
-- What NthLayer generates vs what you need to customize
-- Whether your service.yaml needs adjustments
+## Sources
 
----
-
-## Phase 2: Validate in CI
-
-**Goal**: Run NthLayer in CI to catch issues early, but don't block deploys yet.
-
-**Duration**: 1-2 weeks
-
-### Steps
-
-1. **Add NthLayer to your CI pipeline**
-
-   ```yaml
-   # .github/workflows/ci.yml
-   - name: Generate and validate reliability config
-     run: |
-       pip install nthlayer
-       nthlayer apply services/${{ matrix.service }}.yaml --lint
-   ```
-
-2. **Enable verification in warning mode**
-
-   ```yaml
-   - name: Verify metrics exist (warnings only)
-     run: |
-       nthlayer verify services/${{ matrix.service }}.yaml --no-fail
-     env:
-       PROMETHEUS_URL: ${{ secrets.PROMETHEUS_URL }}
-   ```
-
-3. **Commit generated artifacts**
-
-   ```yaml
-   - name: Check for uncommitted changes
-     run: |
-       git diff --exit-code generated/
-   ```
-
-### What to Watch For
-
-- **Lint failures**: Invalid PromQL in generated alerts
-- **Verification warnings**: Missing metrics in Prometheus
-- **Drift**: Generated files that weren't committed
-
-### Success Criteria
-
-- [ ] CI runs NthLayer on every PR
-- [ ] Team reviews NthLayer output in PRs
-- [ ] No unexpected lint failures
-- [ ] Verification warnings are understood (not necessarily fixed)
-
-### What You Learn
-
-- Which services are missing required metrics
-- Whether your Prometheus setup works with NthLayer
-- Team comfort level with the generated artifacts
-
----
-
-## Phase 3: Protect in CD
-
-**Goal**: Enable deployment gates that block risky deploys.
-
-**Duration**: 2-4 weeks (gradual rollout)
-
-### Steps
-
-1. **Start with non-critical services**
-
-   Pick 2-3 `standard` or `low` tier services first:
-   ```yaml
-   # service.yaml
-   tier: standard  # Start here, not critical
-   ```
-
-2. **Enable check-deploy in warning mode**
-
-   ```yaml
-   # CD pipeline
-   - name: Check deployment gate
-     run: |
-       nthlayer check-deploy services/${{ matrix.service }}.yaml || echo "Gate warning (not blocking)"
-     env:
-       PROMETHEUS_URL: ${{ secrets.PROMETHEUS_URL }}
-   ```
-
-3. **Monitor for false positives**
-
-   Track:
-   - How often would deploys have been blocked?
-   - Were those blocks justified?
-   - Any false positives?
-
-4. **Graduate to blocking mode**
-
-   ```yaml
-   - name: Check deployment gate
-     run: |
-       nthlayer check-deploy services/${{ matrix.service }}.yaml
-     # Now exit code 2 will fail the pipeline
-   ```
-
-5. **Expand to critical services**
-
-   Only after confidence is built:
-   ```yaml
-   tier: critical  # Now enable for high-stakes services
-   ```
-
-### Rollout Schedule
-
-| Week | Services | Mode |
-|------|----------|------|
-| 1 | 2-3 low tier | Warning only |
-| 2 | All low tier | Blocking |
-| 3 | Standard tier | Warning only |
-| 4 | Standard tier | Blocking |
-| 5+ | Critical tier | Warning, then blocking |
-
-### Success Criteria
-
-- [ ] Gates correctly block deploys with exhausted error budgets
-- [ ] No false positives blocking valid deploys
-- [ ] Team trusts the gate decisions
-- [ ] Escalation path exists for gate overrides
-
-### What You Learn
-
-- Whether your SLO targets are realistic
-- How often services are actually at risk
-- Team response to automated enforcement
-
----
-
-## Common Adoption Patterns
-
-### Pattern A: Platform Team Drives
-
-1. Platform team adopts NthLayer
-2. Creates org-wide service templates
-3. Onboards service teams one by one
-4. Mandates adoption for new services
-
-**Best for**: Organizations with strong platform teams
-
-### Pattern B: Service Team Experiments
-
-1. One service team tries NthLayer
-2. Shares results with other teams
-3. Organic adoption spreads
-4. Platform team eventually standardizes
-
-**Best for**: Bottom-up engineering cultures
-
-### Pattern C: Incident-Driven
-
-1. Major incident reveals monitoring gaps
-2. NthLayer adopted for affected services
-3. Expanded based on incident learnings
-4. Eventually becomes standard
-
-**Best for**: Organizations learning from failures
-
----
-
-## Rollback Plan
-
-If adoption isn't working:
-
-### Phase 3 → Phase 2
-- Remove `check-deploy` from CD
-- Keep `verify --no-fail` in CI
-- Investigate why gates were problematic
-
-### Phase 2 → Phase 1
-- Remove NthLayer from CI
-- Continue using generated artifacts manually
-- Investigate lint/verify issues
-
-### Phase 1 → Nothing
-- Stop using NthLayer
-- Keep existing monitoring setup
-- Document what didn't work for future reference
-
----
-
-## Timeline Summary
-
-| Milestone | Typical Duration |
-|-----------|------------------|
-| First service.yaml created | Day 1 |
-| First generated artifacts reviewed | Day 1-3 |
-| NthLayer running in CI | Week 1 |
-| First service with blocking gate | Week 3-4 |
-| All services with blocking gates | Month 2-3 |
-| Full org standardization | Month 3-6 |
-
-The key is **incremental confidence**: each phase proves value before the next adds risk.
+- nthlayer: `README.md:82-91` (start with the compiler, nothing deployed); `demo/demo.sh:62-65` and `docs/integration-testing.md:242-250` (observe's error budgets come from generate's recording rules); `demo/demo.sh:681-684` (core env vars), `:393-406` (workers serve), `:1077-1081` (gate)
+- nthlayer-generate: `src/nthlayer_generate/demo.py:461-498` (apply, `--output-dir`, `--lint`); `src/nthlayer_generate/orchestration/handlers.py:52, 92, 125, 166, 336` (output files); validate and apply exit codes from nthlayer-generate 5.0.14
+- nthlayer-core: `src/nthlayer_core/cli.py:16-18` (serve, default port 8000); `src/nthlayer_core/server.py:87-108` (`NTHLAYER_STORE_PATH`, `NTHLAYER_MANIFESTS_DIR`)
+- nthlayer-workers: `src/nthlayer_workers/cli.py:33-38` (serve flags), `:81-87` (gate flags), `:193-201`, `:276-281` (gate exit codes); `src/nthlayer_workers/measure/adapters/prometheus.py:249` (reads the error-budget series); `src/nthlayer_workers/observe/gate/evaluator.py:13-24` (thresholds from tier)
+- nthlayer-common: `src/nthlayer_common/tiers.py:63-93` (critical blocks at 10%, standard and low advisory); `src/nthlayer_common/manifest/slo_series.py:69` (`ERROR_BUDGET_REMAINING`)
+- nthlayer-bench: `src/nthlayer_bench/cli.py:48` (`--core-url`)

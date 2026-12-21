@@ -1,0 +1,187 @@
+/* NthLayer docs theme (opensrm-wwfc.3).
+ *
+ * Matches the architecture hub (docs-site/architecture/index.html) and
+ * nthlayer.io: the same palette tokens, the same three self-hosted faces, dark
+ * only. Keep the tokens in step with the hub's :root block.
+ *
+ * The fonts are the hub's own files under ../architecture/fonts (OFL, see
+ * LICENSE-OFL.txt there), referenced rather than copied; mkdocs.yml sets
+ * theme.font: false, so Material loads nothing from Google Fonts.
+ */
+
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 400 600; font-display: swap; src: url('../architecture/fonts/ibm-plex-sans-latin-var.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('../architecture/fonts/instrument-serif-latin-400.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400 500; font-display: swap; src: url('../architecture/fonts/jetbrains-mono-latin-var.woff2') format('woff2'); }
+
+:root {
+  color-scheme: dark;
+  --bg: #0B1120; --bg-band: #0F1628; --bg-sunk: #080E1A; --bg-raised: #101827;
+  --line: #1E2A3A; --line-strong: #2A3A4E;
+  --text: #F0F0F3; --text-lede: #D8DEE9; --text-body: #A8B0BD; --text-muted: #7D8BA1;
+  --frost: #88C0D0; --frost-2: #81A1C1; --frost-3: #5E81AC;
+  --held: #A3BE8C; --bad: #D0737C; --warn: #EBCB8B; --purple: #B48EAD;
+  --serif: 'Instrument Serif', Georgia, serif;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* Material's variables, mapped onto the tokens. One scheme: slate. */
+[data-md-color-scheme="slate"] {
+  --md-text-font: 'IBM Plex Sans';
+  --md-code-font: 'JetBrains Mono';
+
+  --md-hue: 222;
+  --md-default-bg-color: var(--bg);
+  --md-default-bg-color--light: var(--bg-band);
+  --md-default-bg-color--lighter: var(--bg-raised);
+  --md-default-bg-color--lightest: var(--line);
+  --md-default-fg-color: var(--text);
+  --md-default-fg-color--light: var(--text-body);
+  --md-default-fg-color--lighter: var(--text-muted);
+  --md-default-fg-color--lightest: var(--line-strong);
+
+  --md-primary-fg-color: var(--bg);
+  --md-primary-fg-color--light: var(--bg-band);
+  --md-primary-fg-color--dark: var(--bg-sunk);
+  --md-primary-bg-color: var(--text);
+  --md-primary-bg-color--light: var(--text-body);
+
+  --md-accent-fg-color: var(--frost);
+  --md-accent-fg-color--transparent: rgba(136, 192, 208, 0.1);
+  --md-accent-bg-color: var(--bg);
+  --md-accent-bg-color--light: var(--bg-band);
+
+  --md-typeset-color: var(--text-body);
+  --md-typeset-a-color: var(--frost);
+  --md-typeset-mark-color: rgba(235, 203, 139, 0.3);
+  --md-typeset-table-color: var(--line);
+  --md-typeset-table-color--light: rgba(255, 255, 255, 0.015);
+
+  --md-code-fg-color: #C9D1DC;
+  --md-code-bg-color: var(--bg-sunk);
+  --md-code-hl-color: rgba(136, 192, 208, 0.15);
+  --md-code-hl-number-color: var(--purple);
+  --md-code-hl-special-color: #D08770;
+  --md-code-hl-function-color: var(--frost);
+  --md-code-hl-constant-color: #8FBCBB;
+  --md-code-hl-keyword-color: var(--frost-2);
+  --md-code-hl-string-color: var(--held);
+  --md-code-hl-name-color: #C9D1DC;
+  --md-code-hl-operator-color: var(--frost-2);
+  --md-code-hl-punctuation-color: var(--text-muted);
+  --md-code-hl-comment-color: var(--text-muted);
+  --md-code-hl-generic-color: var(--text-body);
+  --md-code-hl-variable-color: #C9D1DC;
+
+  --md-admonition-fg-color: var(--text-body);
+  --md-admonition-bg-color: var(--bg-raised);
+
+  --md-footer-fg-color: var(--text-body);
+  --md-footer-fg-color--light: var(--text-muted);
+  --md-footer-fg-color--lighter: var(--line-strong);
+  --md-footer-bg-color: var(--bg-sunk);
+  --md-footer-bg-color--dark: var(--bg-sunk);
+}
+
+body {
+  background-color: var(--bg);
+  background-image: radial-gradient(ellipse 80% 50% at 70% -10%, rgba(94, 129, 172, 0.14), transparent 60%);
+  background-repeat: no-repeat;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Header: the hub's sticky translucent bar, brand in the serif. */
+.md-header {
+  background-color: rgba(11, 17, 32, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+.md-header--shadow { box-shadow: none; }
+.md-header__title { font: 400 1.35rem/2.4rem var(--serif); color: var(--text); }
+.md-header__button.md-logo { display: none; }
+.md-tabs { background-color: var(--bg); border-bottom: 1px solid var(--line); }
+.md-search__form { background-color: var(--bg-raised); border: 1px solid var(--line); }
+.md-search__form:hover { background-color: var(--bg-band); }
+
+/* Navigation: muted labels in the mono, the current page in frost. */
+.md-nav { font-size: 0.72rem; }
+.md-nav__title,
+.md-nav__item--section > .md-nav__link {
+  font: 500 0.62rem/1.6 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.md-nav__link { color: var(--text-body); }
+.md-nav__link:hover,
+.md-nav__link:focus { color: var(--text); }
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active { color: var(--frost); }
+.md-sidebar--primary .md-sidebar__scrollwrap { border-right: 1px solid var(--line); }
+
+/* Type: serif headings as on the hub, sans body. */
+.md-typeset { font-size: 0.85rem; line-height: 1.65; }
+.md-typeset h1,
+.md-typeset h2 {
+  font-family: var(--serif);
+  font-weight: 400;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.md-typeset h1 { font-size: 2.4em; line-height: 1.08; margin-bottom: 0.8em; }
+.md-typeset h2 { font-size: 1.7em; line-height: 1.15; }
+.md-typeset h3,
+.md-typeset h4 { font-family: var(--sans); font-weight: 600; color: var(--text); }
+.md-typeset a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Code: sunk background with a hairline, as on the hub. */
+.md-typeset code {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.86em;
+}
+.md-typeset pre > code {
+  border-radius: 8px;
+}
+
+/* Tables: the hub's bordered table with mono header labels. */
+.md-typeset table:not([class]) {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.8rem;
+  box-shadow: none;
+}
+.md-typeset table:not([class]) th {
+  background-color: var(--bg-band);
+  color: var(--text-muted);
+  font: 500 0.62rem/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line);
+}
+.md-typeset table:not([class]) td { border-top: 1px solid var(--line); }
+
+/* Admonitions in the hub's accents. */
+.md-typeset .admonition,
+.md-typeset details { border-radius: 10px; box-shadow: none; }
+.md-typeset .admonition.note, .md-typeset details.note { border-color: var(--frost-3); }
+.md-typeset .note > .admonition-title, .md-typeset .note > summary { background-color: rgba(94, 129, 172, 0.16); }
+.md-typeset .admonition.tip, .md-typeset details.tip { border-color: var(--held); }
+.md-typeset .tip > .admonition-title, .md-typeset .tip > summary { background-color: rgba(163, 190, 140, 0.14); }
+.md-typeset .admonition.warning, .md-typeset details.warning { border-color: var(--warn); }
+.md-typeset .warning > .admonition-title, .md-typeset .warning > summary { background-color: rgba(235, 203, 139, 0.14); }
+.md-typeset .admonition.danger, .md-typeset details.danger { border-color: var(--bad); }
+.md-typeset .danger > .admonition-title, .md-typeset .danger > summary { background-color: rgba(208, 115, 124, 0.14); }
+.md-typeset .admonition.info, .md-typeset details.info { border-color: var(--frost); }
+.md-typeset .info > .admonition-title, .md-typeset .info > summary { background-color: rgba(136, 192, 208, 0.14); }
+
+.md-search-result mark { background-color: var(--warn); color: var(--bg); }
+
+/* Narrow screens: keep long code and tables inside the page. */
+@media screen and (max-width: 560px) {
+  .md-typeset h1 { font-size: 2em; }
+  .md-typeset table:not([class]) { display: block; overflow-x: auto; }
+  .md-header__title { font-size: 1.15rem; }
+}

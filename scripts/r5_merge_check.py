@@ -32,9 +32,13 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    shell happens to be in, which the hook cannot see: refused, naming the fix.
 2. ``gh pr view`` gives the head commit, head branch, changed files and
    commit subjects. Exempt, and allowed without a record:
-   - doc-only: every changed file ends ``.md``, ``.rst`` or ``.txt`` (doc-only
-     PRs skip R5 and merge on green CI), and so did every renamed file's
-     previous path (``gh api .../pulls/<n>/files``); a PR whose file list is
+   - doc-only: every changed file is a doc (``is_doc``): it ends ``.md``,
+     ``.rst`` or ``.txt``, or it is a static asset (``.html``, ``.svg``,
+     ``.png``, ``.jpg``, ``.gif``, ``.webp``, ``.woff2``) under ``docs-site/``, the
+     MkDocs ``docs_dir`` published verbatim to GitHub Pages (opensrm-73q8).
+     Doc-only PRs skip R5 and merge on green CI. Every renamed file's
+     previous path must be a doc too (``gh api .../pulls/<n>/files``); a PR
+     whose file list is
      truncated (``changedFiles`` above the files returned) is not doc-only;
    - a release-please PR (head branch ``release-please--``) or a dependabot
      PR (``dependabot/``): neither carries a bead, and neither is gated.
@@ -96,6 +100,12 @@ import r5_record  # noqa: E402  (sibling script)
 import shell_scan  # noqa: E402  (sibling script)
 
 DOC_SUFFIXES = (".md", ".rst", ".txt")
+# Static assets count as docs only under the MkDocs docs_dir (mkdocs.yml), which
+# GitHub Pages publishes as written: an .html or .svg anywhere else (a demo, a
+# template a test reads) can be code, and mkdocs.yml changes the build
+# (opensrm-73q8).
+DOCS_SITE_DIR = "docs-site/"
+DOCS_SITE_ASSET_SUFFIXES = (".html", ".svg", ".png", ".jpg", ".gif", ".webp", ".woff2")
 EXEMPT_BRANCHES = ("release-please--", "dependabot/")
 # The words a parse failure must still see to refuse: gh, pr, merge in a row,
 # each possibly quoted ("gh" pr merge runs as gh pr merge does).
@@ -261,6 +271,14 @@ def subject_of(commit: dict) -> str:
     return headline[:-1] + rest[1:]
 
 
+def is_doc(path: str) -> bool:
+    """Whether a changed file (or a renamed file's previous path) is a doc."""
+    lower = path.lower()
+    if lower.endswith(DOC_SUFFIXES):
+        return True
+    return path.startswith(DOCS_SITE_DIR) and lower.endswith(DOCS_SITE_ASSET_SUFFIXES)
+
+
 def exemption(facts: dict) -> str | None:
     """Why the PR needs no gate record, or None."""
     for prefix in EXEMPT_BRANCHES:
@@ -268,7 +286,7 @@ def exemption(facts: dict) -> str | None:
             return f"branch {facts['branch']} ({prefix.rstrip('-/')})"
     files = facts["files"]
     if files and facts["changed"] <= len(files) and \
-            all(f.lower().endswith(DOC_SUFFIXES) for f in files):
+            all(is_doc(f) for f in files):
         return f"doc-only ({len(files)} file{'s' if len(files) != 1 else ''})"
     return None
 
@@ -400,8 +418,7 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
     why = exemption(facts)
     if why and why.startswith("doc-only"):
         try:
-            code = [p for p in renamed_from(repo, number)
-                    if not p.lower().endswith(DOC_SUFFIXES)]
+            code = [p for p in renamed_from(repo, number) if not is_doc(p)]
         except GhError as exc:
             raise Refused(f"cannot read the renames of {repo}#{number}: {exc}") from exc
         if code:
@@ -411,7 +428,8 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
     beads = beads_in(facts["subjects"])
     if not beads:
         raise Refused(f"{repo}#{number}: no opensrm-<id> in any commit subject, so no gate "
-                      "record to check (a doc-only PR changes only .md/.rst/.txt files)")
+                      "record to check (a doc-only PR changes only .md/.rst/.txt files, "
+                      "or static assets under docs-site/)")
     try:
         tree = head_tree(repo, facts["head"])
     except GhError as exc:
