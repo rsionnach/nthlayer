@@ -226,9 +226,10 @@ runs:
           warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
           none) ;;
           # Without a valid threshold the run cannot judge its own result.
+          # An earlier cause (missing manifest, crash, ...) keeps its place.
           *)
             undecided=true
-            no_verdict="fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"
+            [ -n "$no_verdict" ] || no_verdict="fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"
             should_fail=true
             ;;
         esac

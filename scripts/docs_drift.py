@@ -217,24 +217,35 @@ def script_module(member_dir: Path, script: str) -> Path | str:
 def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, set[str]]]:
     """Read an argparse CLI built in one module, without running it.
 
-    Returns the root parser names (bound to ArgumentParser(...)), each parser
-    name bound to add_parser("<sub>", ...) with its subcommand, and the option
-    strings each name's add_argument calls declare.
+    Returns the root parser names (bound to ArgumentParser(...)), each name
+    bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
+    object with its subcommand (a nested subcommand is not top level), and
+    the option strings each name's add_argument calls declare.
     """
-    roots: set[str] = set()
-    subs: dict[str, str] = {}
+    assigns = [
+        (node.targets[0].id, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call)
+    ]
+
+    def called(call: ast.Call, method: str, on: set[str] | None = None) -> bool:
+        f = call.func
+        if on is None:
+            return (f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else "") == method
+        return isinstance(f, ast.Attribute) and f.attr == method and isinstance(f.value, ast.Name) \
+            and f.value.id in on
+
+    roots = {name for name, call in assigns if called(call, "ArgumentParser")}
+    top = {name for name, call in assigns if called(call, "add_subparsers", roots)}
+    subs = {
+        name: call.args[0].value
+        for name, call in assigns
+        if called(call, "add_parser", top) and call.args
+        and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)
+    }
     options: dict[str, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            name, call = node.targets[0].id, node.value
-            if isinstance(call, ast.Call):
-                f = call.func
-                fname = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
-                if fname == "ArgumentParser":
-                    roots.add(name)
-                elif fname == "add_parser" and call.args and isinstance(call.args[0], ast.Constant) \
-                        and isinstance(call.args[0].value, str):
-                    subs[name] = call.args[0].value
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                 and node.func.attr == "add_argument" and isinstance(node.func.value, ast.Name):
             flags = {a.value for a in node.args
@@ -263,12 +274,13 @@ def check_command(member_dir: Path, command: str) -> str | None:
     except SyntaxError as e:
         return f"{found.name} does not parse: {e.msg}"
     roots, subs, options = argparse_tree(tree)
+    # argparse reads a root option only before the subcommand, so a cited
+    # subcommand's flags are checked against its own parser alone.
     scope = set(roots)
     if subcommands:
-        named = {name for name, sub in subs.items() if sub == subcommands[0]}
-        if not named:
+        scope = {name for name, sub in subs.items() if sub == subcommands[0]}
+        if not scope:
             return f"{script} has no subcommand {subcommands[0]!r}"
-        scope |= named
     # argparse adds -h/--help to every parser unless add_help=False.
     declared = {"-h", "--help"}.union(*(options.get(name, set()) for name in scope))
     missing = [f for f in flags if f not in declared]

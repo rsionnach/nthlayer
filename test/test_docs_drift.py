@@ -277,6 +277,10 @@ def main():
     build = sub.add_parser("build")
     build.add_argument("target")
     build.add_argument("-o", "--out")
+    config = sub.add_parser("config")
+    config_sub = config.add_subparsers(dest="action")
+    show = config_sub.add_parser("show")
+    show.add_argument("--all")
 '''
 
 
@@ -294,7 +298,7 @@ def cli_member(root: Path, scripts: str | None = None) -> None:
     "lib:libcli serve --port",
     "lib:libcli build --out -o",
     "lib:libcli --verbose",
-    "lib:libcli serve --verbose",        # a root option, given after the subcommand
+    "lib:libcli config",
     "lib:libcli build --help",           # argparse adds -h/--help
     "lib:libcli",
     "lib:libpkg serve --port",           # the module is a package's __init__.py
@@ -308,6 +312,9 @@ def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
 @pytest.mark.parametrize("command,why", [
     ("lib:libcli serve --out", "libcli serve declares no --out"),       # another subcommand's flag
     ("lib:libcli --port", "libcli declares no --port"),                 # a subcommand's flag, at the root
+    # argparse reads a root option only before the subcommand
+    ("lib:libcli serve --verbose", "libcli serve declares no --verbose"),
+    ("lib:libcli show", "libcli has no subcommand 'show'"),             # nested under config
     ("lib:libcli deploy", "libcli has no subcommand 'deploy'"),
     ("lib:nothere", "no console script 'nothere' in [project.scripts]"),
     ("lib:libgone", "script 'libgone' points at 'lib.gone:main', which has no file under src/"),

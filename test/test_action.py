@@ -423,6 +423,14 @@ def test_unknown_fail_on_fails(tmp_path):
     assert out["should_fail"] == "true"
 
 
+def test_an_unknown_fail_on_keeps_an_earlier_no_verdict_cause(tmp_path):
+    out, _, _ = run_action(
+        tmp_path, scenario(tmp_path, "pass"), create_service=False, service="nope.yaml", fail_on="sometimes"
+    )
+    assert out["undecided"] == "true"
+    assert out["no_verdict"] == "service manifest 'nope.yaml' is not a readable file"
+
+
 def test_an_unknown_fail_on_is_no_verdict_not_zero_counts(tmp_path):
     # On a passing run an invalid threshold used to fail as "check failed
     # with 0 errors and 0 warnings"; it is a run that cannot judge itself.
