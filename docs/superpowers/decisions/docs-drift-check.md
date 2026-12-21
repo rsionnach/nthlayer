@@ -22,7 +22,7 @@ checkout:
 | `path` | `nthlayer-generate/src/nthlayer_generate/orchestrator.py` | the file or directory exists |
 | `symbol` | `nthlayer-common/src/nthlayer_common/manifest/parser/loader.py::load_manifest` | the Python file defines it at module level (a `def`, a `class`, or an assignment), or `Class.method` inside a class. Read with `ast`, never run. |
 | `env` | `nthlayer-workers:RESPOND_APPROVED_ACTIONS`, or `nthlayer-workers:MEASURE_AUTONOMY_*` | the name appears as a string literal in a `.py` file under that member's `src/`; a trailing `*` matches a literal starting with the prefix, f-string parts included (names built as `f"MEASURE_AUTONOMY_{x}"`) |
-| `field` | `spec.dependencies[].service` | the dotted path resolves in `opensrm/spec/v2/schema.json` from `ServiceManifest`, following `$ref`, `allOf`/`anyOf`/`oneOf` and array `items`. v2 only; v1 is deprecated. |
+| `field` | `spec.dependencies[].service` | the dotted path resolves in `opensrm/spec/v2/schema.json` from `ServiceManifest`, following `$ref`, `allOf`/`anyOf`/`oneOf`, `if`'s `then`/`else` branches and array `items`; a property a branch forbids (`false`) does not count. v2 only; v1 is deprecated. |
 
 ### Where citations live: front matter, plus a manifest for the rest
 
@@ -81,17 +81,21 @@ own config (cm-exes).
   validates (and cúramóir mirrors) stay as they are. Wiring that event
   into `/r5-supervise` is a skill edit outside the repo, and it waits until
   this script is on `main`. It is follow-up bead work, not part of this
-  batch.
+  batch. (Done under opensrm-5ju4: round 0 runs `affected` over the gate's
+  changed paths and logs the event; `r5_record.py` derives the same rounds
+  and verdict with or without it.)
 
 ## What ships with gaps
 
 - **No `command` kind yet.** Checking a CLI command means installing each
   member and running `--help`, which costs network and time in CI. It is a
-  follow-up bead. Until then, pages cite the handler's `symbol` instead.
+  follow-up bead (opensrm-ross). Until then, pages cite the handler's
+  `symbol` instead.
 - **Only pages that cite something are checked.** The checker reports how
-  many pages under the roots cite nothing, as a count, and does not fail on
-  it. The wwfc.1 audit and the rewrites in wwfc.2/.4 add citations as they
-  go. This batch seeds the five architecture diagrams and the CI/CD page.
+  many pages under the roots cite nothing, as a count (`--list-uncited`
+  names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
+  and the rewrites in wwfc.2/.4 add citations as they go. This batch seeds the five architecture diagrams, the CI/CD page and
+  the environment variable reference (`reference/env-vars.md`).
 
 ## When this unwinds
 

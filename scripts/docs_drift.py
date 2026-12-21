@@ -14,7 +14,7 @@ or in the manifest the config names (files that cannot carry front matter):
 
 Commands:
 
-    check    --config docs-drift.yaml --root <dir holding the member checkouts>
+    check    --config docs-drift.yaml --root <dir holding the member checkouts> [--list-uncited]
              exit 0: every citation holds; 2: stale citations (one per line);
              1: could not run (never a pass).
     affected --config docs-drift.yaml --changed <member>/<path> ...
@@ -87,6 +87,7 @@ def load_config(path: Path) -> dict:
     for key in ("roots", "members"):
         if not isinstance(cfg.get(key), list) or not cfg[key]:
             raise ConfigError(f"config {path}: '{key}' must be a non-empty list")
+    cfg.setdefault("schema_root", "ServiceManifest")
     cfg["base"] = path.resolve().parent
     return cfg
 
@@ -192,8 +193,13 @@ def env_literal_in(src: Path, name: str) -> bool:
     return False
 
 
+def schema_defs(schema: dict) -> dict:
+    """The schema's named definitions (draft-07 ``definitions`` or 2019+ ``$defs``)."""
+    return schema.get("definitions", schema.get("$defs", {}))
+
+
 def schema_has(schema: dict, dotted: str, start: str) -> bool:
-    defs = schema.get("definitions", schema.get("$defs", {}))
+    defs = schema_defs(schema)
 
     def resolve(node):
         seen = 0
@@ -273,14 +279,15 @@ def check_citation(kind: str, cite: str, root: Path, cfg: dict, schema: dict | N
         if kind == "field":
             if schema is None:
                 raise ConfigError("a field citation needs 'schema' in the config")
-            start = cfg.get("schema_root", "ServiceManifest")
+            start = cfg["schema_root"]
             return None if schema_has(schema, cite, start) else f"not a field of the schema's {start}"
     except ValueError as e:
         return f"malformed citation: {e}"
     raise ConfigError(f"unknown kind {kind}")
 
 
-def run_check(cfg: dict, root: Path) -> tuple[list[tuple[str, str, str, str]], int, int]:
+def run_check(cfg: dict, root: Path) -> tuple[list[tuple[str, str, str, str]], int, list[str]]:
+    """(stale citations as (page, kind, citation, why), citations checked, uncited pages)."""
     for m in cfg["members"]:
         if not (root / m).is_dir():
             raise ConfigError(f"member {m} is not checked out under {root}")
@@ -292,8 +299,8 @@ def run_check(cfg: dict, root: Path) -> tuple[list[tuple[str, str, str, str]], i
         except (OSError, ValueError) as e:
             raise ConfigError(f"schema {cfg['schema']}: {e}") from e
     if schema is not None:
-        start = cfg.get("schema_root", "ServiceManifest")
-        if start not in schema.get("definitions", schema.get("$defs", {})):
+        start = cfg["schema_root"]
+        if start not in schema_defs(schema):
             raise ConfigError(f"schema {cfg['schema']} defines no {start!r} (schema_root)")
     stale = []
     count = 0
@@ -304,31 +311,27 @@ def run_check(cfg: dict, root: Path) -> tuple[list[tuple[str, str, str, str]], i
                 why = check_citation(kind, cite, root, cfg, schema)
                 if why:
                     stale.append((page, kind, cite, why))
-    return stale, count, len(uncited)
+    return stale, count, uncited
 
 
-def cited_paths(kind: str, cite: str) -> str | None:
-    if kind == "path":
-        return cite
-    if kind == "symbol":
-        return cite.partition("::")[0]
-    return None
+def cited_path(cite: str) -> str:
+    """The file or directory a path or symbol citation names."""
+    return cite.partition("::")[0].rstrip("/")
 
 
 def run_affected(cfg: dict, changed: list[str]) -> list[str]:
+    """Pages with a path or symbol citation equal to, or a directory above, a changed path."""
     pages, _ = declarations(cfg)
-    hit = []
-    for page, sources in sorted(pages.items()):
-        for kind in ("path", "symbol"):
-            for cite in sources.get(kind, []):
-                p = cited_paths(kind, cite).rstrip("/")
-                if any(c == p or c.startswith(p + "/") for c in changed):
-                    hit.append(page)
-                    break
-            else:
-                continue
-            break
-    return hit
+
+    def touches(cite: str) -> bool:
+        p = cited_path(cite)
+        return any(c == p or c.startswith(p + "/") for c in changed)
+
+    return [
+        page
+        for page, sources in sorted(pages.items())
+        if any(touches(cite) for kind in ("path", "symbol") for cite in sources.get(kind, []))
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -337,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check")
     c.add_argument("--config", type=Path, required=True)
     c.add_argument("--root", type=Path, required=True)
+    c.add_argument("--list-uncited", action="store_true",
+                   help="also print each page that cites nothing, as UNCITED <page> on stderr")
     a = sub.add_parser("affected")
     a.add_argument("--config", type=Path, required=True)
     a.add_argument("--changed", nargs="+", required=True)
@@ -353,7 +358,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for page, kind, cite, why in stale:
         print(f"STALE {page}: {kind} {cite}: {why}")
-    print(f"docs-drift: {count} citations, {len(stale)} stale; {uncited} pages cite nothing", file=sys.stderr)
+    if args.list_uncited:
+        for page in uncited:
+            print(f"UNCITED {page}", file=sys.stderr)
+    print(f"docs-drift: {count} citations, {len(stale)} stale; {len(uncited)} pages cite nothing", file=sys.stderr)
     return 2 if stale else 0
 
 
