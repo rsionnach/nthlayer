@@ -70,7 +70,7 @@ usage: nthlayer apply [-h] [--env ENV] [--output-dir OUTPUT_DIR] [--dry-run]
 | `--output-dir DIR` | Where to write. Default `generated/<service>/`. |
 | `--dry-run` | Runs `plan` instead (`--output json` maps to `plan --format json`). |
 | `--skip TYPE ...`, `--only TYPE ...` | Leave out, or keep only, resource types: `slos`, `recording-rules`, `backstage`, `alerts`, `dashboard`, `pagerduty`. |
-| `--force` | Accepted, but 5.0.14 has no cache, so it changes nothing. |
+| `--force` | Accepted, but there is no cache (6.0.1), so it changes nothing. |
 | `-v` | Progress lines while generating. |
 | `--output text\|json` | Summary format. With `json`, stdout carries only the JSON report. |
 | `--push-grafana` | After writing, push the dashboard to Grafana. |
@@ -154,9 +154,9 @@ The PagerDuty step (`pagerduty-config.json`, `alertmanager.yaml`) runs only for 
 
 ## Pushing
 
-**Grafana** (`--push-grafana`) reads `NTHLAYER_GRAFANA_URL` and `NTHLAYER_GRAFANA_API_KEY` (and `NTHLAYER_GRAFANA_ORG_ID`, default 1). Without both it prints a warning and skips the push. A failed push is also only a warning: the file stays on disk and the exit code is unchanged.
+**Grafana** (`--push-grafana`) reads `NTHLAYER_GRAFANA_URL` and `NTHLAYER_GRAFANA_API_KEY` (and `NTHLAYER_GRAFANA_ORG_ID`, default 1). Without both, or when the push fails, `apply` exits 1 and says why; `dashboard.json` is still written. A run that generated no dashboard (none for this manifest, or `--skip dashboard`) also exits 1 with `--push-grafana`, since nothing could be pushed.
 
-**Mimir or Cortex ruler** (`--push-ruler`) reads `MIMIR_RULER_URL`, plus `MIMIR_TENANT_ID` and either `MIMIR_API_KEY` or `MIMIR_USERNAME`/`MIMIR_PASSWORD` as your ruler needs. Without `MIMIR_RULER_URL` it warns and skips. A failed push exits 1.
+**Mimir or Cortex ruler** (`--push-ruler`) reads `MIMIR_RULER_URL`, plus `MIMIR_TENANT_ID` and either `MIMIR_API_KEY` or `MIMIR_USERNAME`/`MIMIR_PASSWORD` as your ruler needs. Without `MIMIR_RULER_URL`, with no `alerts.yaml` generated, or when the push fails, `apply` exits 1.
 
 The `~/.nthlayer/config.yaml` that [setup](setup.md) writes is not read by either.
 
@@ -164,24 +164,26 @@ The `~/.nthlayer/config.yaml` that [setup](setup.md) writes is not read by eithe
 
 | Code | When |
 |---|---|
-| 0 | Everything generated (and pushed, if asked). |
-| 1 | The manifest did not load, the output directory is not writable, a generator failed, pint found errors, or the ruler push failed. |
+| 0 | Everything asked for happened: generated, and pushed or linted if asked. |
+| 1 | Something asked for did not happen: the manifest did not load, the output directory is not writable, a generator failed, metric discovery failed, an `--only` type is one the manifest does not produce, `--lint` could not run (no pint, no `alerts.yaml`) or pint found errors, or a `--push-grafana` or `--push-ruler` did not happen. |
+
+Since nthlayer-generate 6.0.0 (opensrm-env3), each of these exits 1. In 5.x, a missing pint, an unconfigured or failed Grafana push, an unconfigured ruler and an unproduced `--only` type only printed a warning and exited 0.
 
 `plan` exits 0 on success and 1 if the manifest did not load.
 
 ## Limits
 
-- `--lint` without pint installed warns and exits 0, so it does not prove the alerts were checked (opensrm-riz4).
 - `plan` always reports "12+ panels" (opensrm-riz4).
-- `--force` is a no-op in 5.0.14.
+- `--force` is a no-op in 6.0.1.
 
 ## Sources
 
 - nthlayer-generate: `src/nthlayer_generate/demo.py:439-458` (`plan` flags), `:461-498` (`apply` flags)
 - nthlayer-generate: `src/nthlayer_generate/cli/plan.py:213-254` (formats, exit codes)
-- nthlayer-generate: `src/nthlayer_generate/cli/apply.py:111-194` (dry-run delegates to plan, JSON to stdout, exit codes), `:197-240` (`--lint`, exits 0 without pint), `:243-302` (`--push-ruler`, `MIMIR_*` variables)
-- nthlayer-generate: `src/nthlayer_generate/orchestrator.py:33-60` (which resource types a manifest triggers; PagerDuty needs `ownership.pagerduty`), `:97-98` (default `generated/<service>`), `:137-189` (`force` accepted and unused; `--skip`/`--only` filter)
-- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:52` (`sloth/`), `:92` (`alerts.yaml`), `:125-129` (`dashboard.json`, push), `:166` (`recording-rules.yaml`), `:220-310` (PagerDuty files), `:336-343` (`backstage.json`), `:352-399` (Grafana push variables, failure only warns)
+- nthlayer-generate 6.0.1: `src/nthlayer_generate/cli/apply.py:111-204` (dry-run delegates to plan, JSON to stdout, exit codes), `:207-254` (`--lint`, exits 1 without pint or `alerts.yaml`), `:257-324` (`--push-ruler`, `MIMIR_*` variables, exits 1 when the push did not happen)
+- nthlayer-generate: `src/nthlayer_generate/orchestrator.py:33-60` (which resource types a manifest triggers; PagerDuty needs `ownership.pagerduty`), `:97-98` (default `generated/<service>`), `:139-188` (`force` accepted and unused; `--skip`/`--only` filter; an `--only` type not produced is an error), `:190-206` (`--push-grafana` after generation; no dashboard is an error)
+- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:52` (`sloth/`), `:92` (`alerts.yaml`), `:125-129` (`dashboard.json`, push), `:166` (`recording-rules.yaml`), `:220-310` (PagerDuty files), `:336-343` (`backstage.json`), `:351-422` (Grafana push variables; a push that did not happen raises `ProviderError`)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:125-145` (environment overlays legacy-only); `src/nthlayer_common/manifest/parser/v2.py` (no PagerDuty field parsed)
 - Command output: `nthlayer plan` and `nthlayer apply [--output json]` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`, nthlayer-generate 5.0.14
-- opensrm beads: opensrm-riz4
+- nthlayer-generate `CHANGELOG.md` 6.0.0 (BREAKING CHANGES) and 6.0.1
+- opensrm beads: opensrm-riz4, opensrm-env3, opensrm-oahe, opensrm-2pz7
