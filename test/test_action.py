@@ -28,6 +28,10 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 ACTION = REPO / "action.yml"
 FIXTURES = REPO / "test" / "fixtures" / "action"
+# How the runner executes a step with `shell: bash`: `bash --noprofile --norc
+# -eo pipefail {0}` (GitHub Actions docs, "Default shell" / "shell" keyword).
+# errexit is on, so the script must turn it off itself.
+RUNNER_BASH = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
 EXPR = re.compile(r"\$\{\{\s*inputs\.([a-z0-9-]+)\s*\}\}")
 
 FAKE_NTHLAYER = r'''#!/usr/bin/env python3
@@ -120,7 +124,7 @@ def run_action(tmp_path: Path, fixtures: Path, **inputs: str) -> tuple[dict, Pat
     }
     env.update({k: resolve(str(v)) for k, v in step["env"].items()})
     proc = subprocess.run(
-        ["bash", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True, timeout=60
+        RUNNER_BASH + [step["run"]], cwd=work, env=env, capture_output=True, text=True, timeout=60
     )
     return parse_output(output), work, proc
 
@@ -156,6 +160,13 @@ def test_recorded_scenarios_are_the_expected_outcomes():
 
 
 # ---- no expression reaches a shell ----------------------------------------
+
+
+def test_every_run_step_uses_bash():
+    # RUNNER_BASH models `shell: bash`; a step on another shell is untested.
+    for step in load_action()["runs"]["steps"]:
+        if "run" in step:
+            assert step.get("shell") == "bash", step["name"]
 
 
 def test_no_run_script_contains_an_expression():

@@ -101,7 +101,7 @@ runs:
         NL_GRAFANA_URL: ${{ inputs.grafana-url }}
         NL_GRAFANA_API_KEY: ${{ inputs.grafana-api-key }}
       run: |
-        set -uo pipefail
+        set +e -uo pipefail  # the runner starts bash with -e; exit codes are read below
         out=.nthlayer-output
         mkdir -p "$out"
 
