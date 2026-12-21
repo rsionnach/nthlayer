@@ -363,8 +363,8 @@ examples, generator-specific scripts.
     under `--root`, 1 when it cannot run, and `--list-uncited` names the
     pages that cite nothing (opensrm-5ju4); `affected --changed` lists the
     pages citing changed paths, which `/r5-supervise` round 0 logs as the
-    advisory `docs_drift_advisory` event. Reads files and parses Python with `ast`;
-    runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
+    advisory `docs_drift_advisory` event. Reads files and parses Python
+    with `ast`; runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
     `docs-drift.yml`.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest

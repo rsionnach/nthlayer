@@ -110,10 +110,12 @@ def check(root: Path) -> tuple[list[tuple[str, str, str, str]], int, list[str]]:
 
 
 def run(root: Path, capsys) -> tuple[int, list[tuple[str, str, str]]]:
-    """The CLI's exit code, and (page, kind, citation) of each stale citation from run_check.
+    """The CLI's exit code, and (page, kind, citation) of each stale citation.
 
-    Assertions read run_check's tuples, never the printed lines; one test below
-    pins the CLI's line format. Exit 1 (cannot run) has no citations to report.
+    The code comes from main(); the citations come from calling run_check
+    again on the same tree, so assertions read its tuples, never the printed
+    lines (one test below pins the CLI's line format). Exit 1 (cannot run)
+    has no citations to report, and run_check is not called again.
     """
     code = docs_drift.main(["check", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root)])
     capsys.readouterr()
@@ -260,7 +262,7 @@ def test_a_field_citation_without_a_schema_cannot_run(tmp_path, capsys):
 # --- manifest and pages -----------------------------------------------------
 
 
-def test_manifest_citations_are_checked_and_uncited_pages_counted(tmp_path, capsys):
+def test_manifest_citations_are_checked_and_uncited_pages_counted(tmp_path):
     manifest = "diagram.json:\n  sources:\n    path:\n      - lib/src/lib/gone.py\n"
     root = workspace(tmp_path, {"a.md": "# no front matter\n", "b.md": "---\ntitle: x\n---\n# no sources\n"},
                      manifest=manifest)
@@ -326,7 +328,8 @@ def test_an_unknown_schema_root_cannot_run(tmp_path, capsys):
 def test_a_citation_naming_no_member_is_stale(tmp_path, capsys, cite):
     root = workspace(tmp_path, {"a.md": page(path=[cite])})
     assert run(root, capsys) == (2, [("site/a.md", "path", cite)])
-    assert check(root)[0][0][3] == "malformed citation: must start with a member (docs, lib) then '/'"
+    [(_, _, _, why)], _, _ = check(root)
+    assert why == "malformed citation: must start with a member (docs, lib) then '/'"
 
 
 @pytest.mark.parametrize("old,new", [
@@ -345,7 +348,7 @@ def test_a_config_with_no_roots_or_members_cannot_run(tmp_path, capsys, old, new
     assert run(root, capsys) == (1, [])
 
 
-def test_a_page_two_roots_match_is_counted_once(tmp_path, capsys):
+def test_a_page_two_roots_match_is_counted_once(tmp_path):
     root = workspace(tmp_path, {"a.md": "# uncited\n", "b.md": page(path=["lib/src/lib/core.py"])},
                      config_extra="")
     cfg = root / "docs" / "docs-drift.yaml"
@@ -353,7 +356,7 @@ def test_a_page_two_roots_match_is_counted_once(tmp_path, capsys):
     assert check(root) == ([], 1, ["site/a.md"])
 
 
-def test_a_page_the_manifest_cites_is_not_counted_uncited(tmp_path, capsys):
+def test_a_page_the_manifest_cites_is_not_counted_uncited(tmp_path):
     # A README-like page under the roots with no front matter, cited in the manifest.
     manifest = "site/a.md:\n  sources:\n    path: [lib/src/lib/core.py]\n"
     root = workspace(tmp_path, {"a.md": "# no front matter\n", "b.md": "# uncited\n"}, manifest=manifest)

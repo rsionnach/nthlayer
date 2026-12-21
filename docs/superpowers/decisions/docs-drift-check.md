@@ -89,11 +89,12 @@ own config (cm-exes).
 
 - **No `command` kind yet.** Checking a CLI command means installing each
   member and running `--help`, which costs network and time in CI. It is a
-  follow-up bead (opensrm-ross). Until then, pages cite the handler's `symbol` instead.
+  follow-up bead (opensrm-ross). Until then, pages cite the handler's
+  `symbol` instead.
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`
-  names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit and the rewrites in wwfc.2/.4 add citations as they
-  go. This batch seeds the five architecture diagrams, the CI/CD page and
+  names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
+  and the rewrites in wwfc.2/.4 add citations as they go. This batch seeds the five architecture diagrams, the CI/CD page and
   the environment variable reference (`reference/env-vars.md`).
 
 ## When this unwinds
