@@ -10,19 +10,13 @@ repo_url: https://github.com/rsionnach/nthlayer
 
 theme:
   name: material
+  # Dark only, like the architecture hub and nthlayer.io (opensrm-wwfc.3).
   palette:
-    - scheme: slate
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-    - scheme: default
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
+    scheme: slate
+    primary: custom
+    accent: custom
+  # Fonts are self-hosted by stylesheets/nthlayer.css, from architecture/fonts.
+  font: false
   features:
     - navigation.instant
     - navigation.tracking
@@ -134,7 +128,7 @@ extra:
       link: https://pypi.org/project/nthlayer/
 
 extra_css:
-  - stylesheets/nord.css
+  - stylesheets/nthlayer.css
 
 extra_javascript:
   - javascripts/mermaid-config.js
