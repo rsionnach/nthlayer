@@ -358,6 +358,55 @@ def test_a_second_run_does_not_report_the_first_runs_files(tmp_path):
     assert not (work / ".nthlayer-output" / "comment.md").exists()
 
 
+@pytest.mark.parametrize("key, produced", [("plan-sarif.file", "results.sarif"), ("plan-markdown.out", "comment.md")])
+def test_an_empty_sarif_or_comment_is_not_kept(tmp_path, key, produced):
+    # Derived from "pass" by one change: plan writes that file empty. An empty
+    # comment would be posted as is; an empty SARIF passes hashFiles.
+    fx = scenario(tmp_path, "pass")
+    (fx / key).write_text("")
+    out, work, _ = run_action(tmp_path, fx, service="s.yaml")
+    assert not (work / ".nthlayer-output" / produced).exists()
+    assert out["status"] == "pass"
+    if produced == "results.sarif":
+        assert "sarif_file" not in out
+
+
+def workflow_commands(proc: subprocess.CompletedProcess, command: str) -> list[str]:
+    """The step's `::<command>::` lines: the runner's protocol, not log prose."""
+    prefix = f"::{command}::"
+    return [line[len(prefix):] for line in proc.stdout.splitlines() if line.startswith(prefix)]
+
+
+def test_a_set_ignored_input_is_warned_about(tmp_path):
+    _, _, quiet = run_action(tmp_path / "a", scenario(tmp_path / "a", "pass"), service="s.yaml")
+    _, _, warned = run_action(
+        tmp_path / "b", scenario(tmp_path / "b", "pass"), service="s.yaml", grafana_api_key="k"
+    )
+    assert [w for w in workflow_commands(quiet, "warning") if w.startswith("input ")] == []
+    assert [w.split()[1] for w in workflow_commands(warned, "warning") if w.startswith("input ")] == [
+        "grafana-api-key"
+    ]
+
+
+def test_generate_stderr_reaches_the_step_log(tmp_path):
+    # Derived from "fail" by one change: a stderr line of known bytes.
+    fx = scenario(tmp_path, "fail")
+    marker = "nthlayer-generate-stderr-7f3a"
+    (fx / "plan-json.err").write_text(marker + "\n")
+    _, _, proc = run_action(tmp_path, fx, service="s.yaml")
+    assert marker in proc.stderr.splitlines()
+
+
+def test_non_integer_counts_are_unreadable(tmp_path):
+    # Derived from "pass" by one change: errors is not an integer.
+    fx = scenario(tmp_path, "pass")
+    doc = json.loads((fx / "plan-json.out").read_text())
+    doc["summary"]["errors"] = "x"
+    (fx / "plan-json.out").write_text(json.dumps(doc))
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml", fail_on="none")
+    assert out["status"] == "fail" and out["should_fail"] == "true" and "json_result" not in out
+
+
 def test_unknown_fail_on_fails(tmp_path):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on="sometimes")
     assert out["should_fail"] == "true"
