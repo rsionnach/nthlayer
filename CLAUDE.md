@@ -478,13 +478,22 @@ examples, generator-specific scripts.
   by a component. Spec:
   `docs/superpowers/specs/2026-12-10-respond-eval-design.md`; how to run:
   `eval/README.md`.
+- `sim/` — Night Shift (epic opensrm-b845): a fictional fleet whose
+  generated incidents run through the real pipeline to fill the Bench.
+  `fleet.py`, `recipes.py` (shapes and clarity in the eval's case schema),
+  `schedule.py` (the cooldown rule) and `night_shift.py plan` so far
+  (opensrm-ukja); the run loop is opensrm-xjgb. Output in `sim-output/`
+  (gitignored). An operator tool, never imported by a component. Spec:
+  `docs/superpowers/specs/2026-12-16-night-shift-design.md`; how to run:
+  `sim/README.md`.
 - `demo/` — runnable cascading-failure scenario, `demo.sh`
   orchestrator, example OpenSRM specifications.
 - `.github/workflows/`:
   - `docs.yml` — docs site build + GitHub Pages deploy.
   - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
-    (opensrm-u5dw.1) and `eval/` (opensrm-pf17.2); the `test_eco_doctor.sh` regression suite
+    (opensrm-u5dw.1), `eval/` (opensrm-pf17.2) and `sim/` (opensrm-ukja);
+    the `test_eco_doctor.sh` regression suite
     (opensrm-8hn3); `test/test_eco_doctor_classes.py` (opensrm-ttcr);
     `test/test_install_skills.sh` (opensrm-pcb2.1);
     `test/test_r5_baseline.py` (opensrm-6kqs.1);
@@ -608,6 +617,11 @@ examples, generator-specific scripts.
     eval's case files, harness, grader and `run_eval.py`, on the canned LLM stub, core and workers in
     one process, siblings at `main`; nightly, and on PRs/pushes touching
     `eval/`, the tests or the workflow (opensrm-pf17.2).
+  - `night-shift.yml` — `test/test_sim_generator.py` and
+    `test/test_sim_schedule.py` (fleet, recipes, clarity, isolation) and
+    `sim/night_shift.py plan`, rules only, in core's environment with
+    workers; nightly, and on PRs/pushes touching `sim/`, `eval/`, the tests
+    or the workflow (opensrm-ukja).
   - `component-state-seam.yml` — `test/test_component_state_seam.py`:
     every module `nthlayer-workers serve` registers saves its state to the
     real core app and restores it into a fresh module unchanged, through

@@ -88,6 +88,12 @@ def load_cases(cases_dir: Path = CASES_DIR, ids: list[str] | None = None) -> lis
     return cases
 
 
+def case_from_mapping(case_id: str, raw: dict) -> Case:
+    """Validate a case held in memory, as ``load_case`` validates a file
+    (Night Shift generates its incidents in the case schema)."""
+    return _validate(case_id, raw)
+
+
 def searched_services(case: Case) -> list[str]:
     """``scored_service`` and its direct dependencies: the services correlate
     searches for changes before its breach."""
