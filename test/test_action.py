@@ -423,6 +423,16 @@ def test_unknown_fail_on_fails(tmp_path):
     assert out["should_fail"] == "true"
 
 
+def test_an_unknown_fail_on_is_no_verdict_not_zero_counts(tmp_path):
+    # On a passing run an invalid threshold used to fail as "check failed
+    # with 0 errors and 0 warnings"; it is a run that cannot judge itself.
+    out, _, proc = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on="sometimes")
+    assert (out["errors"], out["undecided"]) == ("0", "true")
+    assert out["no_verdict"] == "fail-on 'sometimes' is not one of error, warning, none"
+    assert workflow_commands(proc, "error") == []
+    assert run_threshold_step(tmp_path, out) == [f"NthLayer reached no verdict: {out['no_verdict']}"]
+
+
 # ---- undecided, and what the failing step says [opensrm-w4ox] --------------
 
 
@@ -473,6 +483,24 @@ def test_an_unreadable_plan_result_is_undecided(tmp_path):
     assert out["no_verdict"] == "nthlayer plan exited 0 and its JSON result could not be read"
 
 
+@pytest.mark.parametrize("case", ["unreadable-plan", "missing-manifest", "unsupported-command"])
+def test_a_no_verdict_cause_is_annotated_once(tmp_path, case):
+    # Only the Check Failure Threshold step annotates the cause; the run step
+    # writes no ::error:: of its own for it.
+    fx = scenario(tmp_path, "pass")
+    kwargs = {"service": "s.yaml", "fail_on": "none"}
+    if case == "unreadable-plan":
+        (fx / "plan-json.out").write_text("Traceback (most recent call last):\n")
+    elif case == "missing-manifest":
+        kwargs.update(create_service=False, service="nope.yaml")
+    else:
+        kwargs["command"] = "deploy"
+    out, _, proc = run_action(tmp_path, fx, **kwargs)
+    assert out["undecided"] == "true"
+    errors = workflow_commands(proc, "error") + run_threshold_step(tmp_path, out)
+    assert errors == [f"NthLayer reached no verdict: {out['no_verdict']}"]
+
+
 def test_a_second_apply_leaves_only_its_own_generated_files(tmp_path):
     fx = scenario(tmp_path, "pass")
     _, work, _ = run_action(tmp_path, fx, service="s.yaml", command="apply")
@@ -496,9 +524,8 @@ def test_a_newline_in_an_input_cannot_rewrite_the_outputs(tmp_path, newline):
     records = [line.split(b"=", 1)[0] for line in raw.split(b"\n") if line]
     assert records == [b"status", b"errors", b"warnings", b"should_fail", b"undecided", b"no_verdict"]
     assert (out["should_fail"], out["undecided"]) == ("true", "true")
-    assert b"\r" not in proc.stdout.encode() and not any(
-        line.startswith("should_fail") for line in proc.stdout.split("\n")
-    )
+    # text=True reads a CR as a line break, so a CR-led record shows here too.
+    assert not any(line.startswith("should_fail") for line in proc.stdout.split("\n"))
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r"])
@@ -506,9 +533,18 @@ def test_a_newline_in_fail_on_cannot_start_a_workflow_command(tmp_path, newline)
     _, _, proc = run_action(
         tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on=f"x{newline}::stop-commands::t"
     )
-    assert b"\r" not in proc.stdout.encode()
+    # text=True reads a CR as a line break, so a CR-led command shows here too.
     assert not any(line.startswith("::stop-commands::") for line in proc.stdout.split("\n"))
-    assert len(workflow_commands(proc, "error")) == 1
+    # fail-on is quoted back in no_verdict; a line break in it must not add a
+    # GITHUB_OUTPUT record either.
+    _, _, quoted = run_action(
+        tmp_path / "q", scenario(tmp_path / "q", "pass"), service="s.yaml",
+        fail_on=f"x{newline}should_fail=false{newline}undecided=false",
+    )
+    raw = (tmp_path / "q" / "github_output").read_bytes()
+    keys = [line.split(b"=", 1)[0] for line in raw.replace(b"\r", b"\n").split(b"\n") if b"=" in line]
+    assert (keys.count(b"should_fail"), keys.count(b"undecided")) == (1, 1)
+    assert parse_output(tmp_path / "q" / "github_output")["undecided"] == "true"
 
 
 def test_every_action_output_maps_to_a_key_the_run_step_writes(tmp_path):

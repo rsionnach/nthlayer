@@ -57,13 +57,13 @@ outputs:
     description: 'Overall check status (pass, warn, fail)'
     value: ${{ steps.run.outputs.status }}
   errors:
-    description: 'Number of errors: from plan''s JSON summary; for validate and apply, 1 when the command failed, else 0'
+    description: 'Number of errors: from plan''s JSON summary; for validate and apply, 1 when the command failed, else 0. At least 1 whenever the command''s result could not be read (missing manifest, unsupported command, crash, usage error, unreadable plan result)'
     value: ${{ steps.run.outputs.errors }}
   warnings:
     description: 'Number of warnings found'
     value: ${{ steps.run.outputs.warnings }}
   undecided:
-    description: 'true when the run reached no verdict (crash, usage error, unreadable plan result, missing manifest, unsupported command); it then fails whatever fail-on says'
+    description: 'true when the run reached no verdict (crash, usage error, unreadable plan result, missing manifest, unsupported command, invalid fail-on); it then fails whatever fail-on says'
     value: ${{ steps.run.outputs.undecided }}
   json-result:
     description: 'plan''s full JSON result (plan only; empty for validate and apply, or when the result could not be read)'
@@ -136,17 +136,19 @@ runs:
         warnings=0
         status=fail
         plan_readable=false
+        # generate's exit code; empty when no command ran (missing manifest,
+        # unsupported command), hence the [ -n "$code" ] guards below.
         code=""
         # Undecided: the run reached no verdict. It fails the step even with
         # fail-on: none, because it is not a pass
-        # (docs/superpowers/decisions/fail-closed.md). no_verdict says why.
+        # (docs/superpowers/decisions/fail-closed.md). no_verdict says why,
+        # and only the Check Failure Threshold step annotates it, once.
         undecided=false
         no_verdict=""
         # A manifest that is not there is never a verdict: generate reports it
         # as an ordinary failed check (exit 1), which fail-on: none would pass.
         if [ ! -f "$NL_SERVICE" ] || [ ! -r "$NL_SERVICE" ]; then
           no_verdict="service manifest '$(one_line "$NL_SERVICE")' is not a readable file"
-          echo "::error::$no_verdict"
           undecided=true
           errors=1
         else
@@ -167,7 +169,6 @@ runs:
                 status=fail
                 errors=1
                 warnings=0
-                echo "::error::nthlayer plan exit $code; its JSON result could not be read"
               fi
               # A failed exit or a failed status is at least one error, so
               # fail-on: error catches it even if the summary counted none.
@@ -200,7 +201,6 @@ runs:
               ;;
             *)
               no_verdict="command '$(one_line "$NL_COMMAND")' is not supported; use plan, validate or apply"
-              echo "::error::$no_verdict"
               undecided=true
               errors=1
               ;;
@@ -225,7 +225,12 @@ runs:
           error) [ "$errors" -gt 0 ] && should_fail=true ;;
           warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
           none) ;;
-          *) echo "::error::fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"; should_fail=true ;;
+          # Without a valid threshold the run cannot judge its own result.
+          *)
+            undecided=true
+            no_verdict="fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"
+            should_fail=true
+            ;;
         esac
 
         {
