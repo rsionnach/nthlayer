@@ -59,6 +59,8 @@ LIMIT: int = 3
 
 
 def load():
+    def inner():
+        pass
     return os.environ.get("LIB_URL")
 
 
@@ -145,7 +147,7 @@ def test_a_missing_path_is_stale(tmp_path, capsys):
 @pytest.mark.parametrize("symbol", [
     "lib/src/lib/core.py::unload",         # no such function
     "lib/src/lib/core.py::Store.delete",   # no such method
-    "lib/src/lib/core.py::load.inner",     # a function is not a namespace
+    "lib/src/lib/core.py::load.inner",     # a function is not a namespace (load defines inner)
     "lib/src/lib/core.py::save",           # a method is not module level
     "lib/src/lib/gone.py::load",           # no such file
     "lib/src/lib/broken.py::nope",         # file does not parse
@@ -211,6 +213,7 @@ def test_a_v2_field_resolves(v2_schema, field):
     "spec.judgment_slo[].bogus",
     "spec.slo.bogus[]",
     "spec.owner[].group",         # owner is an object, not an array
+    "spec.owner[]",               # the same, as the last segment
 ])
 def test_a_field_absent_from_v2_does_not_resolve(v2_schema, field):
     assert not docs_drift.schema_has(v2_schema, field, "ServiceManifest")
