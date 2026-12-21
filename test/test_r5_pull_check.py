@@ -467,8 +467,8 @@ def test_the_refusal_names_the_checkout_the_gate_and_the_way_out(eco, capsys):
 
 
 def test_the_cli_exits_2_on_a_refusal_and_0_otherwise(eco):
-    # The CLI judges on the real clock (no NOW to inject): a lock acquired
-    # now, not at the fixture's fixed date, which outlives the absolute TTL.
+    # The CLI judges on the real clock (no NOW to inject), so lock at the real
+    # now: the fixture's fixed date ages past ABSOLUTE_TTL_SECONDS and reads stale.
     now = datetime.datetime.now(datetime.timezone.utc)  # noqa: UP017 (3.9)
     lock(eco, "nthlayer-generate", acquired=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     for command, code in (("git -C nthlayer-common pull", 2), ("git -C nthlayer-common fetch", 0)):
