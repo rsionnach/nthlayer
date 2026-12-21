@@ -293,13 +293,15 @@ def test_verify_refuses_an_inputs_file_it_did_not_write(eco: Path) -> None:
     assert proc.stdout == ""  # refused before any check ran
 
 
-@pytest.mark.parametrize("damage", ["not json", "branch", "inputs", "history"])
+@pytest.mark.parametrize("damage", ["not json", "array", "branch", "inputs", "history"])
 def test_every_command_refuses_an_inputs_file_of_the_wrong_shape(eco: Path, damage: str) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     path = eco / ".gates" / "b1" / "inputs.json"
     data = json.loads(path.read_text())
     if damage == "not json":
         path.write_text("{")
+    elif damage == "array":  # valid JSON, but not the object build writes
+        path.write_text("[]")
     else:
         if damage == "branch":
             del data["gated"]["branch"]
@@ -582,3 +584,170 @@ def test_teardown_refuses_a_state_path_it_cannot_resolve(eco: Path) -> None:
     state.write_text(json.dumps({"worktree": "/x\u0000y"}))
     assert refused(run(eco, "teardown", "b1"))
     assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+# --- closing survivors of the exhaustive mutant run (opensrm-d7ky.1 provenance) ---
+# State shapes below follow the r5-supervise state schema (.claude/skills/
+# r5-supervise/SKILL.md, "State file schema"): ints, bools, null, and an
+# audit_trail list of dicts.
+
+
+def gate_state(eco: Path) -> Path:
+    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state.parent.mkdir(exist_ok=True)
+    return state
+
+
+def test_teardown_sees_the_folder_in_a_state_that_is_not_valid_json(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    # a write cut short: the folder's exact spelling, quoted, and no closing brace
+    gate_state(eco).write_text('{"gate_folder": "' + str(folder) + '"')
+    assert refused(run(eco, "teardown", "b1"))
+    assert (folder / "inputs.json").is_file()
+
+
+def test_teardown_sees_a_symlinked_spelling_inside_the_audit_trail(eco: Path, tmp_path: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    link = tmp_path / "link"
+    link.symlink_to(eco)
+    gate_state(eco).write_text(json.dumps({
+        "version": 2, "target_bead": "opensrm-x",
+        "audit_trail": [{"event": "pass_started", "cwd": str(link / ".gates" / "b1")}],
+    }))
+    assert refused(run(eco, "teardown", "b1"))
+    assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_teardown_reads_a_full_state_that_names_another_folder(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    gate_state(eco).write_text(json.dumps({
+        "supervisor": "r5-supervise", "version": 2, "target_bead": "opensrm-x",
+        "current_pass": None, "dry_run": False, "completed_passes": [],
+        "audit_trail": [{"event": "round0_completed", "steps": [{"exit": 0, "duration_s": 1.5}]}],
+        "diff_range": {"nthlayer-workers": {"base": "a" * 40, "head": "b" * 40,
+                                            "worktree": str(eco / ".gates" / "b2")}},
+    }))
+    proc = run(eco, "teardown", "b1")
+    assert proc.returncode == 0, proc.stderr
+    assert not (eco / ".gates" / "b1").exists()
+
+
+def test_verify_fails_a_gated_repo_with_a_detached_head(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    git(eco / ".gates" / "b1" / "nthlayer-workers", "checkout", "-q", "--detach")
+    proc = run(eco, "--json", "verify", "b1")
+    assert proc.returncode == 1, proc.stderr
+    assert failed_checks(proc) == {"gated-branch"}
+
+
+def test_verify_fails_an_input_that_is_no_longer_a_checkout(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    path = eco / ".gates" / "b1" / "nthlayer-common"
+    shutil.rmtree(path)
+    path.mkdir()
+    proc = run(eco, "--json", "verify", "b1")
+    assert proc.returncode == 1, proc.stderr
+    assert failed_checks(proc) == {"input:nthlayer-common"}
+
+
+def test_verify_fails_a_source_whose_pinned_input_is_missing(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    shutil.rmtree(eco / ".gates" / "b1" / "nthlayer-common")
+    proc = run(eco, "--json", "verify", "b1")
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"input:nthlayer-common", "source:nthlayer-common"}
+
+
+def test_verify_fails_an_unpinned_source_even_with_a_directory_of_its_name(eco: Path) -> None:
+    commit(eco / "nthlayer-workers", "pyproject.toml",
+           SOURCE_LINE + "\n" + 'nthlayer-bench = { path = "../nthlayer-bench" }\n' + SPEC_LINE + "\n")
+    git(eco / "nthlayer-workers", "branch", "-f", "feat-x")
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 1
+    (eco / ".gates" / "b1" / "nthlayer-bench").mkdir()
+    proc = run(eco, "--json", "verify", "b1")
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"source:nthlayer-bench"}
+
+
+def test_with_a_member_already_an_input_pins_it_once(eco: Path) -> None:
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x",
+               "--with", "nthlayer-common")
+    assert proc.returncode == 0, proc.stderr
+    assert set(inputs(eco, "b1")["inputs"]) == {"nthlayer-common", "opensrm", "nthlayer"}
+
+
+def test_repin_waits_for_a_repin_already_holding_the_folder(eco: Path) -> None:
+    import fcntl
+    import os
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    release = commit(eco / "nthlayer-common", "release.txt", "5.22.0\n")
+    fd = os.open(eco / ".gates" / "b1", os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        proc = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--root", str(eco), "repin", "b1", "nthlayer-common", release],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with pytest.raises(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        assert inputs(eco, "b1")["history"] == []
+    finally:
+        os.close(fd)
+    proc.communicate(timeout=60)
+    assert proc.returncode == 0
+    assert inputs(eco, "b1")["inputs"]["nthlayer-common"] == release
+
+
+def test_repin_exits_with_the_verify_result(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    git(eco / ".gates" / "b1" / "nthlayer-workers", "checkout", "-q", "-b", "other")
+    release = commit(eco / "nthlayer-common", "release.txt", "5.22.0\n")
+    proc = run(eco, "--json", "repin", "b1", "nthlayer-common", release)
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"gated-branch"}
+    assert inputs(eco, "b1")["inputs"]["nthlayer-common"] == release
+
+
+@pytest.mark.parametrize("name", [".inputs.json.bak", "notes.tmp"])
+def test_teardown_refuses_a_file_that_is_not_its_own_tmp_file(eco: Path, name: str) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    backup = eco / ".gates" / "b1" / name
+    backup.write_text("{}")
+    assert refused(run(eco, "teardown", "b1"))
+    assert backup.is_file()
+
+
+@pytest.mark.parametrize("missing", ["--repo", "--branch"])
+def test_build_without_a_required_option_is_a_usage_error(eco: Path, missing: str) -> None:
+    args = {"--repo": "nthlayer-workers", "--branch": "feat-x"}
+    del args[missing]
+    proc = run(eco, "build", "b1", *[x for kv in args.items() for x in kv])
+    assert proc.returncode == 2
+    assert not (eco / ".gates").exists()
+
+
+def test_teardown_is_not_blocked_by_an_unreadable_state_naming_another_folder(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    gate_state(eco).write_text('{"gate_folder": "' + str(eco / ".gates" / "b2") + '"')
+    proc = run(eco, "teardown", "b1")
+    assert proc.returncode == 0, proc.stderr
+    assert not (eco / ".gates" / "b1").exists()
+
+
+def test_verify_fails_an_opensrm_whose_examples_hold_no_yaml(eco: Path) -> None:
+    opensrm = eco / "opensrm"
+    git(opensrm, "rm", "-q", "spec/v2/examples/services/api.yaml")
+    commit(opensrm, "spec/v2/examples/services/README.md", "examples move here\n")
+    proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 1
+    assert failed_checks(proc) == {"spec-examples"}
+
+
+@pytest.mark.parametrize("argv", [["build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x"],
+                                  ["--root", "."]])
+def test_a_missing_root_or_command_is_a_usage_error(eco: Path, argv: list) -> None:
+    proc = subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True,
+                          cwd=eco)
+    assert proc.returncode == 2
+    assert "Traceback" not in proc.stderr
+    assert not (eco / ".gates").exists()
