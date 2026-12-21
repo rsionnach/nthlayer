@@ -265,7 +265,18 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     nodes = building[0][1]
     assigns = assigns_in(nodes)
     roots = {name for name, call in assigns if called(call, "ArgumentParser")}
-    bound = roots | {name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")}
+    if len(roots) > 1:
+        # a parents=[...] helper or a second CLI: whose options are whose is not readable
+        return f"binds more than one ArgumentParser ({', '.join(sorted(roots))}) in {building[0][0]}"
+    # an argument group's add_argument declares options of the parser it belongs to
+    group_of = {
+        name: call.func.value.id for name, call in assigns
+        if (called(call, "add_argument_group") or called(call, "add_mutually_exclusive_group"))
+        and isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
+    }
+    bound = roots | set(group_of) | {
+        name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
+    }
     targets = [
         t.id for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))
         for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)
@@ -286,7 +297,11 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
                 and node.func.attr == "add_argument" and isinstance(node.func.value, ast.Name):
             flags = {a.value for a in node.args
                      if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("-")}
-            options.setdefault(node.func.value.id, set()).update(flags)
+            owner, seen = node.func.value.id, set()
+            while owner in group_of and owner not in seen:  # a group nested in a group
+                seen.add(owner)
+                owner = group_of[owner]
+            options.setdefault(owner, set()).update(flags)
     return roots, subs, options
 
 

@@ -91,10 +91,11 @@ own config (cm-exes).
 - **`command` reads one module.** Added under opensrm-ross as a static read
   rather than installing each member and running `--help`, which would cost
   network and time in CI. The CLI is read in the one function (or module
-  body) that calls `ArgumentParser`, with parsers told apart by name. A CLI
-  built across modules or functions, or one that binds a parser name twice
-  (`p = sub.add_parser(...)` per subcommand), reads as stale with that
-  reason; cite the handler's `symbol` for it instead. `affected` does not
+  body) that calls `ArgumentParser`, with parsers told apart by name (an
+  argument group's flags count as its parser's). A CLI built across modules
+  or functions, one with more than one `ArgumentParser` (a `parents=[...]`
+  helper), or one that binds a parser or group name twice (`p =
+  sub.add_parser(...)` per subcommand) reads as stale with that reason; cite the handler's `symbol` for it instead. `affected` does not
   match command citations to changed paths.
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`

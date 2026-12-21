@@ -281,6 +281,9 @@ def main():
     config_sub = config.add_subparsers(dest="action")
     show = config_sub.add_parser("show")
     show.add_argument("--all")
+    output = build.add_argument_group("output")
+    exclusive = output.add_mutually_exclusive_group()
+    exclusive.add_argument("--json")
 
     def reset():
         # a function nested in main is its own scope: this parser is not main's
@@ -310,6 +313,7 @@ def cli_member(root: Path, scripts: str | None = None) -> None:
 @pytest.mark.parametrize("command", [
     "lib:libcli serve --port",
     "lib:libcli build --out -o",
+    "lib:libcli build --json",           # declared on a group nested in a group of build
     "lib:libcli --verbose",
     "lib:libcli config",
     "lib:libcli build --help",           # argparse adds -h/--help
@@ -328,6 +332,7 @@ def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
     # argparse reads a root option only before the subcommand
     ("lib:libcli serve --verbose", "libcli serve declares no --verbose"),
     ("lib:libcli show", "libcli has no subcommand 'show'"),             # nested under config
+    ("lib:libcli serve --json", "libcli serve declares no --json"),     # build's group, not serve's
     ("lib:libcli deploy", "libcli has no subcommand 'deploy'"),
     ("lib:nothere", "no console script 'nothere' in [project.scripts]"),
     ("lib:libgone", "script 'libgone' points at 'lib.gone:main', which has no file under src/"),
@@ -363,6 +368,19 @@ def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, 
     "    parser.add_argument(\"--format\")\n"
     "def other():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--unrelated\")\n",
     "rebind.py builds an ArgumentParser in main, other, not in exactly one function; cite the handler's symbol"),
+    # g is rebound to a group of each subcommand, so its options cannot be told apart
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "plan = sub.add_parser(\"plan\")\napply = sub.add_parser(\"apply\")\n"
+    "g = plan.add_argument_group(\"x\")\ng.add_argument(\"--format\")\n"
+    "g = apply.add_argument_group(\"y\")\n",
+    "rebind.py binds g to more than one parser in <module>; cite the handler's symbol"),
+    # a second ArgumentParser in the same function (a parents=[...] helper)
+    (
+    "import argparse\ndef main():\n    common = argparse.ArgumentParser(add_help=False)\n"
+    "    common.add_argument(\"--unrelated\")\n"
+    "    parser = argparse.ArgumentParser(parents=[common])\n    parser.add_argument(\"--format\")\n",
+    "rebind.py binds more than one ArgumentParser (common, parser) in main; cite the handler's symbol"),
 ])
 def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys, source, why):
     root = workspace(tmp_path, {"a.md": page(command=["lib:librebind --format"])})
