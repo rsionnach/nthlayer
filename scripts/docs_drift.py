@@ -202,7 +202,7 @@ def script_module(member_dir: Path, script: str) -> Path | str:
         return "no pyproject.toml"
     try:
         project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         return f"pyproject.toml does not parse: {e}"
     if not isinstance(project, dict):
         return "[project] in pyproject.toml is not a table"
@@ -212,7 +212,10 @@ def script_module(member_dir: Path, script: str) -> Path | str:
     target = scripts.get(script)
     if not isinstance(target, str):
         return f"no console script {script!r} in [project.scripts]"
-    module = target.partition(":")[0].strip().replace(".", "/")
+    dotted = target.partition(":")[0].strip()
+    if not all(part.isidentifier() for part in dotted.split(".")):
+        return f"script {script!r} points at {target!r}, which is not <module>:<function>"
+    module = dotted.replace(".", "/")
     for f in (member_dir / "src" / f"{module}.py", member_dir / "src" / module / "__init__.py"):
         if f.is_file():
             return f
@@ -239,14 +242,21 @@ def _scopes(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
 def _adds_help(call: ast.Call) -> bool:
     """Whether a parser constructor keeps argparse's -h/--help: no add_help, or add_help=True.
 
-    Anything else, add_help=False, a computed value or **kwargs that may carry
-    it, reads as no help, so a cited -h/--help is stale rather than assumed.
+    Anything else, add_help=False, a computed value, **kwargs or a positional
+    past prog that may carry it, or prefix_chars without '-', reads as no
+    help, so a cited -h/--help is stale rather than assumed.
     """
+    if len(call.args) > 1:  # past prog, a positional may be add_help or prefix_chars
+        return False
     for kw in call.keywords:
         if kw.arg is None:
             return False
-        if kw.arg == "add_help":
-            return isinstance(kw.value, ast.Constant) and kw.value.value is True
+        if kw.arg == "add_help" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True):
+            return False
+        # argparse names help with '-' only when prefix_chars contains it
+        if kw.arg == "prefix_chars" and not (isinstance(kw.value, ast.Constant)
+                                             and isinstance(kw.value.value, str) and "-" in kw.value.value):
+            return False
     return True
 
 
@@ -302,7 +312,7 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
         name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
     }
     # every binding of a name counts (=, :=, +=, annotated, for and with
-    # targets): a parser name rebound by any of them is no longer one parser.
+    # targets, below the rest): a parser name rebound by any of them is no longer one parser.
     # A comprehension's own target binds in the comprehension's scope, not here.
     in_comprehension = {
         id(name) for node in nodes if isinstance(node, ast.comprehension)
@@ -310,6 +320,17 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     }
     targets = [node.id for node in nodes
                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) not in in_comprehension]
+    # and the bindings that are not Name nodes: except ... as, import ... as,
+    # and match captures
+    for node in nodes:
+        if isinstance(node, ast.ExceptHandler) and node.name:
+            targets.append(node.name)
+        elif isinstance(node, ast.alias):
+            targets.append(node.asname or node.name.partition(".")[0])
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            targets.append(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            targets.append(node.rest)
     reused = sorted(name for name in bound if targets.count(name) > 1)
     if reused:
         return f"binds {', '.join(reused)} to more than one parser in {building[0][0]}"

@@ -97,11 +97,12 @@ own config (cm-exes).
   argument group's flags count as its parser's). A CLI built across modules
   or functions, one with more than one `ArgumentParser` (a `parents=[...]`
   helper), or one that binds a parser or group name twice, by any binding
-  (`p = sub.add_parser(...)` per subcommand, a walrus, a `for` target),
-  reads as stale with that reason; cite the handler's `symbol` for it
-  instead. `-h`/`--help` hold only on a parser that keeps them: no
-  `add_help`, or a literal `add_help=True`; a computed value or `**kwargs`
-  reads as no help (opensrm-ejor). `affected` matches a command citation
+  (`p = sub.add_parser(...)` per subcommand, a walrus, a `for`, `with`,
+  `except ... as`, `import ... as` or `match` capture), reads as stale with
+  that reason; cite the handler's `symbol` for it instead. `-h`/`--help`
+  hold only on a parser that keeps them: no `add_help`, or a literal
+  `add_help=True`, and a `prefix_chars` with `-`; a computed value,
+  `**kwargs` or a positional past `prog` reads as no help (opensrm-ejor). `affected` matches a command citation
   to its member's `pyproject.toml`, and with `--root` to the console
   script's module too; a CLI change in another module of the member is
   not matched.

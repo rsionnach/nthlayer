@@ -399,6 +399,22 @@ def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, 
     "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
     "for p in [sub.add_parser(\"apply\")]:\n    p.add_argument(\"--output-dir\")\n",
     "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    # and the bindings that are not Name nodes: except-as, import-as, a match capture
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "try:\n    pass\nexcept Exception as p:\n    pass\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "import os as p\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "match 1:\n    case p:\n        pass\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
 ])
 def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys, source, why):
     root = workspace(tmp_path, {"a.md": page(command=["lib:librebind --format"])})
@@ -445,6 +461,9 @@ def test_a_command_whose_module_builds_no_parser_is_stale(tmp_path, capsys):
     ("p = argparse.ArgumentParser(add_help=False)\n", "lib:libnohelp -h"),
     ("p = argparse.ArgumentParser(**OPTS)\n", "lib:libnohelp --help"),          # may carry add_help
     ("p = argparse.ArgumentParser(add_help=HELP)\n", "lib:libnohelp --help"),    # computed
+    ("p = argparse.ArgumentParser(prefix_chars=\"+\")\n", "lib:libnohelp --help"),  # help is +h/++help
+    ("p = argparse.ArgumentParser(\"x\", None, None, None, [], argparse.HelpFormatter, \"-\", None, None,"
+     " \"error\", False)\n", "lib:libnohelp --help"),                                 # add_help positionally
     ("p = argparse.ArgumentParser()\ns = p.add_subparsers()\nplan = s.add_parser(\"plan\", add_help=False)\n",
      "lib:libnohelp plan --help"),
 ])
@@ -460,13 +479,15 @@ def test_help_a_parser_keeps_explicitly_holds(tmp_path, capsys):
     root = workspace(tmp_path, {"a.md": page(command=["lib:libhelp -h"])})
     cli_member(root, scripts='libhelp = "lib.helpful:main"\n')
     (root / "lib" / "src" / "lib" / "helpful.py").write_text(
-        "import argparse\np = argparse.ArgumentParser(add_help=True, prog=\"x\")\n")
+        "import argparse\np = argparse.ArgumentParser(\"x\", add_help=True, prefix_chars=\"-+\")\n")
     assert run(root, capsys) == (0, [])
 
 
 @pytest.mark.parametrize("pyproject,why", [
     ("project = 1\n", "[project] in pyproject.toml is not a table"),
     ("[project]\nname = \"lib\"\nscripts = \"x\"\n", "[project.scripts] in pyproject.toml is not a table"),
+    ("[project.scripts]\nlibcli = \".lib.cli:main\"\n",
+     "script 'libcli' points at '.lib.cli:main', which is not <module>:<function>"),
 ])
 def test_a_command_in_a_member_whose_pyproject_is_misshapen_is_stale(tmp_path, capsys, pyproject, why):
     root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
@@ -475,6 +496,15 @@ def test_a_command_in_a_member_whose_pyproject_is_misshapen_is_stale(tmp_path, c
     assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libcli")])
     [(_, _, _, reason)], _, _ = check(root)
     assert reason == why
+
+
+def test_a_command_in_a_member_whose_pyproject_is_not_utf8_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
+    cli_member(root)
+    (root / "lib" / "pyproject.toml").write_bytes(b"[project]\nname = \"\xff\"\n")
+    assert run(root, capsys) == (2, [("site/a.md", "command", "lib:libcli")])
+    [(_, _, _, reason)], _, _ = check(root)
+    assert reason.startswith("pyproject.toml does not parse: ")
 
 
 def test_a_command_in_a_member_without_a_pyproject_is_stale(tmp_path, capsys):
@@ -667,6 +697,20 @@ def test_affected_lists_pages_whose_command_reads_a_changed_file(tmp_path, capsy
     argv = ["affected", "--config", str(root / "docs" / "docs-drift.yaml"), "--changed", changed]
     assert docs_drift.main(argv + (["--root", str(root)] if with_root else [])) == 0
     assert capsys.readouterr().out.splitlines() == (["site/a.md"] if listed else [])
+
+
+@pytest.mark.parametrize("pyproject", [
+    b"[project]\nname = \"\xff\"\n",                                # not UTF-8
+    b"[project.scripts]\nlibcli = \".tmp.x:main\"\n",                 # not a module path
+])
+def test_affected_with_root_reads_a_broken_pyproject_without_crashing(tmp_path, capsys, pyproject):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libcli"])})
+    cli_member(root)
+    (root / "lib" / "pyproject.toml").write_bytes(pyproject)
+    argv = ["affected", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root),
+            "--changed", "lib/pyproject.toml"]
+    assert docs_drift.main(argv) == 0
+    assert capsys.readouterr().out.splitlines() == ["site/a.md"]
 
 
 # --- this repo's own declarations -------------------------------------------
