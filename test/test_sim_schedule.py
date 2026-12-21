@@ -25,7 +25,7 @@ def test_cooldown_is_lookback_plus_skew_plus_a_minute():
     assert COOLDOWN_SECONDS == 1800 + 60 + 60
 
 
-@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 4])
 def test_no_two_incidents_on_a_cluster_inside_the_cooldown(seed):
     rng = random.Random(seed)
     clusters = CLUSTERS[: rng.randint(1, len(CLUSTERS))]
