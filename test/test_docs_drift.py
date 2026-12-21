@@ -271,6 +271,28 @@ def test_a_malformed_declaration_cannot_run(tmp_path, capsys, pages, manifest):
     assert run(root, capsys) == (1, [])
 
 
+@pytest.mark.parametrize("text", [
+    "\ufeff---\nsources:\n  path: [lib/src/lib/gone.py]\n---\n# Page\n",    # BOM
+    "--- \nsources:\n  path: [lib/src/lib/gone.py]\n---\t\n# Page\n",        # trailing blanks on the fences
+    "---\r\nsources:\r\n  path: [lib/src/lib/gone.py]\r\n---\r\n# Page\r\n",  # CRLF
+    "---\nsources:\n  path: [lib/src/lib/gone.py]\n---",                      # ends at the fence
+])
+def test_front_matter_mkdocs_accepts_is_read_not_dropped(tmp_path, capsys, text):
+    # MkDocs reads pages as utf-8-sig and fences as ^-{3}[ \t]*$; a page it
+    # treats as having front matter must not be counted as citing nothing.
+    root = workspace(tmp_path, {"a.md": text})
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "path", "lib/src/lib/gone.py")])
+
+
+def test_an_unknown_schema_root_cannot_run(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(field=["spec.slo"])},
+                     config_extra="schema: lib/schema.json\nschema_root: NoSuchDefinition\n")
+    schema_path = _ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json"
+    (tmp_path / "lib" / "schema.json").write_text(schema_path.read_text())
+    assert run(root, capsys) == (1, [])
+
+
 @pytest.mark.parametrize("cite", ["other/src/x.py", "lib", "src/lib/core.py"])
 def test_a_citation_naming_no_member_is_stale(tmp_path, capsys, cite):
     root = workspace(tmp_path, {"a.md": page(path=[cite])})

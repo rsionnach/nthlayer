@@ -46,13 +46,20 @@ class ConfigError(Exception):
 
 
 def front_matter(text: str) -> dict | None:
-    """The YAML front matter of a markdown page, or None if it has none."""
-    if not text.startswith("---\n"):
+    """The YAML front matter of a markdown page, or None if it has none.
+
+    Read as MkDocs reads it: a leading BOM is ignored, and the fence lines
+    are ``---`` with optional trailing spaces or tabs.
+    """
+    lines = text.removeprefix("\ufeff").split("\n")
+    if lines[0].rstrip(" \t\r") != "---":
         return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
+    for end in range(1, len(lines)):
+        if lines[end].rstrip(" \t\r") == "---":
+            break
+    else:
         raise ValueError("front matter is not closed by a '---' line")
-    data = yaml.safe_load(text[4:end]) or {}
+    data = yaml.safe_load("\n".join(lines[1:end])) or {}
     if not isinstance(data, dict):
         raise ValueError("front matter is not a mapping")
     return data
@@ -285,6 +292,10 @@ def run_check(cfg: dict, root: Path) -> tuple[list[tuple[str, str, str, str]], i
             schema = json.loads((root / cfg["schema"]).read_text())
         except (OSError, ValueError) as e:
             raise ConfigError(f"schema {cfg['schema']}: {e}") from e
+    if schema is not None:
+        start = cfg.get("schema_root", "ServiceManifest")
+        if start not in schema.get("definitions", schema.get("$defs", {})):
+            raise ConfigError(f"schema {cfg['schema']} defines no {start!r} (schema_root)")
     stale = []
     count = 0
     for page, sources in sorted(pages.items()):

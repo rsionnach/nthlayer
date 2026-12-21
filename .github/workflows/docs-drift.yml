@@ -70,6 +70,9 @@ jobs:
           pytest -q nthlayer/test/test_docs_drift.py
 
       - name: docs drift (members at main)
+        # Runs even when the tests failed: their real-tree test fails on the
+        # same drift, and this step is the one that writes the summary.
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           # The checker exits 2 on stale citations; record that, write the
