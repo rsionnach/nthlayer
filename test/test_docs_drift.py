@@ -351,6 +351,12 @@ def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, 
     "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
     "p = sub.add_parser(\"apply\")\np.add_argument(\"--output-dir\")\n",
     "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
+    # an annotated assignment rebinds p as well
+    (
+    "import argparse\nparser = argparse.ArgumentParser()\nsub = parser.add_subparsers()\n"
+    "p = sub.add_parser(\"plan\")\np.add_argument(\"--format\")\n"
+    "p: argparse.ArgumentParser = sub.add_parser(\"apply\")\n",
+    "rebind.py binds p to more than one parser in <module>; cite the handler's symbol"),
     # two root parsers, in two functions
     (
     "import argparse\ndef main():\n    parser = argparse.ArgumentParser()\n"
@@ -365,6 +371,16 @@ def test_a_command_whose_parsers_cannot_be_told_apart_is_stale(tmp_path, capsys,
     assert run(root, capsys) == (2, [("site/a.md", "command", "lib:librebind --format")])
     [(_, _, _, reason)], _, _ = check(root)
     assert reason == why
+
+
+def test_a_command_whose_cli_is_built_in_an_async_function_holds(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(command=["lib:libasync --x"])})
+    cli_member(root, scripts='libasync = "lib.aio:main"\n')
+    (root / "lib" / "src" / "lib" / "aio.py").write_text(
+        "import argparse\n\n\nasync def main():\n    parser = argparse.ArgumentParser()\n"
+        "    parser.add_argument(\"--x\")\n"
+    )
+    assert run(root, capsys) == (0, [])
 
 
 def test_a_command_in_a_member_without_a_pyproject_is_stale(tmp_path, capsys):
