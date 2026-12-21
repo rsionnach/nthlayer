@@ -2,42 +2,42 @@ name: 'NthLayer Reliability Check'
 description: 'Validate service reliability in CI/CD via the NthLayer compiler. SLO/alert/dashboard generation, build-time policy validation, and dependency analysis.'
 author: 'NthLayer'
 
-# Note on advertised commands (2026-04-26 repurpose):
+# What this action runs [opensrm-crpf]:
 #
-# This action delegates to nthlayer-generate (the deterministic compiler) at
-# a pinned tag. Earlier versions of the action.yml description listed
-# `check-deploy`, `drift`, `blast-radius`, and `validate-slo` as supported
-# commands. Those commands were never part of the nthlayer CLI surface — they
-# were stale references to runtime tooling that lives elsewhere in the
-# ecosystem (now in nthlayer-workers, accessed via nthlayer-core's HTTP API).
-# The repurposed action no longer advertises them. Generator commands only.
+# It installs nthlayer-generate (the deterministic compiler) at a pinned
+# release and runs one of three commands on one srm/v2 manifest: `plan`
+# (structured JSON result, SARIF and a PR comment), `validate` or `apply`
+# (pass or fail from the exit code; apply writes to .nthlayer-output/generated
+# and never pushes). A run that cannot reach a verdict fails, whatever
+# fail-on says (docs/superpowers/decisions/fail-closed.md). Runtime checks
+# such as the deploy gate are `nthlayer-workers gate`, not this action.
 
 inputs:
   command:
-    description: 'NthLayer compiler command to run (plan, apply, validate, validate-spec, lint, generate-dashboard, generate-alerts)'
+    description: 'nthlayer-generate command to run: plan (structured result, SARIF and PR comment), validate or apply (pass or fail from the exit code)'
     required: false
     default: 'plan'
   service:
-    description: 'Path to service.yaml file'
+    description: 'Path to the service manifest (srm/v2)'
     required: true
   environment:
     description: 'Deployment environment (dev, staging, prod)'
     required: false
     default: 'prod'
   prometheus-url:
-    description: 'Prometheus server URL (for dashboard validate / metric discovery)'
+    description: 'Ignored (no command this action runs reads it); kept so existing workflows parse'
     required: false
   prometheus-username:
-    description: 'Prometheus basic auth username'
+    description: 'Ignored; kept so existing workflows parse'
     required: false
   prometheus-password:
-    description: 'Prometheus basic auth password'
+    description: 'Ignored; kept so existing workflows parse'
     required: false
   grafana-url:
-    description: 'Grafana server URL'
+    description: 'Ignored; kept so existing workflows parse'
     required: false
   grafana-api-key:
-    description: 'Grafana API key'
+    description: 'Ignored; kept so existing workflows parse'
     required: false
   fail-on:
     description: 'Failure threshold (error, warning, none)'
@@ -79,84 +79,150 @@ runs:
 
     - name: Install NthLayer compiler (nthlayer-generate, pinned)
       shell: bash
-      # Pinned to a specific nthlayer-generate version so action behaviour is
-      # explicit, never implicit via an upstream default branch. Bump this
-      # version deliberately when adopting nthlayer-generate releases — see
-      # CLAUDE.md "When working in this repo" for the version-pinning invariant.
-      #
-      # The nthlayer-generate package on PyPI declares both `nthlayer` and
-      # `nthlayer-generate` as console scripts, so existing `nthlayer <command>`
-      # invocations in this action continue to work unchanged.
-      run: pip install 'nthlayer-generate==1.0.0'
+      # Pinned to a specific nthlayer-generate release so action behaviour is
+      # explicit, never implicit via an upstream default (front-door CLAUDE.md
+      # hard rule 2). Bump it deliberately, together with test/test_action.py's
+      # fixtures, which are recorded from this release [opensrm-crpf].
+      run: pip install --disable-pip-version-check 'nthlayer-generate==5.0.14'
 
     - name: Run NthLayer Check
       id: run
       shell: bash
+      # Every input reaches the script through env, never through an
+      # expression inside run:, so an input cannot inject shell [opensrm-crpf].
       env:
-        PROMETHEUS_URL: ${{ inputs.prometheus-url }}
-        PROMETHEUS_USERNAME: ${{ inputs.prometheus-username }}
-        PROMETHEUS_PASSWORD: ${{ inputs.prometheus-password }}
-        GRAFANA_URL: ${{ inputs.grafana-url }}
-        GRAFANA_API_KEY: ${{ inputs.grafana-api-key }}
+        NL_COMMAND: ${{ inputs.command }}
+        NL_SERVICE: ${{ inputs.service }}
+        NL_ENVIRONMENT: ${{ inputs.environment }}
+        NL_FAIL_ON: ${{ inputs.fail-on }}
+        NL_PROMETHEUS_URL: ${{ inputs.prometheus-url }}
+        NL_PROMETHEUS_USERNAME: ${{ inputs.prometheus-username }}
+        NL_PROMETHEUS_PASSWORD: ${{ inputs.prometheus-password }}
+        NL_GRAFANA_URL: ${{ inputs.grafana-url }}
+        NL_GRAFANA_API_KEY: ${{ inputs.grafana-api-key }}
       run: |
-        set +e
+        set +e -uo pipefail  # the runner starts bash with -e; exit codes are read below
+        out=.nthlayer-output
+        mkdir -p "$out"
+        # A second use of the action in one job must not report the first's files.
+        rm -f "$out/result.json" "$out/result.txt" "$out/results.sarif" "$out/comment.md" "$out/stderr.txt"
 
-        # Create output directory
-        mkdir -p .nthlayer-output
+        # Inputs no command in this action reads. Kept declared so existing
+        # workflows still parse; warned about so nobody thinks they apply.
+        for name in PROMETHEUS_URL PROMETHEUS_USERNAME PROMETHEUS_PASSWORD GRAFANA_URL GRAFANA_API_KEY; do
+          var="NL_$name"
+          if [ -n "${!var:-}" ]; then
+            echo "::warning::input $(echo "$name" | tr 'A-Z_' 'a-z-') is ignored: no command this action runs reads it"
+          fi
+        done
 
-        # Build command arguments
-        CMD="nthlayer ${{ inputs.command }} ${{ inputs.service }}"
-
-        if [ -n "$PROMETHEUS_URL" ]; then
-          CMD="$CMD --prometheus-url $PROMETHEUS_URL"
+        args=("$NL_SERVICE")
+        if [ -n "$NL_ENVIRONMENT" ] && [ "$NL_ENVIRONMENT" != "prod" ]; then
+          args+=(--env "$NL_ENVIRONMENT")
         fi
 
-        if [ "${{ inputs.environment }}" != "prod" ]; then
-          CMD="$CMD --env ${{ inputs.environment }}"
-        fi
-
-        # Run command with JSON output to capture results
-        $CMD --format json > .nthlayer-output/result.json 2>&1
-        EXIT_CODE=$?
-
-        # Generate SARIF output
-        $CMD --format sarif --output .nthlayer-output/results.sarif 2>/dev/null || true
-
-        # Generate Markdown output for PR comment
-        $CMD --format markdown > .nthlayer-output/comment.md 2>/dev/null || true
-
-        set -e
-
-        # Parse JSON result for outputs
-        if [ -f .nthlayer-output/result.json ]; then
-          STATUS=$(cat .nthlayer-output/result.json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('status','unknown'))" 2>/dev/null || echo "unknown")
-          ERRORS=$(cat .nthlayer-output/result.json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('errors',0))" 2>/dev/null || echo "0")
-          WARNINGS=$(cat .nthlayer-output/result.json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('warnings',0))" 2>/dev/null || echo "0")
+        # Each command's branch below sets these; until one does, the run has
+        # not passed.
+        errors=0
+        warnings=0
+        status=fail
+        plan_readable=false
+        # A manifest that is not there is never a verdict: generate reports it
+        # as an ordinary failed check (exit 1), which fail-on: none would pass.
+        if [ ! -f "$NL_SERVICE" ] || [ ! -r "$NL_SERVICE" ]; then
+          echo "::error::service manifest '$NL_SERVICE' is not a readable file"
+          errors=1
+          code=2
         else
-          STATUS="fail"
-          ERRORS="1"
-          WARNINGS="0"
+          case "$NL_COMMAND" in
+            plan)
+              nthlayer plan "${args[@]}" --format json > "$out/result.json" 2> "$out/stderr.txt"
+              code=$?
+              if read -r status errors warnings < <(python3 -c '
+        import json, sys
+        try:
+            s = json.load(open(sys.argv[1]))["summary"]
+            print(s["status"], int(s["errors"]), int(s["warnings"]))
+        except Exception:
+            sys.exit(1)
+        ' "$out/result.json"); then
+                plan_readable=true
+              else
+                status=fail
+                errors=1
+                warnings=0
+                echo "::error::nthlayer plan exit $code; its JSON result could not be read"
+              fi
+              # A failed exit or a failed status is at least one error, so
+              # fail-on: error catches it even if the summary counted none.
+              if [ "$code" -ne 0 ] || [ "$status" = fail ]; then
+                status=fail
+                [ "$errors" -gt 0 ] || errors=1
+              fi
+              # plan exits 1 when its checks fail but still writes the SARIF and
+              # the comment, which matter most then; keep any non-empty file.
+              nthlayer plan "${args[@]}" --format sarif --output "$out/results.sarif" > /dev/null 2>> "$out/stderr.txt"
+              if [ ! -s "$out/results.sarif" ]; then
+                rm -f "$out/results.sarif"
+                echo "::warning::nthlayer plan wrote no SARIF"
+              fi
+              nthlayer plan "${args[@]}" --format markdown > "$out/comment.md" 2>> "$out/stderr.txt"
+              if [ ! -s "$out/comment.md" ]; then
+                rm -f "$out/comment.md"
+                echo "::warning::nthlayer plan wrote no PR comment"
+              fi
+              ;;
+            validate)
+              nthlayer validate "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
+              code=${PIPESTATUS[0]}
+              ;;
+            apply)
+              nthlayer apply "${args[@]}" --output-dir "$out/generated" 2> "$out/stderr.txt" | tee "$out/result.txt"
+              code=${PIPESTATUS[0]}
+              ;;
+            *)
+              echo "::error::command '$NL_COMMAND' is not supported; use plan, validate or apply"
+              code=2
+              ;;
+          esac
+        fi
+        if [ "$NL_COMMAND" != plan ]; then
+          if [ "$code" -eq 0 ]; then status=pass; else status=fail; errors=1; fi
+        fi
+        if [ -s "$out/stderr.txt" ]; then
+          cat "$out/stderr.txt" >&2
         fi
 
-        echo "status=$STATUS" >> $GITHUB_OUTPUT
-        echo "errors=$ERRORS" >> $GITHUB_OUTPUT
-        echo "warnings=$WARNINGS" >> $GITHUB_OUTPUT
-        echo "sarif_file=.nthlayer-output/results.sarif" >> $GITHUB_OUTPUT
+        # Undecided: the command did not run to a verdict (a usage error,
+        # a crash, or a plan result that could not be read). It fails the
+        # step even with fail-on: none, because it is not a pass
+        # (docs/superpowers/decisions/fail-closed.md).
+        undecided=false
+        if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then undecided=true; fi
+        if [ "$NL_COMMAND" = plan ] && [ "$plan_readable" != true ]; then undecided=true; fi
 
-        # Store JSON result (escape for GitHub Actions)
-        JSON_RESULT=$(cat .nthlayer-output/result.json | tr '\n' ' ' | sed 's/"/\\"/g' || echo "{}")
-        echo "json_result=$JSON_RESULT" >> $GITHUB_OUTPUT
+        should_fail=$undecided
+        case "$NL_FAIL_ON" in
+          error) [ "$errors" -gt 0 ] && should_fail=true ;;
+          warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
+          none) ;;
+          *) echo "::error::fail-on '$NL_FAIL_ON' is not one of error, warning, none"; should_fail=true ;;
+        esac
 
-        # Determine if we should fail
-        SHOULD_FAIL=false
-        if [ "${{ inputs.fail-on }}" = "error" ] && [ "$ERRORS" -gt 0 ]; then
-          SHOULD_FAIL=true
-        elif [ "${{ inputs.fail-on }}" = "warning" ] && [ "$WARNINGS" -gt 0 -o "$ERRORS" -gt 0 ]; then
-          SHOULD_FAIL=true
-        fi
-
-        # Save failure state for later steps
-        echo "should_fail=$SHOULD_FAIL" >> $GITHUB_OUTPUT
+        {
+          echo "status=$status"
+          echo "errors=$errors"
+          echo "warnings=$warnings"
+          echo "should_fail=$should_fail"
+          if [ -s "$out/results.sarif" ]; then echo "sarif_file=$out/results.sarif"; fi
+          if [ "$plan_readable" = true ]; then
+            delim="NTHLAYER_JSON_$RANDOM$RANDOM"
+            echo "json_result<<$delim"
+            cat "$out/result.json"
+            echo
+            echo "$delim"
+          fi
+        } >> "$GITHUB_OUTPUT"
 
     - name: Upload SARIF to GitHub Security
       if: inputs.upload-sarif == 'true' && hashFiles('.nthlayer-output/results.sarif') != ''
@@ -210,8 +276,11 @@ runs:
     - name: Check Failure Threshold
       if: steps.run.outputs.should_fail == 'true'
       shell: bash
+      env:
+        NL_ERRORS: ${{ steps.run.outputs.errors }}
+        NL_WARNINGS: ${{ steps.run.outputs.warnings }}
       run: |
-        echo "::error::NthLayer check failed with ${{ steps.run.outputs.errors }} errors and ${{ steps.run.outputs.warnings }} warnings"
+        echo "::error::NthLayer check failed with $NL_ERRORS errors and $NL_WARNINGS warnings"
         exit 1
 
 branding:

@@ -5,8 +5,26 @@ NthLayer has two places in a pipeline:
 - **Build time:** nthlayer-generate checks each manifest and compiles it. It needs no running services, so it fits any CI job. Its CLI is `nthlayer`.
 - **Deploy time:** `nthlayer-workers gate` asks a running nthlayer-core whether the service has error budget left, before the deploy step. See [Deployment gates](../concepts/deployment-gates.md).
 
-!!! warning "Do not use the GitHub Action in this repository yet"
-    `action.yml` installs nthlayer-generate 1.0.0 and appends `--format json` and `--prometheus-url` to every command. Current generate takes `--format` only on `plan`, so other commands fail to parse, and the action reads the missing result as zero errors and passes (opensrm-crpf). Run the CLI directly, as below.
+## The GitHub Action
+
+`uses: rsionnach/nthlayer@<commit sha>` installs nthlayer-generate 5.0.14 and runs one command on one srm/v2 manifest:
+
+| `command` | What it reports |
+|---|---|
+| `plan` (default) | `status`, `errors`, `warnings` and `json-result` from plan's JSON, a SARIF file for code scanning, and a PR comment |
+| `validate` | pass or fail from the exit code |
+| `apply` | pass or fail from the exit code; files go to `.nthlayer-output/generated`, nothing is pushed |
+
+`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
+
+```yaml
+- uses: rsionnach/nthlayer@<commit sha>
+  with:
+    service: services/checkout-api.yaml
+    fail-on: error
+```
+
+Running the CLI yourself, as below, gives you the other commands and every flag.
 
 ## Build time: validate, compile, check for drift
 
@@ -136,5 +154,5 @@ The same commands work in any CI system; nothing above depends on GitHub.
 - nthlayer-generate: `pyproject.toml:11` (Python 3.11+), `:128-130` (`nthlayer` console script); `src/nthlayer_generate/demo.py:461-498` (`apply` takes one `service_yaml`; `--skip`, `--lint`, push flags), `:600` (`validate`); `src/nthlayer_generate/generators/backstage.py:247` (`generatedAt`); `src/nthlayer_generate/cli/apply.py:180-194` (lint and push after apply, exit codes), `:199-210` (pint missing: warning, exit 0); `src/nthlayer_generate/specs/validator.py:283-291` (file name rule)
 - nthlayer-workers 5.7.0: `nthlayer-workers gate --help`; a run against an unreachable core (exit `1`, `could not fetch manifest`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:80-87` (`gate` flags), `:193-201` (exit codes); `pyproject.toml:11, 92-93`
-- nthlayer (front door): `action.yml:90` (pins `nthlayer-generate==1.0.0`), `:107-119` (`--prometheus-url` and `--format json` appended), `:133` (errors default to `0`)
+- nthlayer (front door): `action.yml` (pinned nthlayer-generate, the three commands, fail-closed result handling); `test/test_action.py`; `.github/workflows/action-smoke.yml`
 - Beads: opensrm-crpf (action), opensrm-riz4 (validate skips the schema; `--lint` without pint exits 0)

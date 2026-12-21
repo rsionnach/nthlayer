@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "invocations": [
+        {
+          "executionSuccessful": false,
+          "toolExecutionNotifications": []
+        }
+      ],
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "broken.yaml"
+                },
+                "region": {
+                  "startColumn": 1,
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Failed to load service: spec.owner is required in v2 manifests"
+          },
+          "ruleId": "NTHLAYER001"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/rsionnach/nthlayer",
+          "name": "NthLayer",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "The declared SLO target cannot be achieved given the availability of upstream dependencies."
+              },
+              "helpUri": "https://rsionnach.github.io/nthlayer/errors/slo-infeasible/",
+              "id": "NTHLAYER001",
+              "name": "SLOInfeasible",
+              "shortDescription": {
+                "text": "SLO target exceeds dependency ceiling"
+              }
+            }
+          ],
+          "version": "5.0.14"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

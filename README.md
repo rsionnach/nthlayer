@@ -89,12 +89,12 @@ nthlayer init
 nthlayer apply service.yaml
 ```
 
-In CI, use this repo's GitHub Action:
+In CI, use this repo's GitHub Action, pinned to a commit (it installs a pinned nthlayer-generate release and fails on any result it cannot read):
 
 ```yaml
-- uses: rsionnach/nthlayer@v1
+- uses: rsionnach/nthlayer@<commit sha>
   with:
-    command: apply
+    command: plan
     service: service.yaml
 ```
 
