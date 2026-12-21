@@ -240,10 +240,11 @@ def _scopes(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
 
 
 def _adds_help(call: ast.Call) -> bool:
-    """Whether a parser constructor keeps argparse's -h/--help: no add_help, or add_help=True.
+    """Whether a parser constructor provably keeps argparse's -h/--help.
 
-    Anything else, add_help=False, a computed value, **kwargs or a positional
-    past prog that may carry it, or prefix_chars without '-', reads as no
+    It does with no add_help or a literal add_help=True, and no prefix_chars
+    or one containing '-'. Anything else, add_help=False, a computed value,
+    **kwargs or a positional past prog that may carry either, reads as no
     help, so a cited -h/--help is stale rather than assumed.
     """
     if len(call.args) > 1:  # past prog, a positional may be add_help or prefix_chars
@@ -267,8 +268,9 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
     object with its subcommand (a nested subcommand is not top level), and
     the option strings each name's add_argument calls declare (a group's
-    under its parser; -h/--help under a parser that keeps them). Parsers are told apart by name, so the CLI is read in
-    the one scope (a function, or the module body) that calls ArgumentParser.
+    under its parser; -h/--help under a parser that keeps them). Parsers are
+    told apart by name, so the CLI is read in the one scope (a function, or
+    the module body) that calls ArgumentParser.
 
     Returns the reason, a str, instead when it cannot be read that way:
     ArgumentParser is called in no scope or in more than one, the scope binds
@@ -311,9 +313,10 @@ def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str,
     bound = roots | set(group_of) | {
         name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
     }
-    # every binding of a name counts (=, :=, +=, annotated, for and with
-    # targets, below the rest): a parser name rebound by any of them is no longer one parser.
-    # A comprehension's own target binds in the comprehension's scope, not here.
+    # Every binding of a name counts, so a parser name rebound by any of them
+    # is no longer one parser: Name targets (=, :=, +=, annotated, for, with)
+    # here, except-as, import-as and match captures in the loop below. A
+    # comprehension's own target binds in the comprehension's scope, not here.
     in_comprehension = {
         id(name) for node in nodes if isinstance(node, ast.comprehension)
         for name in ast.walk(node.target)

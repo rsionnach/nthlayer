@@ -102,10 +102,10 @@ own config (cm-exes).
   that reason; cite the handler's `symbol` for it instead. `-h`/`--help`
   hold only on a parser that keeps them: no `add_help`, or a literal
   `add_help=True`, and a `prefix_chars` with `-`; a computed value,
-  `**kwargs` or a positional past `prog` reads as no help (opensrm-ejor). `affected` matches a command citation
-  to its member's `pyproject.toml`, and with `--root` to the console
-  script's module too; a CLI change in another module of the member is
-  not matched.
+  `**kwargs` or a positional past `prog` reads as no help (opensrm-ejor).
+  `affected` matches a command citation to its member's `pyproject.toml`,
+  and with `--root` to the console script's module too; a CLI change in
+  another module of the member is not matched.
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`
   names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
