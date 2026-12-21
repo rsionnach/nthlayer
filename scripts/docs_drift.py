@@ -11,7 +11,7 @@ or in the manifest the config names (files that cannot carry front matter):
       symbol: [<member>/<path>.py::<Name or Class.method>, ...]
       env:    [<member>:<ENV_VAR or PREFIX_*>, ...]
       field:  [<dotted v2 manifest path, "[]" for array items>, ...]
-      command: [<member>:<script> [subcommand ...] [--flag ...], ...]
+      command: [<member>:<script> [subcommand] [--flag ...], ...]
 
 Commands:
 
@@ -294,7 +294,7 @@ def check_command(member_dir: Path, command: str) -> str | None:
     """None when <script> [subcommand] [--flag ...] is declared by the member's CLI, else why not."""
     words = command.split()
     if not words or words[0].startswith("-"):
-        raise ValueError("must be <member>:<script> [subcommand ...] [--flag ...]")
+        raise ValueError("must be <member>:<script> [subcommand] [--flag ...]")
     script, rest = words[0], words[1:]
     first_flag = next((i for i, w in enumerate(rest) if w.startswith("-")), len(rest))
     subcommands, flags = rest[:first_flag], rest[first_flag:]

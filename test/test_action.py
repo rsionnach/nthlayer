@@ -423,12 +423,15 @@ def test_unknown_fail_on_fails(tmp_path):
     assert out["should_fail"] == "true"
 
 
-def test_an_unknown_fail_on_keeps_an_earlier_no_verdict_cause(tmp_path):
+def test_an_unknown_fail_on_joins_an_earlier_no_verdict_cause(tmp_path):
     out, _, _ = run_action(
         tmp_path, scenario(tmp_path, "pass"), create_service=False, service="nope.yaml", fail_on="sometimes"
     )
     assert out["undecided"] == "true"
-    assert out["no_verdict"] == "service manifest 'nope.yaml' is not a readable file"
+    assert out["no_verdict"] == (
+        "service manifest 'nope.yaml' is not a readable file; "
+        "fail-on 'sometimes' is not one of error, warning, none"
+    )
 
 
 def test_an_unknown_fail_on_is_no_verdict_not_zero_counts(tmp_path):
@@ -447,7 +450,8 @@ def test_an_unknown_fail_on_is_no_verdict_not_zero_counts(tmp_path):
 def run_threshold_step(tmp_path: Path, outputs: dict) -> list[str]:
     """Run "Check Failure Threshold" with the run step's outputs; its ::error:: lines."""
     step = next(s for s in load_action()["runs"]["steps"] if s["name"] == "Check Failure Threshold")
-    assert step["if"] == "steps.run.outputs.should_fail == 'true'"
+    # always(): a failed upload or comment step before it must not skip it
+    assert step["if"] == "always() && steps.run.outputs.should_fail == 'true'"
     out_expr = re.compile(r"\$\{\{\s*steps\.run\.outputs\.([a-z_]+)\s*\}\}")
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     env.update({k: out_expr.sub(lambda m: outputs.get(m.group(1), ""), v) for k, v in step["env"].items()})

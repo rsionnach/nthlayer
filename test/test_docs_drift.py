@@ -334,7 +334,7 @@ def test_a_command_its_cli_declares_holds(tmp_path, capsys, command):
     ("lib:libcli serve 8080", "malformed citation: one subcommand at most"),
     ("lib:libcli serve --port 8080", "malformed citation: cite flags, not their values or arguments"),
     ("lib:libcli serve --port=8080", "malformed citation: cite flags, not their values or arguments"),
-    ("lib:--verbose", "malformed citation: must be <member>:<script> [subcommand ...] [--flag ...]"),
+    ("lib:--verbose", "malformed citation: must be <member>:<script> [subcommand] [--flag ...]"),
 ])
 def test_a_command_its_cli_does_not_declare_is_stale(tmp_path, capsys, command, why):
     root = workspace(tmp_path, {"a.md": page(command=[command])})

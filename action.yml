@@ -57,7 +57,7 @@ outputs:
     description: 'Overall check status (pass, warn, fail)'
     value: ${{ steps.run.outputs.status }}
   errors:
-    description: 'Number of errors: from plan''s JSON summary; for validate and apply, 1 when the command failed, else 0. At least 1 whenever the command''s result could not be read (missing manifest, unsupported command, crash, usage error, unreadable plan result)'
+    description: 'Number of errors: from plan''s JSON summary; for validate and apply, 1 when the command failed, else 0. At least 1 whenever no command result was read (missing manifest, unsupported command, crash, usage error, unreadable plan result)'
     value: ${{ steps.run.outputs.errors }}
   warnings:
     description: 'Number of warnings found'
@@ -226,10 +226,11 @@ runs:
           warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
           none) ;;
           # Without a valid threshold the run cannot judge its own result.
-          # An earlier cause (missing manifest, crash, ...) keeps its place.
+          # It joins any earlier cause (missing manifest, crash, ...) in no_verdict.
           *)
             undecided=true
-            [ -n "$no_verdict" ] || no_verdict="fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"
+            bad_fail_on="fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"
+            no_verdict="${no_verdict:+$no_verdict; }$bad_fail_on"
             should_fail=true
             ;;
         esac
@@ -301,7 +302,8 @@ runs:
           }
 
     - name: Check Failure Threshold
-      if: steps.run.outputs.should_fail == 'true'
+      # always(): a failed SARIF upload or PR comment step must not hide the cause.
+      if: always() && steps.run.outputs.should_fail == 'true'
       shell: bash
       env:
         NL_ERRORS: ${{ steps.run.outputs.errors }}

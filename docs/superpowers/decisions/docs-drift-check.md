@@ -23,7 +23,7 @@ checkout:
 | `symbol` | `nthlayer-common/src/nthlayer_common/manifest/parser/loader.py::load_manifest` | the Python file defines it at module level (a `def`, a `class`, or an assignment), or `Class.method` inside a class. Read with `ast`, never run. |
 | `env` | `nthlayer-workers:RESPOND_APPROVED_ACTIONS`, or `nthlayer-workers:MEASURE_AUTONOMY_*` | the name appears as a string literal in a `.py` file under that member's `src/`; a trailing `*` matches a literal starting with the prefix, f-string parts included (names built as `f"MEASURE_AUTONOMY_{x}"`) |
 | `field` | `spec.dependencies[].service` | the dotted path resolves in `opensrm/spec/v2/schema.json` from `ServiceManifest`, following `$ref`, `allOf`/`anyOf`/`oneOf`, `if`'s `then`/`else` branches and array `items`; a property a branch forbids (`false`) does not count. v2 only; v1 is deprecated. |
-| `command` | `nthlayer-generate:nthlayer apply --output-dir` | the member's `pyproject.toml` declares the console script; its module (under `src/`) is an argparse CLI in which the subcommand is an `add_parser` literal and each flag an `add_argument` option string of that subcommand's parser or the root parser (`-h`/`--help` always hold). Read with `ast`, nothing installed or run; one subcommand at most, flags without values (opensrm-ross). |
+| `command` | `nthlayer-generate:nthlayer apply --output-dir` | the member's `pyproject.toml` declares the console script; its module (under `src/`) is an argparse CLI in which the subcommand is an `add_parser` literal and each flag an `add_argument` option string of that subcommand's parser, or of the root parser when no subcommand is cited (`-h`/`--help` always hold). Read with `ast`, nothing installed or run; one subcommand at most, flags without values (opensrm-ross). |
 
 ### Where citations live: front matter, plus a manifest for the rest
 
@@ -94,8 +94,8 @@ own config (cm-exes).
   body) that calls `ArgumentParser`, with parsers told apart by name. A CLI
   built across modules or functions, or one that binds a parser name twice
   (`p = sub.add_parser(...)` per subcommand), reads as stale with that
-  reason; cite the handler's `symbol` for it instead. `affected` does not match command citations to changed
-  paths.
+  reason; cite the handler's `symbol` for it instead. `affected` does not
+  match command citations to changed paths.
 - **Only pages that cite something are checked.** The checker reports how
   many pages under the roots cite nothing, as a count (`--list-uncited`
   names them, opensrm-5ju4), and does not fail on it. The wwfc.1 audit
