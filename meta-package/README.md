@@ -18,8 +18,23 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 5.x, bench 1.x, generate 5.x). A new
+current major version (core 4.x, workers 5.x, bench 1.x, generate 6.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 3.0.0: `nthlayer apply` fails when requested work did not happen
+
+`pip install nthlayer` now installs nthlayer-generate 6.x. `nthlayer apply`
+exits 1 when anything it was asked to do did not happen: a generator that
+fails, an `--only` type the manifest does not produce, a metric-discovery
+error, or a `--push-grafana`, `--push-ruler` or `--lint` that could not run.
+These used to print a warning and exit 0, so a pipeline that relied on that
+now fails.
+
+- Drop the flag (or the `--only` type) that asks for what cannot happen.
+- Not ready? Pin `nthlayer<3`, which keeps generate 5.x.
+
+Details: the
+[nthlayer-generate 6.0.0 changelog](https://github.com/rsionnach/nthlayer-generate/blob/main/CHANGELOG.md).
 
 ## ⚠️ Upgrading to 2.0.0: generate 5 reads the `nthlayer_*` series
 
