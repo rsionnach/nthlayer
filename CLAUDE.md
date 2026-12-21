@@ -357,15 +357,17 @@ examples, generator-specific scripts.
   - `docs_drift.py` — the docs drift check (opensrm-wwfc.5; decision
     `docs/superpowers/decisions/docs-drift-check.md`). Pages declare what
     they describe in front matter (`sources:` with `path`, `symbol`, `env`,
-    `field`), or in `docs/docs-sources.yaml` for files that cannot carry
-    it; `docs-drift.yaml` names the roots, members and v2 schema. `check`
+    `field`, `command`: a console script, subcommand and flags read
+    statically from the member's argparse CLI, opensrm-ross), or in
+    `docs/docs-sources.yaml` for files that cannot carry it;
+    `docs-drift.yaml` names the roots, members and v2 schema. `check`
     exits 2 on a citation that no longer holds in the member checkouts
     under `--root`, 1 when it cannot run, and `--list-uncited` names the
     pages that cite nothing (opensrm-5ju4); `affected --changed` lists the
     pages citing changed paths, which `/r5-supervise` round 0 logs as the
     advisory `docs_drift_advisory` event. Reads files and parses Python
-    with `ast`; runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
-    `docs-drift.yml`.
+    with `ast`; runs nothing. Needs PyYAML. Tests:
+    `test/test_docs_drift.py`, run by `docs-drift.yml`.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more

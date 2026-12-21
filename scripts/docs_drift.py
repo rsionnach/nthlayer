@@ -11,6 +11,7 @@ or in the manifest the config names (files that cannot carry front matter):
       symbol: [<member>/<path>.py::<Name or Class.method>, ...]
       env:    [<member>:<ENV_VAR or PREFIX_*>, ...]
       field:  [<dotted v2 manifest path, "[]" for array items>, ...]
+      command: [<member>:<script> [subcommand] [--flag ...], ...]
 
 Commands:
 
@@ -30,11 +31,12 @@ import argparse
 import ast
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
 
-KINDS = ("path", "symbol", "env", "field")
+KINDS = ("path", "symbol", "env", "field", "command")
 
 
 class ConfigError(Exception):
@@ -193,6 +195,161 @@ def env_literal_in(src: Path, name: str) -> bool:
     return False
 
 
+def script_module(member_dir: Path, script: str) -> Path | str:
+    """The source file of a console script the member's pyproject declares, or why not."""
+    pyproject = member_dir / "pyproject.toml"
+    if not pyproject.is_file():
+        return "no pyproject.toml"
+    try:
+        scripts = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("scripts", {})
+    except tomllib.TOMLDecodeError as e:
+        return f"pyproject.toml does not parse: {e}"
+    target = scripts.get(script)
+    if not isinstance(target, str):
+        return f"no console script {script!r} in [project.scripts]"
+    module = target.partition(":")[0].strip().replace(".", "/")
+    for f in (member_dir / "src" / f"{module}.py", member_dir / "src" / module / "__init__.py"):
+        if f.is_file():
+            return f
+    return f"script {script!r} points at {target!r}, which has no file under src/"
+
+
+def _scopes(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
+    """Each function's own nodes, and the module's, never a nested function's."""
+    def own(body: list[ast.stmt]) -> list[ast.AST]:
+        nodes: list[ast.AST] = []
+        stack: list[ast.AST] = list(body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            nodes.append(node)
+            stack.extend(ast.iter_child_nodes(node))
+        return nodes
+    scopes = [("<module>", own(tree.body))]
+    scopes += [(f.name, own(f.body)) for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return scopes
+
+
+def argparse_tree(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, set[str]]] | str:
+    """Read an argparse CLI built in one function of one module, without running it.
+
+    Returns the root parser names (bound to ArgumentParser(...)), each name
+    bound to add_parser("<sub>", ...) on a ROOT parser's add_subparsers()
+    object with its subcommand (a nested subcommand is not top level), and
+    the option strings each name's add_argument calls declare (a group's
+    under its parser). Parsers are told apart by name, so the CLI is read in
+    the one scope (a function, or the module body) that calls ArgumentParser.
+
+    Returns the reason, a str, instead when it cannot be read that way:
+    ArgumentParser is called in no scope or in more than one, the scope binds
+    more than one ArgumentParser, or it binds a parser or group name twice.
+    """
+    def called(call: ast.Call, method: str, on: set[str] | None = None) -> bool:
+        f = call.func
+        if on is None:
+            return (f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else "") == method
+        return isinstance(f, ast.Attribute) and f.attr == method and isinstance(f.value, ast.Name) \
+            and f.value.id in on
+
+    def assigns_in(nodes: list[ast.AST]) -> list[tuple[str, ast.Call]]:
+        return [
+            (node.targets[0].id, node.value)
+            for node in nodes
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call)
+        ]
+
+    building = [(name, nodes) for name, nodes in _scopes(tree)
+                if any(called(call, "ArgumentParser") for _, call in assigns_in(nodes))]
+    if len(building) != 1:
+        if not building:
+            return "builds no ArgumentParser"
+        where = ", ".join(name for name, _ in building)
+        return f"builds an ArgumentParser in {where}, not in exactly one function"
+    nodes = building[0][1]
+    assigns = assigns_in(nodes)
+    roots = {name for name, call in assigns if called(call, "ArgumentParser")}
+    if len(roots) > 1:
+        # a parents=[...] helper or a second CLI: whose options are whose is not readable
+        return f"binds more than one ArgumentParser ({', '.join(sorted(roots))}) in {building[0][0]}"
+    # an argument group's add_argument declares options of the parser it belongs to
+    group_of = {
+        name: call.func.value.id for name, call in assigns
+        if (called(call, "add_argument_group") or called(call, "add_mutually_exclusive_group"))
+        and isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
+    }
+    bound = roots | set(group_of) | {
+        name for name, call in assigns if called(call, "add_parser") or called(call, "add_subparsers")
+    }
+    targets = [
+        t.id for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)
+    ]
+    reused = sorted(name for name in bound if targets.count(name) > 1)
+    if reused:
+        return f"binds {', '.join(reused)} to more than one parser in {building[0][0]}"
+    top = {name for name, call in assigns if called(call, "add_subparsers", roots)}
+    subs = {
+        name: call.args[0].value
+        for name, call in assigns
+        if called(call, "add_parser", top) and call.args
+        and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)
+    }
+    options: dict[str, set[str]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "add_argument" and isinstance(node.func.value, ast.Name):
+            flags = {a.value for a in node.args
+                     if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("-")}
+            owner, seen = node.func.value.id, set()
+            while owner in group_of and owner not in seen:  # a group nested in a group
+                seen.add(owner)
+                owner = group_of[owner]
+            options.setdefault(owner, set()).update(flags)
+    return roots, subs, options
+
+
+def check_command(member_dir: Path, command: str) -> str | None:
+    """None when <script> [subcommand] [--flag ...] is declared by the member's CLI, else why not."""
+    words = command.split()
+    if not words or words[0].startswith("-"):
+        raise ValueError("must be <member>:<script> [subcommand] [--flag ...]")
+    script, rest = words[0], words[1:]
+    first_flag = next((i for i, w in enumerate(rest) if w.startswith("-")), len(rest))
+    subcommands, flags = rest[:first_flag], rest[first_flag:]
+    if any(not f.startswith("-") or "=" in f for f in flags):
+        raise ValueError("cite flags, not their values or arguments")
+    if len(subcommands) > 1:
+        raise ValueError("one subcommand at most")
+    module_or_why = script_module(member_dir, script)
+    if isinstance(module_or_why, str):
+        return module_or_why
+    try:
+        tree = ast.parse(module_or_why.read_text(encoding="utf-8"))
+    except SyntaxError as e:
+        return f"{module_or_why.name} does not parse: {e.msg}"
+    cli_or_why = argparse_tree(tree)
+    if isinstance(cli_or_why, str):
+        return f"{module_or_why.name} {cli_or_why}; cite the handler's symbol"
+    roots, subs, options = cli_or_why
+    # argparse reads a root option only before the subcommand, so a cited
+    # subcommand's flags are checked against its own parser alone.
+    scope = set(roots)
+    if subcommands:
+        scope = {name for name, sub in subs.items() if sub == subcommands[0]}
+        if not scope:
+            return f"{script} has no subcommand {subcommands[0]!r}"
+    # argparse adds -h/--help to every parser; add_help=False is not read here,
+    # so -h/--help always hold.
+    declared = {"-h", "--help"}.union(*(options.get(name, set()) for name in scope))
+    missing = [f for f in flags if f not in declared]
+    if missing:
+        where = f"{script} {subcommands[0]}" if subcommands else script
+        return f"{where} declares no {', '.join(missing)}"
+    return None
+
+
 def schema_defs(schema: dict) -> dict:
     """The schema's named definitions (draft-07 ``definitions`` or 2019+ ``$defs``)."""
     return schema.get("definitions", schema.get("$defs", {}))
@@ -281,6 +438,9 @@ def check_citation(kind: str, cite: str, root: Path, cfg: dict, schema: dict | N
                 raise ConfigError("a field citation needs 'schema' in the config")
             start = cfg["schema_root"]
             return None if schema_has(schema, cite, start) else f"not a field of the schema's {start}"
+        if kind == "command":
+            member, command = split_member(cite, members, ":")
+            return check_command(root / member, command)
     except ValueError as e:
         return f"malformed citation: {e}"
     raise ConfigError(f"unknown kind {kind}")

@@ -5,6 +5,11 @@ sources:
     - nthlayer/.github/workflows/action-smoke.yml
   symbol:
     - nthlayer-generate/src/nthlayer_generate/cli/apply.py::apply_command
+  command:
+    - nthlayer-generate:nthlayer plan --format --output
+    - nthlayer-generate:nthlayer validate
+    - nthlayer-generate:nthlayer apply --output-dir --skip --lint
+    - nthlayer-workers:nthlayer-workers gate --service --commit-sha --core-url
 ---
 
 # CI/CD
@@ -24,7 +29,7 @@ NthLayer has two places in a pipeline:
 | `validate` | pass or fail from the exit code |
 | `apply` | pass or fail from the exit code; files go to `.nthlayer-output/generated`, nothing is pushed |
 
-`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true` and the failing step says why. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
+`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a missing or unreadable service manifest, an unsupported `command`, an invalid `fail-on`, a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true`, and the failing step says why, once. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
 
 ```yaml
 - uses: rsionnach/nthlayer@<commit sha>
