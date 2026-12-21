@@ -51,11 +51,18 @@ base = os.path.join(os.environ["FAKE_FIXTURES"], key)
 if not os.path.exists(base + ".code"):
     sys.stderr.write("fake nthlayer: no fixture " + key + "\n")
     sys.exit(99)
+code = int(open(base + ".code").read())
+if key == "apply" and code == 0:
+    # A stand-in for the files a successful apply writes (5.0.14 writes none
+    # when it fails), named per call so a test can tell runs apart.
+    outdir = args[args.index("--output-dir") + 1]
+    os.makedirs(outdir, exist_ok=True)
+    open(os.path.join(outdir, "generated-" + str(os.getpid())), "w").close()
 if key == "plan-sarif" and os.path.exists(base + ".file"):
     shutil.copyfile(base + ".file", args[args.index("--output") + 1])
 sys.stdout.write(open(base + ".out").read())
 sys.stderr.write(open(base + ".err").read())
-sys.exit(int(open(base + ".code").read()))
+sys.exit(code)
 '''
 
 
@@ -333,19 +340,23 @@ def test_apply_writes_under_the_output_dir_and_never_pushes(tmp_path):
 def test_unsupported_command_fails(tmp_path, command):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", command=command, fail_on="none")
     assert out["status"] == "fail" and out["should_fail"] == "true"
+    assert (out["undecided"], out["errors"]) == ("true", "1")
+    assert out["no_verdict"] == f"command '{command}' is not supported; use plan, validate or apply"
     assert argv_log(tmp_path) == []
 
 
 @pytest.mark.parametrize("command", ["plan", "validate", "apply"])
 @pytest.mark.parametrize("service", ["missing.yaml", ""])
 def test_missing_manifest_fails_even_with_fail_on_none(tmp_path, command, service):
-    # generate 5.0.14 reports a missing manifest as an ordinary failed check
-    # (exit 1), so the replayed "fail" scenario is what it would print.
+    # generate 5.0.14 would report a missing manifest as an ordinary failed
+    # check (exit 1); the action refuses before calling it, so nothing is
+    # replayed. The "fail" fixtures are there only for a regression that calls.
     out, _, _ = run_action(
         tmp_path, scenario(tmp_path, "fail"), create_service=False,
         service=service, command=command, fail_on="none",
     )
     assert out["status"] == "fail" and out["errors"] == "1" and out["should_fail"] == "true"
+    assert out["undecided"] == "true"
     assert argv_log(tmp_path) == []
 
 
@@ -410,3 +421,103 @@ def test_non_integer_counts_are_unreadable(tmp_path):
 def test_unknown_fail_on_fails(tmp_path):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on="sometimes")
     assert out["should_fail"] == "true"
+
+
+# ---- undecided, and what the failing step says [opensrm-w4ox] --------------
+
+
+def run_threshold_step(tmp_path: Path, outputs: dict) -> list[str]:
+    """Run "Check Failure Threshold" with the run step's outputs; its ::error:: lines."""
+    step = next(s for s in load_action()["runs"]["steps"] if s["name"] == "Check Failure Threshold")
+    assert step["if"] == "steps.run.outputs.should_fail == 'true'"
+    out_expr = re.compile(r"\$\{\{\s*steps\.run\.outputs\.([a-z_]+)\s*\}\}")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    env.update({k: out_expr.sub(lambda m: outputs.get(m.group(1), ""), v) for k, v in step["env"].items()})
+    proc = subprocess.run(RUNNER_BASH + [step["run"]], env=env, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 1
+    return workflow_commands(proc, "error")
+
+
+def test_a_decided_failure_is_not_undecided_and_reports_counts(tmp_path):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), service="broken.yaml")
+    assert (out["undecided"], out["no_verdict"]) == ("false", "")
+    assert run_threshold_step(tmp_path, out) == [
+        f"NthLayer check failed with {out['errors']} errors and {out['warnings']} warnings"
+    ]
+
+
+@pytest.mark.parametrize("command", ["validate", "apply"])
+def test_a_crash_is_undecided_and_says_so(tmp_path, command):
+    # Derived from "fail" by one change: generate exits 3 (not 0 or 1).
+    fx = scenario(tmp_path, "fail")
+    (fx / f"{command}.code").write_text("3\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml", command=command, fail_on="none")
+    assert (out["undecided"], out["should_fail"]) == ("true", "true")
+    assert out["no_verdict"] == f"nthlayer {command} exited 3"
+    assert run_threshold_step(tmp_path, out) == [f"NthLayer reached no verdict: {out['no_verdict']}"]
+
+
+def test_a_missing_manifest_names_itself_in_the_failure(tmp_path):
+    out, _, _ = run_action(tmp_path, scenario(tmp_path, "fail"), create_service=False, service="nope.yaml")
+    assert out["undecided"] == "true"
+    assert run_threshold_step(tmp_path, out) == [f"NthLayer reached no verdict: {out['no_verdict']}"]
+    assert "nope.yaml" in out["no_verdict"]
+
+
+def test_an_unreadable_plan_result_is_undecided(tmp_path):
+    # Derived from "pass" by one change: stdout is not JSON.
+    fx = scenario(tmp_path, "pass")
+    (fx / "plan-json.out").write_text("Traceback (most recent call last):\n")
+    out, _, _ = run_action(tmp_path, fx, service="s.yaml", fail_on="none")
+    assert (out["undecided"], out["should_fail"]) == ("true", "true")
+    assert out["no_verdict"] == "nthlayer plan exited 0 and its JSON result could not be read"
+
+
+def test_a_second_apply_leaves_only_its_own_generated_files(tmp_path):
+    fx = scenario(tmp_path, "pass")
+    _, work, _ = run_action(tmp_path, fx, service="s.yaml", command="apply")
+    generated = work / ".nthlayer-output" / "generated"
+    first = sorted(p.name for p in generated.iterdir())
+    run_action(tmp_path, fx, service="s.yaml", command="apply")
+    second = sorted(p.name for p in generated.iterdir())
+    assert len(first) == 1 and len(second) == 1 and first != second
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_a_newline_in_an_input_cannot_rewrite_the_outputs(tmp_path, newline):
+    # The service path is quoted back in no_verdict; a line break in it must
+    # not add GITHUB_OUTPUT records that override should_fail or undecided.
+    service = f"deleted.yaml{newline}should_fail=false{newline}undecided=false"
+    out, _, proc = run_action(
+        tmp_path, scenario(tmp_path, "fail"), create_service=False, service=service, fail_on="none"
+    )
+    raw = (tmp_path / "github_output").read_bytes()
+    assert b"\r" not in raw
+    records = [line.split(b"=", 1)[0] for line in raw.split(b"\n") if line]
+    assert records == [b"status", b"errors", b"warnings", b"should_fail", b"undecided", b"no_verdict"]
+    assert (out["should_fail"], out["undecided"]) == ("true", "true")
+    assert b"\r" not in proc.stdout.encode() and not any(
+        line.startswith("should_fail") for line in proc.stdout.split("\n")
+    )
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r"])
+def test_a_newline_in_fail_on_cannot_start_a_workflow_command(tmp_path, newline):
+    _, _, proc = run_action(
+        tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on=f"x{newline}::stop-commands::t"
+    )
+    assert b"\r" not in proc.stdout.encode()
+    assert not any(line.startswith("::stop-commands::") for line in proc.stdout.split("\n"))
+    assert len(workflow_commands(proc, "error")) == 1
+
+
+def test_every_action_output_maps_to_a_key_the_run_step_writes(tmp_path):
+    passed, _, _ = run_action(tmp_path / "a", scenario(tmp_path / "a", "pass"), service="s.yaml")
+    refused, _, _ = run_action(tmp_path / "b", scenario(tmp_path / "b", "fail"), create_service=False, service="x")
+    written = set(passed) | set(refused)
+    ref = re.compile(r"^\$\{\{ steps\.run\.outputs\.([a-z_]+) \}\}$")
+    outputs = load_action()["outputs"]
+    for name, spec in outputs.items():
+        m = ref.match(spec["value"])
+        assert m and m.group(1) == name.replace("-", "_") and m.group(1) in written, name
+    assert {"status", "errors", "warnings", "undecided", "json-result", "sarif-file"} <= set(outputs)

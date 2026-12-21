@@ -57,13 +57,16 @@ outputs:
     description: 'Overall check status (pass, warn, fail)'
     value: ${{ steps.run.outputs.status }}
   errors:
-    description: 'Number of errors found'
+    description: 'Number of errors: from plan''s JSON summary; for validate and apply, 1 when the command failed, else 0'
     value: ${{ steps.run.outputs.errors }}
   warnings:
     description: 'Number of warnings found'
     value: ${{ steps.run.outputs.warnings }}
+  undecided:
+    description: 'true when the run reached no verdict (crash, usage error, unreadable plan result, missing manifest, unsupported command); it then fails whatever fail-on says'
+    value: ${{ steps.run.outputs.undecided }}
   json-result:
-    description: 'Full JSON output'
+    description: 'plan''s full JSON result (plan only; empty for validate and apply, or when the result could not be read)'
     value: ${{ steps.run.outputs.json_result }}
   sarif-file:
     description: 'Path to SARIF output file'
@@ -106,6 +109,7 @@ runs:
         mkdir -p "$out"
         # A second use of the action in one job must not report the first's files.
         rm -f "$out/result.json" "$out/result.txt" "$out/results.sarif" "$out/comment.md" "$out/stderr.txt"
+        rm -rf "$out/generated"
 
         # Inputs no command in this action reads. Kept declared so existing
         # workflows still parse; warned about so nobody thinks they apply.
@@ -116,23 +120,35 @@ runs:
           fi
         done
 
+        # An input quoted back in a message or an output goes on one line: a
+        # newline would start a new workflow command or GITHUB_OUTPUT record.
+        one_line() { local v="${1//$'\r'/ }"; printf '%s' "${v//$'\n'/ }"; }
+
         args=("$NL_SERVICE")
         if [ -n "$NL_ENVIRONMENT" ] && [ "$NL_ENVIRONMENT" != "prod" ]; then
           args+=(--env "$NL_ENVIRONMENT")
         fi
 
-        # Each command's branch below sets these; until one does, the run has
+        # Each command's branch sets these: plan from its JSON summary,
+        # validate and apply from the exit code. Until one does, the run has
         # not passed.
         errors=0
         warnings=0
         status=fail
         plan_readable=false
+        code=""
+        # Undecided: the run reached no verdict. It fails the step even with
+        # fail-on: none, because it is not a pass
+        # (docs/superpowers/decisions/fail-closed.md). no_verdict says why.
+        undecided=false
+        no_verdict=""
         # A manifest that is not there is never a verdict: generate reports it
         # as an ordinary failed check (exit 1), which fail-on: none would pass.
         if [ ! -f "$NL_SERVICE" ] || [ ! -r "$NL_SERVICE" ]; then
-          echo "::error::service manifest '$NL_SERVICE' is not a readable file"
+          no_verdict="service manifest '$(one_line "$NL_SERVICE")' is not a readable file"
+          echo "::error::$no_verdict"
+          undecided=true
           errors=1
-          code=2
         else
           case "$NL_COMMAND" in
             plan)
@@ -175,38 +191,41 @@ runs:
             validate)
               nthlayer validate "${args[@]}" 2> "$out/stderr.txt" | tee "$out/result.txt"
               code=${PIPESTATUS[0]}
+              if [ "$code" -eq 0 ]; then status=pass; else errors=1; fi
               ;;
             apply)
               nthlayer apply "${args[@]}" --output-dir "$out/generated" 2> "$out/stderr.txt" | tee "$out/result.txt"
               code=${PIPESTATUS[0]}
+              if [ "$code" -eq 0 ]; then status=pass; else errors=1; fi
               ;;
             *)
-              echo "::error::command '$NL_COMMAND' is not supported; use plan, validate or apply"
-              code=2
+              no_verdict="command '$(one_line "$NL_COMMAND")' is not supported; use plan, validate or apply"
+              echo "::error::$no_verdict"
+              undecided=true
+              errors=1
               ;;
           esac
-        fi
-        if [ "$NL_COMMAND" != plan ]; then
-          if [ "$code" -eq 0 ]; then status=pass; else status=fail; errors=1; fi
         fi
         if [ -s "$out/stderr.txt" ]; then
           cat "$out/stderr.txt" >&2
         fi
 
-        # Undecided: the command did not run to a verdict (a usage error,
-        # a crash, or a plan result that could not be read). It fails the
-        # step even with fail-on: none, because it is not a pass
-        # (docs/superpowers/decisions/fail-closed.md).
-        undecided=false
-        if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then undecided=true; fi
-        if [ "$NL_COMMAND" = plan ] && [ "$plan_readable" != true ]; then undecided=true; fi
+        # generate exits 0 (pass) or 1 (failed checks); anything else is a
+        # usage error or a crash.
+        if [ -n "$code" ] && [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+          undecided=true
+          no_verdict="nthlayer $(one_line "$NL_COMMAND") exited $code"
+        elif [ "$NL_COMMAND" = plan ] && [ -n "$code" ] && [ "$plan_readable" != true ]; then
+          undecided=true
+          no_verdict="nthlayer plan exited $code and its JSON result could not be read"
+        fi
 
         should_fail=$undecided
         case "$NL_FAIL_ON" in
           error) [ "$errors" -gt 0 ] && should_fail=true ;;
           warning) { [ "$errors" -gt 0 ] || [ "$warnings" -gt 0 ]; } && should_fail=true ;;
           none) ;;
-          *) echo "::error::fail-on '$NL_FAIL_ON' is not one of error, warning, none"; should_fail=true ;;
+          *) echo "::error::fail-on '$(one_line "$NL_FAIL_ON")' is not one of error, warning, none"; should_fail=true ;;
         esac
 
         {
@@ -214,6 +233,8 @@ runs:
           echo "errors=$errors"
           echo "warnings=$warnings"
           echo "should_fail=$should_fail"
+          echo "undecided=$undecided"
+          echo "no_verdict=$no_verdict"
           if [ -s "$out/results.sarif" ]; then echo "sarif_file=$out/results.sarif"; fi
           if [ "$plan_readable" = true ]; then
             delim="NTHLAYER_JSON_$RANDOM$RANDOM"
@@ -279,8 +300,14 @@ runs:
       env:
         NL_ERRORS: ${{ steps.run.outputs.errors }}
         NL_WARNINGS: ${{ steps.run.outputs.warnings }}
+        NL_UNDECIDED: ${{ steps.run.outputs.undecided }}
+        NL_NO_VERDICT: ${{ steps.run.outputs.no_verdict }}
       run: |
-        echo "::error::NthLayer check failed with $NL_ERRORS errors and $NL_WARNINGS warnings"
+        if [ "$NL_UNDECIDED" = true ]; then
+          echo "::error::NthLayer reached no verdict: $NL_NO_VERDICT"
+        else
+          echo "::error::NthLayer check failed with $NL_ERRORS errors and $NL_WARNINGS warnings"
+        fi
         exit 1
 
 branding:

@@ -46,11 +46,13 @@ jobs:
         env:
           STATUS: ${{ steps.good.outputs.status }}
           ERRORS: ${{ steps.good.outputs.errors }}
+          UNDECIDED: ${{ steps.good.outputs.undecided }}
           SARIF: ${{ steps.good.outputs.sarif-file }}
           RESULT: ${{ steps.good.outputs.json-result }}
         run: |
           test "$STATUS" = pass
           test "$ERRORS" = 0
+          test "$UNDECIDED" = false
           test -s "$SARIF"
           printf '%s' "$RESULT" | python3 -c 'import json,sys; assert json.load(sys.stdin)["summary"]["status"] == "pass"'
 
@@ -73,7 +75,10 @@ jobs:
           OUTCOME: ${{ steps.bad.outcome }}
           STATUS: ${{ steps.bad.outputs.status }}
           ERRORS: ${{ steps.bad.outputs.errors }}
+          UNDECIDED: ${{ steps.bad.outputs.undecided }}
         run: |
           test "$OUTCOME" = failure
           test "$STATUS" = fail
           test "$ERRORS" -ge 1
+          # A refused manifest is a verdict (generate read it and failed it).
+          test "$UNDECIDED" = false
