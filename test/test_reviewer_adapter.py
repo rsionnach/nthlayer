@@ -699,13 +699,46 @@ def test_gate_head_marks_only_the_gate_that_passed_that_head(tmp_path, escapes, 
     assert summary.skipped == {}
 
 
-@pytest.mark.parametrize("gate_head", ["abc", "", 1234567, None])
+@pytest.mark.parametrize("gate_head", ["abc", "", 1234567, None, "ABCDEF1", FIX1 + "0" * 34,
+                                       "fix1zzz"])
 def test_an_unreadable_gate_head_gives_no_outcome(escapes, gate_head):
     """Present but unreadable (null included) is never read as absent."""
     escapes.known[("opensrm-fx.1", "nthlayer")] = {**_escape(), "gate_head": gate_head}
     outcomes, summary = _outcomes(gate())
     assert outcomes == []
     assert summary.skipped == {"outcome:escape_gate_head_unreadable": 1}
+
+
+def test_a_gate_head_naming_no_gate_of_the_bead_gives_no_outcome(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = {**_escape(), "gate_head": "deadbee"}
+    outcomes, summary = _load(tmp_path)
+    assert outcomes == []
+    assert summary.skipped == {"outcome:escape_gate_head_unmatched": 2}
+
+
+def test_a_member_gated_alone_then_in_a_batch_was_passed_twice(tmp_path, escapes):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", _grouped(_regated()))
+    summary = A.Summary()
+    assert A.load(tmp_path, summary, WINDOW, DUE + datetime.timedelta(days=30))[1] == []
+    assert summary.skipped == {"outcome:escape_ambiguous_record": 2}
+
+
+@pytest.mark.parametrize("twin", ["dry_run", "refused"])
+def test_a_record_that_gives_no_decision_does_not_make_the_escape_ambiguous(
+        tmp_path, escapes, twin):
+    escapes.known[("opensrm-fx.1", "nthlayer")] = _escape()
+    other = _regated()
+    if twin == "dry_run":
+        other["dry_run"] = True
+    else:
+        other["completed_passes"][0].pop("name")  # summary_without_name
+    _write(tmp_path, "a", gate())
+    _write(tmp_path, "b", other)
+    summary = A.Summary()
+    outcomes = A.load(tmp_path, summary, WINDOW, DUE)[1]
+    assert [(o.value, o.source) for o in outcomes] == [("incorrect", "marked_escape")]
 
 
 def test_a_blocked_regate_does_not_make_the_escape_ambiguous(tmp_path, escapes):

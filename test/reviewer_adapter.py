@@ -38,7 +38,9 @@ gets an A1 §4.3 ``nthlayer.outcome``; a block and a lens answer get none.
   names the one gate it escaped: the bead's other gates are judged as if it
   had no entry. A key without ``gate_head`` that more than one gate passed
   gives none of them an outcome (``escape_ambiguous_record``), since which
-  gate missed it is not recorded (opensrm-ipem).
+  gate missed it is not recorded, and so does a ``gate_head`` that is not 7
+  to 40 lower-case hex (``escape_gate_head_unreadable``) or names none of
+  the bead's passed gates (``escape_gate_head_unmatched``) (opensrm-ipem).
 - ``correct`` (source ``escape_window_silence``, type ``none``) when the
   manifest's ``outcome_signal.window`` has passed since the decision, no
   escape candidate on the gate awaits vetting (PENDING_ESCAPE_CANDIDATES),
@@ -375,22 +377,35 @@ def _repos(record: dict) -> list[str]:
     return sorted(diff_range) if isinstance(diff_range, dict) else []
 
 
-def passed_more_than_once(records_decisions: list[tuple[dict, list[Decision]]]
-                          ) -> frozenset[tuple[str, str]]:
-    """Every (bead, repo) whose gate passed in more than one record."""
-    passes: Counter = Counter()
+HEX = frozenset("0123456789abcdef")
+
+
+def passed_gates(records_decisions: list[tuple[dict, list[Decision]]]
+                 ) -> dict[tuple[str, str], list[str | None]]:
+    """Each (bead, repo) a gate passed for, with the verdict head of every
+    record that passed it, one per record (a grouped gate's members and batch
+    each get the record's)."""
+    passed: dict[tuple[str, str], list[str | None]] = {}
     for record, decisions in records_decisions:
         if any(d.type == GATE and d.value == PASS for d in decisions):
-            passes.update({(bead, repo) for bead in _gate_beads(record)
-                           for repo in _repos(record)})
-    return frozenset(key for key, n in passes.items() if n > 1)
+            head = _verdict_head(record)
+            for key in {(bead, repo) for bead in _gate_beads(record) for repo in _repos(record)}:
+                passed.setdefault(key, []).append(head)
+    return passed
+
+
+def _readable_gate_head(gate_head: object) -> bool:
+    """A prefix a verdict head_sha (40 lower-case hex, r5_record) can have."""
+    return isinstance(gate_head, str) and 7 <= len(gate_head) <= 40 and set(gate_head) <= HEX
 
 
 def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelta,
                      now: datetime.datetime, summary: Summary,
-                     repeated: frozenset[tuple[str, str]] = frozenset()) -> Outcome | None:
+                     passed: dict[tuple[str, str], list[str | None]] | None = None
+                     ) -> Outcome | None:
     """The outcome of one gate pass, or None (counted in ``summary.skipped``).
-    ``repeated`` holds the (bead, repo) keys more than one record passed."""
+    ``passed`` is passed_gates over the whole replay; without it, each key is
+    taken as passed by this record alone."""
     repos = _repos(record)
     if not repos:
         summary.skipped["outcome:no_repo"] += 1
@@ -405,14 +420,19 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
         if hit is None:
             continue
         key, escape = hit
+        heads = (passed or {}).get(key, [])
         if "gate_head" not in escape:
-            if key in repeated:
+            if len(heads) > 1:
                 summary.skipped["outcome:escape_ambiguous_record"] += 1
                 return None
         else:
             gate_head, head = escape["gate_head"], _verdict_head(record)
-            if not isinstance(gate_head, str) or len(gate_head) < 7 or head is None:
+            if not _readable_gate_head(gate_head) or head is None:
                 summary.skipped["outcome:escape_gate_head_unreadable"] += 1
+                return None
+            if passed is not None and not any(h and h.startswith(gate_head) for h in heads):
+                # Names no gate this bead passed: which one missed it is unknown.
+                summary.skipped["outcome:escape_gate_head_unmatched"] += 1
                 return None
             if not head.startswith(gate_head):
                 continue  # another of this bead's gates missed it
@@ -445,12 +465,13 @@ def outcome_for_gate(record: dict, decision: Decision, window: datetime.timedelt
 
 def outcomes_from_record(record: dict, decisions: list[Decision], window: datetime.timedelta,
                          now: datetime.datetime, summary: Summary,
-                         repeated: frozenset[tuple[str, str]] = frozenset()) -> list[Outcome]:
+                         passed: dict[tuple[str, str], list[str | None]] | None = None
+                         ) -> list[Outcome]:
     """The outcome of each gate pass among one record's decisions."""
     out = []
     for d in decisions:
         if d.type == GATE and d.value == PASS:
-            outcome = outcome_for_gate(record, d, window, now, summary, repeated)
+            outcome = outcome_for_gate(record, d, window, now, summary, passed)
             if outcome is not None:
                 out.append(outcome)
     return out
@@ -490,9 +511,9 @@ def load(records_dir: Path, summary: Summary, window: datetime.timedelta | None 
     decisions = [d for _, found in read for d in found]
     outcomes: list[Outcome] = []
     if window is not None:
-        repeated = passed_more_than_once(read)
+        passed = passed_gates(read)
         for record, found in read:
-            outcomes.extend(outcomes_from_record(record, found, window, now, summary, repeated))
+            outcomes.extend(outcomes_from_record(record, found, window, now, summary, passed))
     decisions.sort(key=lambda d: (d.timestamp, d.id))
     outcomes = sorted(no_correct_before_an_incorrect(outcomes, summary),
                       key=lambda o: (o.timestamp, o.id))
