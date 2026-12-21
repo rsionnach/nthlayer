@@ -82,6 +82,10 @@ jobs:
           status=${PIPESTATUS[0]}
           {
             echo "## Docs drift"
-            if [ -s drift.txt ]; then echo '```'; cat drift.txt; echo '```'; else echo "No stale citations."; fi
+            case "$status" in
+              0) echo "No stale citations." ;;
+              2) echo '```'; cat drift.txt; echo '```' ;;
+              *) echo "The check could not run (exit $status); its error is in the step log." ;;
+            esac
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

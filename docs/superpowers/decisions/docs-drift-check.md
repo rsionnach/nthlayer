@@ -20,9 +20,9 @@ checkout:
 | kind | form | holds when |
 |---|---|---|
 | `path` | `nthlayer-generate/src/nthlayer_generate/orchestrator.py` | the file or directory exists |
-| `symbol` | `nthlayer-common/src/nthlayer_common/manifest/loader.py::load_manifest` | the Python file defines it at module level (a `def`, a `class`, or an assignment), or `Class.method` inside a class. Read with `ast`, never run. |
-| `env` | `nthlayer-workers:NTHLAYER_CORE_URL`, or `nthlayer-workers:MEASURE_AUTONOMY_*` | the name appears as a string literal in a `.py` file under that member's `src/`; a trailing `*` matches a literal starting with the prefix, f-string parts included (names built as `f"MEASURE_AUTONOMY_{x}"`) |
-| `field` | `spec.slos[].target` | the dotted path resolves in `opensrm/spec/v2/schema.json` from `ServiceManifest`, following `$ref`, `allOf`/`anyOf`/`oneOf` and array `items`. v2 only; v1 is deprecated. |
+| `symbol` | `nthlayer-common/src/nthlayer_common/manifest/parser/loader.py::load_manifest` | the Python file defines it at module level (a `def`, a `class`, or an assignment), or `Class.method` inside a class. Read with `ast`, never run. |
+| `env` | `nthlayer-workers:RESPOND_APPROVED_ACTIONS`, or `nthlayer-workers:MEASURE_AUTONOMY_*` | the name appears as a string literal in a `.py` file under that member's `src/`; a trailing `*` matches a literal starting with the prefix, f-string parts included (names built as `f"MEASURE_AUTONOMY_{x}"`) |
+| `field` | `spec.dependencies[].service` | the dotted path resolves in `opensrm/spec/v2/schema.json` from `ServiceManifest`, following `$ref`, `allOf`/`anyOf`/`oneOf` and array `items`. v2 only; v1 is deprecated. |
 
 ### Where citations live: front matter, plus a manifest for the rest
 
