@@ -137,6 +137,11 @@ jobs:
       - name: action tests
         run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_action.py
 
+      # The docs site's stylesheets and the fonts they load exist
+      # (opensrm-wwfc.3); mkdocs build --strict checks neither.
+      - name: docs site asset tests
+        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_docs_site_assets.py
+
       # r5_provenance_checks's tests (opensrm-6kqs.5): round 0's R5-R33 checks
       # over synthetic git repos built in tmp_path, the runtime ones running a
       # tiny pytest project with the current interpreter; no network.

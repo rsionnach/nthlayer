@@ -1,0 +1,19 @@
+# Docs drift check config (scripts/docs_drift.py; decision:
+# docs/superpowers/decisions/docs-drift-check.md, opensrm-wwfc.5).
+# Paths here are relative to this file; citations name a member checkout
+# under --root (the ecosystem root locally, the job workspace in CI).
+roots:
+  - "docs-site/**/*.md"
+manifest: docs/docs-sources.yaml
+members:
+  - nthlayer
+  - nthlayer-common
+  - nthlayer-generate
+  - nthlayer-core
+  - nthlayer-workers
+  - nthlayer-bench
+  - nthlayer-override-adapter
+  - opensrm
+env_src: src
+schema: opensrm/spec/v2/schema.json
+schema_root: ServiceManifest

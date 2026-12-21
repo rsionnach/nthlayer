@@ -1,0 +1,396 @@
+"""scripts/docs_drift.py: pages cite their sources; stale citations are flagged.
+
+Decision: docs/superpowers/decisions/docs-drift-check.md (opensrm-wwfc.5).
+
+Two kinds of fixture:
+
+- A synthetic workspace under tmp_path for path, symbol and env citations:
+  member checkouts holding small Python files, and a docs repo with a config,
+  front-matter pages and a manifest. The citation forms are the ones the
+  decision doc defines.
+- The real OpenSRM v2 schema for field citations, read from the ecosystem
+  root NTHLAYER_ECOSYSTEM_ROOT names. Unset, or no schema there, FAILS rather
+  than skips. The field paths are taken from OPENSRM-CORE-v2 (spec.slo,
+  spec.judgment_slo, spec.judgment_threshold, spec.owner.group,
+  spec.dependencies[].service), and the v1 names it replaced (spec.slos,
+  spec.owner.team) are the negatives.
+
+Run (docs-drift.yml does this with every member checked out side by side):
+
+    NTHLAYER_ECOSYSTEM_ROOT=<root> uv run --no-project --python 3.11 \\
+      --with pytest --with pyyaml pytest -q test/test_docs_drift.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import docs_drift  # noqa: E402
+
+MEMBERS = ["docs", "lib"]
+
+
+def _ecosystem_root() -> Path:
+    raw = os.environ.get("NTHLAYER_ECOSYSTEM_ROOT")
+    assert raw, "NTHLAYER_ECOSYSTEM_ROOT must name the directory holding the opensrm checkout"
+    schema = Path(raw) / "opensrm" / "spec" / "v2" / "schema.json"
+    assert schema.is_file(), f"no v2 schema at {schema}"
+    return Path(raw)
+
+
+@pytest.fixture(scope="module")
+def v2_schema() -> dict:
+    return json.loads((_ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json").read_text())
+
+
+LIB_SOURCE = '''\
+import os
+
+TIMEOUT = 5
+LIMIT: int = 3
+
+
+def load():
+    def inner():
+        pass
+    return os.environ.get("LIB_URL")
+
+
+async def fetch():
+    return os.environ[f"LIB_LEVEL_{1}"]
+
+
+class Store:
+    def save(self):
+        pass
+
+    async def close(self):
+        pass
+'''
+
+
+def workspace(tmp_path: Path, pages: dict[str, str], manifest: str | None = None, config_extra: str = "") -> Path:
+    """A root holding member 'lib' (code) and member 'docs' (the docs repo)."""
+    lib = tmp_path / "lib" / "src" / "lib"
+    lib.mkdir(parents=True)
+    (lib / "core.py").write_text(LIB_SOURCE)
+    (lib / "broken.py").write_text("def nope(:\n")
+    docs = tmp_path / "docs"
+    (docs / "site").mkdir(parents=True)
+    for name, text in pages.items():
+        (docs / "site" / name).write_text(text)
+    cfg = "roots:\n  - \"site/**/*.md\"\nmembers: [docs, lib]\n"
+    if manifest is not None:
+        (docs / "sources.yaml").write_text(manifest)
+        (docs / "diagram.json").write_text("{}")
+        cfg += "manifest: sources.yaml\n"
+    (docs / "docs-drift.yaml").write_text(cfg + config_extra)
+    return tmp_path
+
+
+def page(**sources) -> str:
+    lines = ["---", "title: t", "sources:"]
+    for kind, items in sources.items():
+        lines.append(f"  {kind}:")
+        lines += [f"    - {i}" for i in items]
+    return "\n".join(lines) + "\n---\n\n# Page\n"
+
+
+def run(root: Path, capsys, *args) -> tuple[int, list[str]]:
+    code = docs_drift.main(["check", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root), *args])
+    out = capsys.readouterr().out
+    return code, [line for line in out.splitlines() if line]
+
+
+def stale(lines: list[str]) -> list[tuple[str, str, str]]:
+    """(page, kind, citation) of each STALE line; the reason is not compared."""
+    out = []
+    for line in lines:
+        assert line.startswith("STALE "), line
+        head, kind, rest = line[len("STALE "):].split(" ", 2)
+        out.append((head.rstrip(":"), kind, rest.split(": ", 1)[0]))
+    return out
+
+
+# --- path -------------------------------------------------------------------
+
+
+def test_citations_that_hold_exit_zero(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(
+        path=["lib/src/lib/core.py", "lib/src/lib"],
+        symbol=["lib/src/lib/core.py::load", "lib/src/lib/core.py::fetch", "lib/src/lib/core.py::Store",
+                "lib/src/lib/core.py::Store.save", "lib/src/lib/core.py::Store.close",
+                "lib/src/lib/core.py::TIMEOUT", "lib/src/lib/core.py::LIMIT"],
+        env=["lib:LIB_URL", "lib:LIB_LEVEL_*"],
+    )})
+    assert run(root, capsys) == (0, [])
+
+
+def test_a_missing_path_is_stale(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/core.py", "lib/src/lib/gone.py"])})
+    code, lines = run(root, capsys)
+    assert code == 2
+    assert stale(lines) == [("site/a.md", "path", "lib/src/lib/gone.py")]
+
+
+# --- symbol -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("symbol", [
+    "lib/src/lib/core.py::unload",         # no such function
+    "lib/src/lib/core.py::Store.delete",   # no such method
+    "lib/src/lib/core.py::load.inner",     # a function is not a namespace (load defines inner)
+    "lib/src/lib/core.py::save",           # a method is not module level
+    "lib/src/lib/gone.py::load",           # no such file
+    "lib/src/lib/broken.py::nope",         # file does not parse
+])
+def test_a_symbol_that_is_not_defined_is_stale(tmp_path, capsys, symbol):
+    root = workspace(tmp_path, {"a.md": page(symbol=[symbol])})
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "symbol", symbol)])
+
+
+def test_a_symbol_name_only_used_not_defined_is_stale(tmp_path, capsys):
+    # "os" is imported and "environ" is read in core.py; neither is defined there.
+    root = workspace(tmp_path, {"a.md": page(symbol=["lib/src/lib/core.py::os", "lib/src/lib/core.py::environ"])})
+    code, lines = run(root, capsys)
+    assert code == 2 and len(stale(lines)) == 2
+
+
+# --- env --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("env", [
+    "lib:LIB_TOKEN",       # never read
+    "lib:LIB",             # a prefix of a literal is not the literal
+    "lib:OTHER_*",         # no literal starts with OTHER_
+    "lib:TIMEOUT",         # a name in code, not a string literal
+])
+def test_an_env_var_no_literal_names_is_stale(tmp_path, capsys, env):
+    root = workspace(tmp_path, {"a.md": page(env=[env])})
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "env", env)])
+
+
+def test_an_env_citation_reads_only_the_configured_source_dir(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(env=["lib:LIB_URL"])}, config_extra="env_src: lib_src\n")
+    code, lines = run(root, capsys)
+    assert (code, lines) == (1, [])
+
+
+# --- field ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", [
+    "apiVersion",
+    "metadata.name",
+    "spec.slo",
+    "spec.slo[]",
+    "spec.owner.group",
+    "spec.service.type",
+    "spec.dependencies[].service",
+    "spec.dependencies[].fallback.type",
+    "spec.judgment_threshold[].bounds",
+    "spec.judgment_slo[].measurement.window",   # declared only in an if/then branch
+    "spec.judgment_slo[].outcome_signal.source",
+])
+def test_a_v2_field_resolves(v2_schema, field):
+    assert docs_drift.schema_has(v2_schema, field, "ServiceManifest")
+
+
+@pytest.mark.parametrize("field", [
+    "spec.slos",                  # the v1 name
+    "spec.owner.team",            # the v1 owner shape
+    "spec.service.bogus",
+    "spec.judgment_slo[].bogus",
+    "spec.slo.bogus[]",
+    "spec.owner[].group",         # owner is an object, not an array
+    "spec.owner[]",               # the same, as the last segment
+])
+def test_a_field_absent_from_v2_does_not_resolve(v2_schema, field):
+    assert not docs_drift.schema_has(v2_schema, field, "ServiceManifest")
+
+
+def test_a_field_a_branch_forbids_does_not_resolve():
+    # The shape of the v2 ServiceManifest's allOf[0]: a then-branch that sets
+    # judgment_slo to the false schema (forbidden) for a non-ai-gate service.
+    # A key only ever named as false is forbidden, not declared.
+    schema = {"definitions": {"M": {"properties": {"spec": {"properties": {"slo": {}}}}, "allOf": [
+        {"if": {}, "then": {"properties": {"spec": {"properties": {"judgment_slo": False}}}}}]}}}
+    assert docs_drift.schema_has(schema, "spec.slo", "M")
+    assert not docs_drift.schema_has(schema, "spec.judgment_slo", "M")
+
+
+def test_field_citations_in_a_page_are_checked_against_the_schema(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(field=["spec.slo", "spec.slos"])},
+                     config_extra="schema: lib/schema.json\nschema_root: ServiceManifest\n")
+    schema_path = _ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json"
+    (tmp_path / "lib" / "schema.json").write_text(schema_path.read_text())
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "field", "spec.slos")])
+
+
+def test_a_field_citation_without_a_schema_cannot_run(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(field=["spec.slo"])})
+    assert run(root, capsys) == (1, [])
+
+
+# --- manifest and pages -----------------------------------------------------
+
+
+def test_manifest_citations_are_checked_and_uncited_pages_counted(tmp_path, capsys):
+    manifest = "diagram.json:\n  sources:\n    path:\n      - lib/src/lib/gone.py\n"
+    root = workspace(tmp_path, {"a.md": "# no front matter\n", "b.md": "---\ntitle: x\n---\n# no sources\n"},
+                     manifest=manifest)
+    code = docs_drift.main(["check", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root)])
+    out, err = capsys.readouterr()
+    assert code == 2
+    assert stale(out.splitlines()) == [("diagram.json", "path", "lib/src/lib/gone.py")]
+    assert err.strip() == "docs-drift: 1 citations, 1 stale; 2 pages cite nothing"
+
+
+@pytest.mark.parametrize("pages,manifest", [
+    ({"a.md": page(path=["lib/src/lib/core.py"])}, "site/a.md:\n  sources:\n    path: [lib/src/lib/core.py]\n"),
+    ({"a.md": "x"}, "missing.json:\n  sources:\n    path: [lib/src/lib/core.py]\n"),
+    ({"a.md": "x"}, "diagram.json:\n  path: [lib/src/lib/core.py]\n"),
+    ({"a.md": "x"}, "- diagram.json\n"),
+    ({"a.md": page(nonsense=["x"])}, None),
+    ({"a.md": "---\nsources: [lib/src/lib/core.py]\n---\n"}, None),
+    ({"a.md": "---\nsources:\n  path: lib/src/lib/core.py\n---\n"}, None),
+    ({"a.md": "---\nsources:\n  path: [\"\"]\n---\n"}, None),
+    ({"a.md": "---\nsources:\n  path: [x]\n"}, None),
+    ({"a.md": "---\n- a\n---\n"}, None),
+])
+def test_a_malformed_declaration_cannot_run(tmp_path, capsys, pages, manifest):
+    root = workspace(tmp_path, pages, manifest=manifest)
+    assert run(root, capsys) == (1, [])
+
+
+@pytest.mark.parametrize("text", [
+    "\ufeff---\nsources:\n  path: [lib/src/lib/gone.py]\n---\n# Page\n",    # BOM
+    "--- \nsources:\n  path: [lib/src/lib/gone.py]\n---\t\n# Page\n",        # trailing blanks on the fences
+    "---\r\nsources:\r\n  path: [lib/src/lib/gone.py]\r\n---\r\n# Page\r\n",  # CRLF
+    "---\nsources:\n  path: [lib/src/lib/gone.py]\n---",                      # ends at the fence
+])
+def test_front_matter_mkdocs_accepts_is_read_not_dropped(tmp_path, capsys, text):
+    # MkDocs reads pages as utf-8-sig and fences as ^-{3}[ \t]*$; a page it
+    # treats as having front matter must not be counted as citing nothing.
+    root = workspace(tmp_path, {"a.md": text})
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "path", "lib/src/lib/gone.py")])
+
+
+def test_an_unknown_schema_root_cannot_run(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(field=["spec.slo"])},
+                     config_extra="schema: lib/schema.json\nschema_root: NoSuchDefinition\n")
+    schema_path = _ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json"
+    (tmp_path / "lib" / "schema.json").write_text(schema_path.read_text())
+    assert run(root, capsys) == (1, [])
+
+
+@pytest.mark.parametrize("cite", ["other/src/x.py", "lib", "src/lib/core.py"])
+def test_a_citation_naming_no_member_is_stale(tmp_path, capsys, cite):
+    root = workspace(tmp_path, {"a.md": page(path=[cite])})
+    code, lines = run(root, capsys)
+    assert (code, stale(lines)) == (2, [("site/a.md", "path", cite)])
+    assert lines[0].endswith("malformed citation: must start with a member (docs, lib) then '/'")
+
+
+@pytest.mark.parametrize("old,new", [
+    ("roots:\n  - \"site/**/*.md\"\n", "roots: []\n"),
+    ("roots:\n  - \"site/**/*.md\"\n", ""),
+    ("members: [docs, lib]\n", "members: []\n"),
+    ("members: [docs, lib]\n", ""),
+])
+def test_a_config_with_no_roots_or_members_cannot_run(tmp_path, capsys, old, new):
+    # An empty roots list would check nothing and pass: it must not.
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/gone.py"])})
+    cfg = root / "docs" / "docs-drift.yaml"
+    text = cfg.read_text()
+    assert old in text
+    cfg.write_text(text.replace(old, new))
+    assert run(root, capsys) == (1, [])
+
+
+def summary(capsys) -> str:
+    return capsys.readouterr().err.strip()
+
+
+def test_a_page_two_roots_match_is_counted_once(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": "# uncited\n", "b.md": page(path=["lib/src/lib/core.py"])},
+                     config_extra="")
+    cfg = root / "docs" / "docs-drift.yaml"
+    cfg.write_text(cfg.read_text().replace('  - "site/**/*.md"\n', '  - "site/**/*.md"\n  - "site/a.md"\n'))
+    code = docs_drift.main(["check", "--config", str(cfg), "--root", str(root)])
+    assert (code, summary(capsys)) == (0, "docs-drift: 1 citations, 0 stale; 1 pages cite nothing")
+
+
+def test_a_page_the_manifest_cites_is_not_counted_uncited(tmp_path, capsys):
+    # A README-like page under the roots with no front matter, cited in the manifest.
+    manifest = "site/a.md:\n  sources:\n    path: [lib/src/lib/core.py]\n"
+    root = workspace(tmp_path, {"a.md": "# no front matter\n", "b.md": "# uncited\n"}, manifest=manifest)
+    code = docs_drift.main(["check", "--config", str(root / "docs" / "docs-drift.yaml"), "--root", str(root)])
+    assert (code, summary(capsys)) == (0, "docs-drift: 1 citations, 0 stale; 1 pages cite nothing")
+
+
+def test_a_member_not_checked_out_cannot_run(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/core.py"])})
+    cfg = root / "docs" / "docs-drift.yaml"
+    cfg.write_text(cfg.read_text().replace("members: [docs, lib]", "members: [docs, lib, absent]"))
+    assert run(root, capsys) == (1, [])
+
+
+def test_a_root_glob_matching_nothing_cannot_run(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/core.py"])})
+    cfg = root / "docs" / "docs-drift.yaml"
+    cfg.write_text(cfg.read_text().replace("site/**/*.md", "nowhere/*.md"))
+    assert run(root, capsys) == (1, [])
+
+
+# --- affected ---------------------------------------------------------------
+
+
+def test_affected_lists_pages_citing_a_changed_path(tmp_path, capsys):
+    root = workspace(tmp_path, {
+        "a.md": page(path=["lib/src/lib/core.py"]),
+        "b.md": page(symbol=["lib/src/lib/core.py::Store"]),
+        "c.md": page(path=["lib/src/lib"]),
+        "d.md": page(path=["lib/src/lib/other.py"], env=["lib:LIB_URL"]),
+    })
+    code = docs_drift.main(["affected", "--config", str(root / "docs" / "docs-drift.yaml"),
+                            "--changed", "lib/src/lib/core.py"])
+    assert code == 0
+    assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md"]
+
+
+def test_affected_treats_a_cited_path_literally_not_as_a_glob(tmp_path, capsys):
+    # The decision doc defines a path citation as a file or directory; a
+    # glob-looking citation matches only itself.
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/*.py"])})
+    docs_drift.main(["affected", "--config", str(root / "docs" / "docs-drift.yaml"),
+                     "--changed", "lib/src/lib/core.py"])
+    assert capsys.readouterr().out.splitlines() == []
+
+
+def test_affected_does_not_match_a_sibling_with_a_shared_prefix(tmp_path, capsys):
+    root = workspace(tmp_path, {"a.md": page(path=["lib/src/lib/core.py"]), "b.md": page(path=["lib/src/lib"])})
+    docs_drift.main(["affected", "--config", str(root / "docs" / "docs-drift.yaml"),
+                     "--changed", "lib/src/lib/core.py.bak", "lib/src/libx/y.py"])
+    assert capsys.readouterr().out.splitlines() == ["site/b.md"]
+
+
+# --- this repo's own declarations -------------------------------------------
+
+
+def test_this_repos_citations_hold_at_the_checked_out_members(capsys):
+    code = docs_drift.main(["check", "--config", str(REPO / "docs-drift.yaml"), "--root", str(_ecosystem_root())])
+    out = capsys.readouterr().out
+    assert (code, out) == (0, "")
