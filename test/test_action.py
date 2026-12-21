@@ -51,9 +51,10 @@ base = os.path.join(os.environ["FAKE_FIXTURES"], key)
 if not os.path.exists(base + ".code"):
     sys.stderr.write("fake nthlayer: no fixture " + key + "\n")
     sys.exit(99)
-if key == "apply":
-    # A stand-in for the files apply writes, named per call so a test can
-    # tell one run's output from another's.
+code = int(open(base + ".code").read())
+if key == "apply" and code == 0:
+    # A stand-in for the files a successful apply writes (5.0.14 writes none
+    # when it fails), named per call so a test can tell runs apart.
     outdir = args[args.index("--output-dir") + 1]
     os.makedirs(outdir, exist_ok=True)
     open(os.path.join(outdir, "generated-" + str(os.getpid())), "w").close()
@@ -61,7 +62,7 @@ if key == "plan-sarif" and os.path.exists(base + ".file"):
     shutil.copyfile(base + ".file", args[args.index("--output") + 1])
 sys.stdout.write(open(base + ".out").read())
 sys.stderr.write(open(base + ".err").read())
-sys.exit(int(open(base + ".code").read()))
+sys.exit(code)
 '''
 
 
@@ -339,6 +340,8 @@ def test_apply_writes_under_the_output_dir_and_never_pushes(tmp_path):
 def test_unsupported_command_fails(tmp_path, command):
     out, _, _ = run_action(tmp_path, scenario(tmp_path, "pass"), service="s.yaml", command=command, fail_on="none")
     assert out["status"] == "fail" and out["should_fail"] == "true"
+    assert (out["undecided"], out["errors"]) == ("true", "1")
+    assert out["no_verdict"] == f"command '{command}' is not supported; use plan, validate or apply"
     assert argv_log(tmp_path) == []
 
 
@@ -480,7 +483,7 @@ def test_a_second_apply_leaves_only_its_own_generated_files(tmp_path):
     assert len(first) == 1 and len(second) == 1 and first != second
 
 
-@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
 def test_a_newline_in_an_input_cannot_rewrite_the_outputs(tmp_path, newline):
     # The service path is quoted back in no_verdict; a line break in it must
     # not add GITHUB_OUTPUT records that override should_fail or undecided.
@@ -488,7 +491,33 @@ def test_a_newline_in_an_input_cannot_rewrite_the_outputs(tmp_path, newline):
     out, _, proc = run_action(
         tmp_path, scenario(tmp_path, "fail"), create_service=False, service=service, fail_on="none"
     )
-    records = [line.split("=", 1)[0] for line in (tmp_path / "github_output").read_text().splitlines()]
-    assert records.count("should_fail") == 1 and records.count("undecided") == 1
+    raw = (tmp_path / "github_output").read_bytes()
+    assert b"\r" not in raw
+    records = [line.split(b"=", 1)[0] for line in raw.split(b"\n") if line]
+    assert records == [b"status", b"errors", b"warnings", b"should_fail", b"undecided", b"no_verdict"]
     assert (out["should_fail"], out["undecided"]) == ("true", "true")
-    assert [line for line in proc.stdout.splitlines() if line.startswith("should_fail")] == []
+    assert b"\r" not in proc.stdout.encode() and not any(
+        line.startswith("should_fail") for line in proc.stdout.split("\n")
+    )
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r"])
+def test_a_newline_in_fail_on_cannot_start_a_workflow_command(tmp_path, newline):
+    _, _, proc = run_action(
+        tmp_path, scenario(tmp_path, "pass"), service="s.yaml", fail_on=f"x{newline}::stop-commands::t"
+    )
+    assert b"\r" not in proc.stdout.encode()
+    assert not any(line.startswith("::stop-commands::") for line in proc.stdout.split("\n"))
+    assert len(workflow_commands(proc, "error")) == 1
+
+
+def test_every_action_output_maps_to_a_key_the_run_step_writes(tmp_path):
+    passed, _, _ = run_action(tmp_path / "a", scenario(tmp_path / "a", "pass"), service="s.yaml")
+    refused, _, _ = run_action(tmp_path / "b", scenario(tmp_path / "b", "fail"), create_service=False, service="x")
+    written = set(passed) | set(refused)
+    ref = re.compile(r"^\$\{\{ steps\.run\.outputs\.([a-z_]+) \}\}$")
+    outputs = load_action()["outputs"]
+    for name, spec in outputs.items():
+        m = ref.match(spec["value"])
+        assert m and m.group(1) == name.replace("-", "_") and m.group(1) in written, name
+    assert {"status", "errors", "warnings", "undecided", "json-result", "sarif-file"} <= set(outputs)
