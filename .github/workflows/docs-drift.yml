@@ -1,0 +1,87 @@
+name: docs-drift
+
+# opensrm-wwfc.5: docs pages cite the files, symbols, env vars and v2 manifest
+# fields they describe (front matter, or docs/docs-sources.yaml for files that
+# cannot carry it), and scripts/docs_drift.py fails on a citation that no
+# longer holds. Decision: docs/superpowers/decisions/docs-drift-check.md.
+#
+# Source only: nothing is installed but PyYAML and pytest. Every member is
+# checked out at main, side by side as in the workspace, and
+# NTHLAYER_ECOSYSTEM_ROOT points at them; an unset variable or a missing
+# checkout fails rather than skips. Nightly as well as on PRs, because what
+# makes a page stale usually lands in another repo.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "10 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: nthlayer
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/opensrm
+          path: opensrm
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-generate
+          path: nthlayer-generate
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-bench
+          path: nthlayer-bench
+      - uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-override-adapter
+          path: nthlayer-override-adapter
+
+      - name: install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: docs_drift tests
+        env:
+          NTHLAYER_ECOSYSTEM_ROOT: ${{ github.workspace }}
+        run: >
+          uv run --isolated --no-project --python 3.11 --with pytest --with pyyaml
+          pytest -q nthlayer/test/test_docs_drift.py
+
+      - name: docs drift (members at main)
+        shell: bash
+        run: |
+          # The checker exits 2 on stale citations; record that, write the
+          # summary, then exit with it (bash -e would stop before the summary).
+          set +e -o pipefail
+          uv run --isolated --no-project --python 3.11 --with pyyaml \
+            python nthlayer/scripts/docs_drift.py check \
+            --config nthlayer/docs-drift.yaml --root "$GITHUB_WORKSPACE" \
+            | tee drift.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Docs drift"
+            if [ -s drift.txt ]; then echo '```'; cat drift.txt; echo '```'; else echo "No stale citations."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

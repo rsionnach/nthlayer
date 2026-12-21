@@ -1,0 +1,60 @@
+# Citations for files that cannot carry YAML front matter (archify JSON
+# sources, READMEs). Same shape as a page's front matter "sources:" key.
+# Written from each diagram's "Source:" lines; keep the two in step.
+docs/architecture-sources/system-map.architecture.json:
+  sources:
+    path:
+      - nthlayer-override-adapter/src/nthlayer_override_adapter/emission.py
+    symbol:
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::SloHandler
+      - nthlayer-core/src/nthlayer_core/server.py::app
+      - nthlayer-workers/src/nthlayer_workers/cli.py::main
+docs/architecture-sources/manifest-to-outputs.dataflow.json:
+  sources:
+    path:
+      - nthlayer-generate/src/nthlayer_generate/recording_rules/manifest_builder.py
+      - nthlayer-generate/src/nthlayer_generate/cli/apply.py
+    symbol:
+      - nthlayer-common/src/nthlayer_common/manifest/parser/loader.py::load_manifest
+      - nthlayer-generate/src/nthlayer_generate/orchestrator.py::detect_resource_types
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::SloHandler
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::RecordingRulesHandler
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::AlertHandler
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::DashboardHandler
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::PagerDutyHandler
+      - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::_push_dashboard_to_grafana
+docs/architecture-sources/inside-workers.architecture.json:
+  sources:
+    path:
+      - nthlayer-workers/src/nthlayer_workers/runner.py
+      - nthlayer-workers/src/nthlayer_workers/observe/worker.py
+      - nthlayer-workers/src/nthlayer_workers/measure/worker.py
+      - nthlayer-workers/src/nthlayer_workers/correlate/worker.py
+      - nthlayer-workers/src/nthlayer_workers/respond/worker.py
+      - nthlayer-workers/src/nthlayer_workers/respond/coordinator.py
+      - nthlayer-workers/src/nthlayer_workers/learn/worker.py
+      - nthlayer-workers/CLAUDE.md
+docs/architecture-sources/verdict-lifecycle.lifecycle.json:
+  sources:
+    path:
+      - nthlayer-core/src/nthlayer_core/server.py
+      - nthlayer-core/src/nthlayer_core/_openapi/paths_verdicts.py
+      - nthlayer-bench/src/nthlayer_bench/sre/remediation_reject.py
+    symbol:
+      - nthlayer-workers/src/nthlayer_workers/learn/worker.py::LearnOutcomeModule
+      - nthlayer-workers/src/nthlayer_workers/learn/worker.py::LearnOutcomeModule._read_lineage
+      - nthlayer-workers/src/nthlayer_workers/learn/worker.py::_EXPIRED_RESOLUTION
+      - nthlayer-workers/src/nthlayer_workers/respond/worker.py::RespondModule._write_run_outcome
+docs/architecture-sources/breach-to-incident.sequence.json:
+  sources:
+    path:
+      - nthlayer-workers/src/nthlayer_workers/measure/worker.py
+      - nthlayer-core/src/nthlayer_core/server.py
+      - nthlayer-workers/src/nthlayer_workers/correlate/worker.py
+      - nthlayer-workers/src/nthlayer_workers/correlate/session.py
+      - nthlayer-workers/src/nthlayer_workers/respond/worker.py
+      - nthlayer-bench/src/nthlayer_bench/screens/case_detail.py
+      - nthlayer-bench/src/nthlayer_bench/sre/remediation_approve.py
+      - nthlayer-bench/src/nthlayer_bench/sre/remediation_reject.py
+    symbol:
+      - nthlayer-workers/src/nthlayer_workers/respond/coordinator.py::PIPELINE

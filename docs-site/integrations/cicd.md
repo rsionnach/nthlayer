@@ -1,3 +1,12 @@
+---
+sources:
+  path:
+    - nthlayer/action.yml
+    - nthlayer/.github/workflows/action-smoke.yml
+  symbol:
+    - nthlayer-generate/src/nthlayer_generate/cli/apply.py::apply_command
+---
+
 # CI/CD
 
 NthLayer has two places in a pipeline:

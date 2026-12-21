@@ -108,6 +108,8 @@ examples, generator-specific scripts.
   `validate` or `apply`, failing closed on a result it cannot read
   (opensrm-crpf).
 - `mkdocs.yml`, `docs-site/`, `documentation/` — docs site source.
+  Dark only, styled by `docs-site/stylesheets/nthlayer.css` to match the
+  architecture hub, with the hub's self-hosted fonts (opensrm-wwfc.3).
   `docs/assets/` holds the README banner.
 - `docs/` — project-level documentation:
   - `docs/specs/` — current NthLayer specifications.
@@ -352,6 +354,16 @@ examples, generator-specific scripts.
     writes the tag, commit and how far main is ahead to the job summary
     (opensrm-1uth). Standard library and `gh`. Tests:
     `test/test_three_tier_refs.py`, on the runner's Python and on 3.9.
+  - `docs_drift.py` — the docs drift check (opensrm-wwfc.5; decision
+    `docs/superpowers/decisions/docs-drift-check.md`). Pages declare what
+    they describe in front matter (`sources:` with `path`, `symbol`, `env`,
+    `field`), or in `docs/docs-sources.yaml` for files that cannot carry
+    it; `docs-drift.yaml` names the roots, members and v2 schema. `check`
+    exits 2 on a citation that no longer holds in the member checkouts
+    under `--root`, 1 when it cannot run; `affected --changed` lists the
+    pages citing changed paths. Reads files and parses Python with `ast`;
+    runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
+    `docs-drift.yml`.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
@@ -497,6 +509,9 @@ examples, generator-specific scripts.
     (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
     manifest passes and one the parser refuses fails the action; nightly
     and on PRs touching `action.yml` (opensrm-crpf).
+  - `docs-drift.yml` — `test/test_docs_drift.py` and
+    `scripts/docs_drift.py check` over this repo's citations, every member
+    checked out at `main` side by side; nightly and on PRs (opensrm-wwfc.5).
   - `publish-docker.yml` — Docker image publish.
 - `meta-package/` — source for `pip install nthlayer`. Dependency-
   only; pins core / workers / bench / generate at matching versions.
