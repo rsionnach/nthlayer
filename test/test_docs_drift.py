@@ -160,8 +160,8 @@ def test_a_symbol_that_is_not_defined_is_stale(tmp_path, capsys, symbol):
 def test_a_symbol_name_only_used_not_defined_is_stale(tmp_path, capsys):
     # "os" is imported and "environ" is read in core.py; neither is defined there.
     root = workspace(tmp_path, {"a.md": page(symbol=["lib/src/lib/core.py::os", "lib/src/lib/core.py::environ"])})
-    code, found = run(root, capsys)
-    assert code == 2 and len(found) == 2
+    assert run(root, capsys) == (2, [("site/a.md", "symbol", "lib/src/lib/core.py::os"),
+                                     ("site/a.md", "symbol", "lib/src/lib/core.py::environ")])
 
 
 # --- env --------------------------------------------------------------------
@@ -226,9 +226,27 @@ def test_a_field_a_branch_forbids_does_not_resolve():
     assert not docs_drift.schema_has(schema, "spec.judgment_slo", "M")
 
 
+def test_a_schema_keyed_by_defs_resolves():
+    # JSON Schema 2019-09 and later name definitions "$defs"; draft-07 (the v2
+    # schema) names them "definitions". Both are read.
+    schema = {"$defs": {"M": {"properties": {"spec": {"properties": {"slo": {}}}}}}}
+    assert docs_drift.schema_has(schema, "spec.slo", "M")
+    assert not docs_drift.schema_has(schema, "spec.slos", "M")
+
+
 def test_field_citations_in_a_page_are_checked_against_the_schema(tmp_path, capsys):
     root = workspace(tmp_path, {"a.md": page(field=["spec.slo", "spec.slos"])},
                      config_extra="schema: lib/schema.json\nschema_root: ServiceManifest\n")
+    schema_path = _ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json"
+    (tmp_path / "lib" / "schema.json").write_text(schema_path.read_text())
+    assert run(root, capsys) == (2, [("site/a.md", "field", "spec.slos")])
+
+
+def test_schema_root_defaults_to_service_manifest(tmp_path, capsys):
+    # docs-drift.yaml may leave schema_root out: the decision doc's `field` row
+    # resolves a dotted path "from ServiceManifest", the v2 schema's root.
+    root = workspace(tmp_path, {"a.md": page(field=["spec.slo", "spec.slos"])},
+                     config_extra="schema: lib/schema.json\n")
     schema_path = _ecosystem_root() / "opensrm" / "spec" / "v2" / "schema.json"
     (tmp_path / "lib" / "schema.json").write_text(schema_path.read_text())
     assert run(root, capsys) == (2, [("site/a.md", "field", "spec.slos")])
@@ -365,11 +383,13 @@ def test_affected_lists_pages_citing_a_changed_path(tmp_path, capsys):
         "b.md": page(symbol=["lib/src/lib/core.py::Store"]),
         "c.md": page(path=["lib/src/lib"]),
         "d.md": page(path=["lib/src/lib/other.py"], env=["lib:LIB_URL"]),
+        "e.md": page(path=["lib/src/lib/other.py", "lib/src/lib/core.py"]),   # one of two citations hits
+        "f.md": page(path=["lib/src/lib/"]),                                  # a directory, trailing slash
     })
     code = docs_drift.main(["affected", "--config", str(root / "docs" / "docs-drift.yaml"),
                             "--changed", "lib/src/lib/core.py"])
     assert code == 0
-    assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md"]
+    assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md", "site/e.md", "site/f.md"]
 
 
 def test_affected_treats_a_cited_path_literally_not_as_a_glob(tmp_path, capsys):
