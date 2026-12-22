@@ -16,7 +16,9 @@ In flight, for the member's repository:
   member and which is on a branch (a ``<batch>-merge`` folder, detached, is
   the merge queue's, not a batch in flight);
 - the member's gate state ``<eco>/.claude/r5-active-<member>.json``, by its
-  ``diff_range`` head, when no folder already names that head.
+  ``diff_range`` head, unless that head is a folder's tip or the new
+  branch's, or an ancestor of one (the state's head lags its branch once fix
+  commits land).
 
 Each one's files are ``git diff --name-only <merge-base with main>..<tip>``,
 read in the member's main checkout, ``main`` being ``main@{upstream}`` as
@@ -113,8 +115,12 @@ def overlap(root: Path, member: str, branch: str) -> dict:
     for source, label, ref in in_flight(root, member):
         tip = (git(Path(ref), "rev-parse", "HEAD").stdout.strip() if Path(ref).is_dir()
                else commit_of(repo, ref))
-        if tip in seen:
-            continue  # the new branch itself, or a state the folder already names
+        if tip in seen or (source.startswith("gate state") and any(
+                git(repo, "merge-base", "--is-ancestor", tip, t, check=False).returncode == 0
+                for t in seen)):
+            # the new branch itself, or a state whose head a folder's branch
+            # (or the new branch) has moved past with fix commits
+            continue
         seen.add(tip)
         theirs = files_changed(repo, main, tip)
         entries.append({"source": source, "branch": label, "tip": tip, "files": theirs,

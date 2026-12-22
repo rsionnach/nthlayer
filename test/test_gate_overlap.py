@@ -147,6 +147,34 @@ def test_a_state_and_its_folder_count_once(eco):
     assert len(go.overlap(eco, MEMBER, "batch-b")["in_flight"]) == 1
 
 
+def test_a_state_behind_its_folders_branch_counts_once(eco):
+    # fix commits land on the branch after the state's diff_range head
+    repo = eco / MEMBER
+    old = branch(repo, "batch-a", "src/core.py")
+    git(repo, "checkout", "-q", "batch-a")
+    (repo / "src" / "fix.py").write_text("fix\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fix")
+    git(repo, "checkout", "-q", "main")
+    branch(repo, "batch-b", "src/core.py")
+    folder(eco, "opensrm-a", "batch-a")
+    state(eco, "opensrm-a", old)
+    [entry] = go.overlap(eco, MEMBER, "batch-b")["in_flight"]
+    assert entry["source"] == "gate folder opensrm-a"
+
+
+def test_the_new_batchs_own_lagging_state_is_skipped(eco):
+    repo = eco / MEMBER
+    old = branch(repo, "batch-a", "src/core.py")
+    git(repo, "checkout", "-q", "batch-a")
+    (repo / "src" / "fix.py").write_text("fix\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fix")
+    git(repo, "checkout", "-q", "main")
+    state(eco, "opensrm-a", old)
+    assert go.overlap(eco, MEMBER, "batch-a")["in_flight"] == []
+
+
 def test_the_new_branch_itself_is_skipped(eco):
     repo = eco / MEMBER
     branch(repo, "batch-a", "src/core.py")

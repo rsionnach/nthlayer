@@ -311,9 +311,15 @@ def compare(repo: Path, old_base: str, gated_head: str, main: str, updated_head:
 # ------------------------------------------------------------------ verify
 
 
-def gated_record(root: Path, bead: str, repo_name: str) -> tuple:
-    """(archive path, built record) of the bead's CLEAN gate in this repo."""
-    reasons = []
+def gated_record(root: Path, bead: str, repo_name: str, repo: Path = None,
+                 head: str = None) -> tuple:
+    """(archive path, built record) of the bead's CLEAN gate in this repo.
+
+    With ``repo`` and ``head``, the gate that covers ``head`` now: of the CLEAN
+    records whose verdict head is an ancestor of ``head``, the one whose
+    verdict head descends from every other's, so a re-gate (archived under a
+    numbered name) supersedes the gate it replaced."""
+    reasons, found = [], []
     for path in r5_merge_check.archives_for(root, bead, repo_name):
         if path.name == "verdict.json":
             continue  # an epic run's bare verdict names no base to compare from
@@ -328,17 +334,49 @@ def gated_record(root: Path, bead: str, repo_name: str) -> tuple:
         if verdict.get("state") != "CLEAN" or not r5_record._full_sha(built.get("base")):
             reasons.append(f"{path.name}: verdict {verdict.get('state')}, base {built.get('base')}")
             continue
-        return path, built
+        if repo is None:
+            return path, built
+        gated = verdict.get("head_sha")
+        if not (isinstance(gated, str) and r5_record._full_sha(gated)
+                and is_ancestor(repo, gated, head)):
+            reasons.append(f"{path.name}: the gated head {str(gated)[:12]} is not in "
+                           f"{head[:12]}: the update must merge main into the gated branch, "
+                           "never rebase it")
+            continue
+        found.append((path, built))
+    for path, built in reversed(found):
+        mine = built["verdict"]["head_sha"]
+        if all(is_ancestor(repo, b["verdict"]["head_sha"], mine) for _, b in found):
+            return path, built
+    if found:
+        raise Refused(f"{bead}: the CLEAN gates in {repo_name} that {head[:12]} contains do "
+                      "not descend from one another: " + ", ".join(p.name for p, _ in found))
     raise Refused(f"{bead}: no CLEAN gate record in {repo_name} to compare from"
                   + (f" ({'; '.join(reasons)})" if reasons else ""))
 
 
+def main_tip(repo: Path) -> str:
+    """``main@{upstream}`` as last fetched, else the local ``main``."""
+    for ref in ("main@{upstream}", "main"):
+        proc = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+                               f"{ref}^{{commit}}"], capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    raise QueueError(f"{repo} has no main branch to check --main against")
+
+
 def verify(root: Path, repo: Path, bead: str, head: str, main: str, steps_file: Path) -> dict:
     name = repo_name(repo)
-    path, built = gated_record(root, bead, name)
-    verdict = built["verdict"]
     head = commit_of(repo, head)
     main = commit_of(repo, main)
+    tip = main_tip(repo)
+    if not is_ancestor(repo, main, tip):
+        # a commit nobody reviewed, passed off as main, would leave its own
+        # change out of the updated diff (security review)
+        raise Refused(f"main {main[:12]} is not on main ({tip[:12]}): pass the main you "
+                      "merged in, as fetched")
+    path, built = gated_record(root, bead, name, repo, head)
+    verdict = built["verdict"]
     gated_head = commit_of(repo, verdict["head_sha"])
     if not is_ancestor(repo, gated_head, head):
         raise Refused(f"the gated head {gated_head[:12]} is not in {head[:12]}: the update "

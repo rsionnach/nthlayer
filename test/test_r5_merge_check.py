@@ -107,6 +107,8 @@ def stub(monkeypatch):
                 raise answers["renamed_from"]
             return "".join(p + "\n" for p in answers.get("renamed_from", ()))
         if args[0] == "api" and args[1].startswith(f"repos/{REPO}/compare/"):
+            if args[1] == f"repos/{REPO}/compare/{VERIFIED_MAIN}...main":
+                return answers.get("main_on_base", "ahead") + "\n"
             assert args[1] == f"repos/{REPO}/compare/main...{answers['view']['headRefOid']}"
             return answers.get("compare", "ahead") + "\n"
         if args[0] == "api":
@@ -1286,11 +1288,14 @@ STEP = {"name": "pytest", "argv": ["pytest"], "exit": 0, "duration_s": 1.0,
         "output_tail": "ok", "output_bytes": 2}
 
 
+VERIFIED_MAIN = "f" * 40
+
+
 def merge_verified(root: Path, *, bead="opensrm-fx.1", head=HEAD, head_tree=OTHER_TREE,
                    gated_tree=TREE, identical=True, exits=(0,), repo="nthlayer", **extra) -> Path:
     rec = {"event": "merge_verified", "bead": bead, "repo": repo, "head_sha": head,
            "head_tree": head_tree, "gated_tree": gated_tree, "gated_head": "e" * 40,
-           "main": "f" * 40, "old_base": "1" * 40,
+           "main": VERIFIED_MAIN, "old_base": "1" * 40,
            "comparison": {"identical": identical},
            "steps": [dict(STEP, name=f"s{i}", exit=e) for i, e in enumerate(exits)]}
     rec.update(extra)
@@ -1325,7 +1330,19 @@ def test_main_moved_after_the_merge_refuses(tmp_path, stub, status):
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
+@pytest.mark.parametrize("status", ["behind", "diverged"])
+def test_a_verified_main_that_is_not_on_the_base_refuses(tmp_path, stub, status):
+    # verify run with --main at a commit nobody reviewed on top of main: the
+    # updated diff left that commit's change out (security review)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path)
+    stub["tree"], stub["main_on_base"] = OTHER_TREE, status
+    with pytest.raises(mc.Refused, match="is not on main"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
 @pytest.mark.parametrize("change, match", [
+    ({"main": "f" * 12}, "not a full SHA"),
     ({"exits": (0, 1)}, "red"),
     ({"exits": ()}, "round 0"),
     ({"identical": False}, "identical comparison"),

@@ -373,6 +373,51 @@ def test_verify_refuses_a_main_that_is_not_merged_in(tmp_path, repo):
         mq.verify(tmp_path, repo, "opensrm-fx.1", head, newer, steps_file(tmp_path, 0))
 
 
+def test_verify_refuses_a_main_that_is_not_on_main(tmp_path, repo):
+    # an unreviewed commit on top of main, merged in and passed as --main,
+    # would drop out of the updated diff (security review)
+    base, gated, main, _ = merged_case(repo)
+    git(repo, "checkout", "-q", "-b", "side", "main")
+    sneak = commit(repo, "not on main", **{"other.py": edit(edit(BODY, 30, "main's edit"), 5, "x")})
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "merge", "-q", "--no-edit", "side")
+    head = updated(repo)
+    gate_archive(tmp_path, "opensrm-fx.1", base, gated, git(repo, "rev-parse", f"{gated}^{{tree}}"))
+    with pytest.raises(mq.Refused, match="is not on main"):
+        mq.verify(tmp_path, repo, "opensrm-fx.1", head, sneak, steps_file(tmp_path, 0))
+    assert not (tmp_path / ".claude" / "r5-merge-verified").exists()
+
+
+def test_verify_uses_the_re_gate_that_covers_the_branch(tmp_path, repo):
+    # a merge that differed was re-gated (archived under the numbered name,
+    # docs/r5-gate.md); main then moved again, and the re-gate is the one to use
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    g1 = commit(repo, "feat", **{"app.py": edit(BODY, 10, "line 10 changed")})
+    gate_archive(tmp_path, "opensrm-fx.1", base, g1, git(repo, "rev-parse", f"{g1}^{{tree}}"))
+    git(repo, "checkout", "-q", "main")
+    m1 = commit(repo, "m1", **{"app.py": edit(BODY, 10, "main 10")})
+    git(repo, "checkout", "-q", "feat")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-edit", "main"],
+                   capture_output=True)
+    write(repo, "app.py", edit(BODY, 10, "line 10 resolved"))
+    h2 = commit(repo, "resolve")
+    regate = gate_archive(tmp_path, "opensrm-fx.9", m1, h2, git(repo, "rev-parse", f"{h2}^{{tree}}"))
+    data = json.loads(regate.read_text())
+    data["target_bead"] = "opensrm-fx.1"
+    (regate.parent / "r5-state-fx.1-nthlayer-2-completed.json").write_text(json.dumps(data))
+    regate.unlink()
+    git(repo, "checkout", "-q", "main")
+    m2 = commit(repo, "m2", **{"other.py": edit(BODY, 30, "main 30")})
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    h3 = updated(repo)
+    rec = mq.verify(tmp_path, repo, "opensrm-fx.1", h3, m2, steps_file(tmp_path, 0))
+    saved = json.loads(Path(rec["path"]).read_text())
+    assert saved["gated_head"] == h2 and saved["old_base"] == m1
+    assert saved["archive"].endswith("r5-state-fx.1-nthlayer-2-completed.json")
+
+
 def test_verify_refuses_without_a_clean_gate(tmp_path, repo):
     base, gated, main, head = merged_case(repo)
     with pytest.raises(mq.Refused, match="no CLEAN gate record"):

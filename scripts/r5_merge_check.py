@@ -89,8 +89,10 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    opensrm-d7ky.8, ``r5_merge_queue.py``): ``.claude/r5-merge-verified/<bead>/
    <head>.json`` must name this bead and repo, this head and its tree, the
    verdict's tree as ``gated_tree``, an identical comparison and a green round
-   0, and GitHub's compare of the PR's base branch with the head must be
-   ``ahead`` or ``identical``: ``main`` is still an ancestor, so the merge adds
+   0; the ``main`` it was verified against must be on the PR's base branch
+   (GitHub's compare of it with the base ``ahead`` or ``identical``), and the
+   compare of the base with the head must be ``ahead`` or ``identical`` too:
+   ``main`` is still an ancestor, so the merge adds
    nothing round 0 did not test. A batch verdict is read the same way. Any
    other commit after the verdict still refuses.
 
@@ -390,6 +392,19 @@ def merge_verified(root: Path, repo: str, bead: str, head: str, tree: str,
     red = [s["name"] for s in rec["steps"] if s["exit"] != 0]
     if red:
         return False, f"merge_verified round 0 is red: {', '.join(red)}"
+    verified_main = rec.get("main")
+    if not (isinstance(verified_main, str) and r5_record._full_sha(verified_main)):
+        return False, f"merge_verified main is {verified_main!r}, not a full SHA"
+    try:
+        on_base = gh(["api", f"repos/{repo}/compare/{verified_main}...{base}",
+                      "--jq", ".status"]).strip()
+    except GhError as exc:
+        return False, f"cannot compare the verified main with {base}: {exc}"
+    if on_base not in ("ahead", "identical"):
+        # verified against a "main" that is not on the base branch: the
+        # updated diff would have left that commit's change out
+        return False, (f"merge_verified main {verified_main[:12]} is not on {base} "
+                       f"(compare: {on_base})")
     try:
         status = gh(["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".status"]).strip()
     except GhError as exc:

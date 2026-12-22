@@ -277,7 +277,9 @@ gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-q
    round 0 is fixed and re-gated.
 6. Merge with `--match-head-commit <updated head>`, as always. The merge hook
    accepts the gate's CLEAN verdict on the gated tree with that
-   `merge_verified` record for the PR head, and only while GitHub's compare of
+   `merge_verified` record for the PR head, only when the `main` it was
+   verified against is on the PR's base (`verify` also refuses a `--main` that
+   is not on `main@{upstream}`), and only while GitHub's compare of
    the PR's base with the head is `ahead` or `identical`: if `main` moved
    again (a release-please or dependabot merge, or an owner's), go back to 2.
 7. `eco-gate.sh teardown <batch>-merge`, then release the merge lock.
