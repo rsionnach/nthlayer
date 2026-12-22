@@ -368,6 +368,18 @@ examples, generator-specific scripts.
     only for a payload naming a state file. The
     workspace shim is `.claude/bin/r5-state.sh`. Tests:
     `test/test_r5_state.py`, on the runner's Python and on 3.9.
+  - `r5_gate.py` — the gate's bookkeeping, one subcommand per transition
+    (opensrm-d7ky.5): `pass-start`, `dispatched`, `report-path`, `findings`,
+    `unavailable`, `fixes`, `tests`, `commit`, `pass-done`, `advisory`,
+    `verdict`, `close`. Each appends its event through `r5_state.write` (the
+    lock and append-only checks unchanged) with counts from `r5_findings.py`
+    and the trail, never typed. The reviewer writes its report to the path
+    `report-path` prints; `pass-done` refuses a blocking open set; `verdict`
+    refuses a dirty checkout and trial-builds, validates and checks the
+    record before logging. Exit 2 refused (an UNAVAILABLE review included),
+    1 could not run. Standard library and git only. The workspace shim is
+    `.claude/bin/r5-gate.sh`. Tests: `test/test_r5_gate.py`, a whole
+    synthetic gate over a real git repo, on the runner's Python and on 3.9.
   - `r5_provenance_checks.py` — round 0's provenance mechanical checks
     (R5 Gate v2 Phase A.5, opensrm-6kqs.5; R5-R1, R5-R33): over the test
     files changed in `BASE..HEAD`, static checks read at HEAD with `ast`
@@ -462,6 +474,7 @@ examples, generator-specific scripts.
     `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
+    `test/test_r5_gate.py` (opensrm-d7ky.5);
     `test/test_gate_overlap.py` (opensrm-d7ky.9);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);

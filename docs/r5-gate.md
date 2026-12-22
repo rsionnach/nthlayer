@@ -450,11 +450,27 @@ that is the provenance pass's kill check.
   for `Bash` and `Write|Edit|MultiEdit|NotebookEdit` once this code is on
   `main`: the shim runs main's `r5_state.py`, and one without `hook` would
   refuse every call naming a state file.
+- **Transitions.** `scripts/r5_gate.py` (shim `.claude/bin/r5-gate.sh`)
+  owns each step of a gate's bookkeeping, one subcommand per transition:
+  `pass-start`, `dispatched`, `report-path`, `findings`, `unavailable`,
+  `fixes`, `tests`, `commit`, `pass-done`, `advisory`, `verdict` and `close`
+  (opensrm-d7ky.5). Each reads the state, appends its event and writes it
+  through `r5_state.write`, so the lock and append-only checks hold. Counts
+  come from the finding parser and the trail, never from the caller: the
+  reviewer writes its own report to the path `report-path` prints (the brief
+  names it), and `findings` parses it against the open set the trail last
+  recorded for that pass. `pass-done` refuses while the open set holds a
+  CRITICAL or IMPORTANT. `verdict` refuses a dirty checkout, and writes
+  `verdict_recorded` only after the record it would complete builds,
+  validates and checks against that tree. A gate run used to hand-write the
+  state with jq about fifteen times, and every lesson about a clobbered
+  state, a wrong target or a missing field came from that. Pre-flight and
+  round 0 (`init`, `round0_completed`) are still written as before.
 - **Which front door runs.** Every `.claude/bin` shim that runs a front-door
   script runs the copy under `$NTHLAYER_FRONT_DOOR` when it is set, else the
   front door's main checkout: `eco-doctor.sh`, `eco-gate.sh`,
-  `r5-baseline.sh`, `r5-corpus.sh`, `r5-findings.sh`, `r5-record.sh` and
-  `r5-state.sh` (opensrm-d7ky.3). A gate run in a gate folder sets it to the
+  `r5-baseline.sh`, `r5-corpus.sh`, `r5-findings.sh`, `r5-gate.sh`, `r5-record.sh`
+  and `r5-state.sh` (opensrm-d7ky.3). A gate run in a gate folder sets it to the
   folder's pinned `nthlayer/`, so its tooling is the version its inputs
   name, not whatever main became mid-gate. `r5-corpus.sh` passes the
   ecosystem root as `--workspace` and `--archive-dir`, because
@@ -489,7 +505,8 @@ that is the provenance pass's kill check.
   is registered once this code is on `main`, as the state guard was.
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
-  touches nothing live; the state writer by `test/test_r5_state.py`, and the
+  touches nothing live; the state writer by `test/test_r5_state.py`, the transitions by
+  `test/test_r5_gate.py`, and the
   pull guard by `test/test_r5_pull_check.py`, in the front door's CI.
 
 ### What a clean gate means

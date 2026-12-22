@@ -1,0 +1,426 @@
+"""Tests for scripts/r5_gate.py, the gate's bookkeeping CLI (opensrm-d7ky.5).
+
+Every test drives the CLI's ``main`` the way the supervisor does, against a
+real r5_state (the lock check and the append-only check), the real finding
+parser and the real round record, over a real git repository. The fixtures
+are synthetic. A report's shape follows the parser's section 6 contract (the
+``R5-FINDINGS:`` last line, the Finding keys, closures by ``resolves``), and a
+state follows the r5-supervise skill's schema.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import r5_findings  # noqa: E402
+import r5_gate  # noqa: E402
+import r5_record  # noqa: E402
+
+REPO = "nthlayer"
+BEAD = "opensrm-fx.9"
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def commit(cwd: Path, name: str, text: str, message: str) -> str:
+    (cwd / name).write_text(text)
+    git(cwd, "add", name)
+    git(cwd, "commit", "-q", "-m", message)
+    return git(cwd, "rev-parse", "HEAD")
+
+
+def finding(severity: str = "IMPORTANT", claim: str = "the branch never fires",
+            resolves: str | None = None, lens: str = "correctness") -> dict:
+    """A reviewer's finding in the section 6 Finding shape."""
+    return {"lens": lens, "severity": severity, "path": "a.py", "start_line": 1,
+            "end_line": 2, "claim": claim, "evidence": "a.py:1 returns early",
+            "fix": "drop the early return", "verification_level": "script",
+            "resolves": resolves, "regression": False}
+
+
+def report(findings: list) -> str:
+    return "Prose about the review.\n\nR5-FINDINGS: " + json.dumps(findings) + "\n"
+
+
+def round0(head: str) -> dict:
+    step = {"name": "suite", "argv": ["pytest", "-q"], "exit": 0, "duration_s": 1.0,
+            "output_tail": "3 passed\n", "output_bytes": 9}
+    return {"ts": "2026-12-22T10:00:00Z", "event": "round0_completed", "head": head,
+            "started": "2026-12-22T09:59:00Z", "steps": [step],
+            "checks": {"available": True}, "findings": [], "verdict": "ok"}
+
+
+@pytest.fixture
+def gate(tmp_path: Path):
+    """A started gate: a repo with a base and a change commit, the lock held
+    for BEAD, and the state file with round 0 logged."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@example.invalid")
+    git(repo, "config", "user.name", "t")
+    base = commit(repo, "a.py", "x = 1\n", "base")
+    head = commit(repo, "a.py", "x = 2\n", f"feat: change · {BEAD}")
+    root = tmp_path / "eco"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(json.dumps(
+        {"repo": REPO, "target": BEAD, "supervisor": "r5-supervise"}))
+    state = {"supervisor": "r5-supervise", "version": 2, "target_bead": BEAD,
+             "started_at": "2026-12-22T09:58:00Z",
+             "passes": ["correctness", "edge-cases", "provenance"],
+             "advisory_passes": ["clarity", "excellence"], "current_pass": None,
+             "completed_passes": [], "advisory_results": [], "audit_trail": [round0(head)],
+             "status": "in_progress", "dry_run": False, "verification_floor": "script",
+             "diff_range": {REPO: {"base": base, "head": head, "worktree": str(repo)}}}
+    (root / ".claude" / f"r5-active-{REPO}.json").write_text(json.dumps(state))
+    return root, repo
+
+
+def run(root: Path, *args: str) -> int:
+    cmd, rest = args[0], args[1:]
+    return r5_gate.main(["--root", str(root), cmd, "--repo", REPO, "--target", BEAD, *rest])
+
+
+def state_of(root: Path) -> dict:
+    return json.loads((root / ".claude" / f"r5-active-{REPO}.json").read_text())
+
+
+def write_report(root: Path, capsys, pass_name: str, findings: list) -> Path:
+    capsys.readouterr()
+    assert run(root, "report-path", "--pass", pass_name) == 0
+    path = Path(capsys.readouterr().out.strip())
+    path.write_text(report(findings))
+    return path
+
+
+def brief(tmp_path: Path) -> str:
+    path = tmp_path / "brief.md"
+    path.write_text("x" * 123)
+    return str(path)
+
+
+def clean_pass(root: Path, tmp_path: Path, capsys, name: str, *done: str) -> None:
+    assert run(root, "pass-start", "--pass", name) == 0
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, name, [])
+    extra = ["--mutations", "4", "0"] if name == "provenance" else []
+    assert run(root, "findings", "--pass", name, *extra) == 0
+    assert run(root, "pass-done", "--pass", name, *done) == 0
+
+
+# ---------------------------------------------------------------- whole gate
+
+
+def test_a_whole_gate_builds_a_record_that_checks_clean(gate, tmp_path, capsys):
+    """Every transition through the CLI, a fix-loop included: the archive
+    the trail makes builds, validates and passes the verdict check for the
+    fixed tree, and the counts in it are the parser's, not typed."""
+    root, repo = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness", [finding("IMPORTANT"), finding("MINOR", "a nit")])
+    assert run(root, "findings", "--pass", "correctness", "--tokens", "900") == 0
+    fps = [f["fingerprint"] for f in state_of(root)["audit_trail"][-1]["open_set"]]
+    assert run(root, "pass-done", "--pass", "correctness") == 2  # IMPORTANT still open
+    commit(repo, "a.py", "x = 3\n", f"r5(correctness): 1 finding · {BEAD}")
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{fps[0]}=fixed",
+               f"{fps[1]}=fixed_in_passing", "--files", "a.py") == 0
+    assert run(root, "tests") == 0
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    path = write_report(root, capsys, "correctness",
+                        [finding(resolves=fps[0]), finding("MINOR", "a nit", resolves=fps[1])])
+    assert path.name == "correctness-2.md"
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 0
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    for name in ("clarity", "excellence"):
+        assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+        write_report(root, capsys, name, [finding("MINOR", "rename x", lens=name)])
+        assert run(root, "advisory", "--pass", name, "--verdict", "PASS") == 0
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert run(root, "close", "--reason", "clean") == 0
+
+    st = state_of(root)
+    assert st["status"] == "completed"
+    assert [s["name"] for s in st["completed_passes"]] == ["correctness", "edge-cases",
+                                                           "provenance"]
+    corr = st["completed_passes"][0]
+    assert (corr["findings_count_initial"], corr["fix_iterations"]) == (2, 1)
+    assert corr["commit_shas"] == [git(repo, "rev-parse", "HEAD")]
+    assert st["completed_passes"][2]["provenance"]["mutations_run"] == 4
+    assert [r["pass"] for r in st["advisory_results"]] == ["clarity", "excellence"]
+    first = next(e for e in st["audit_trail"] if e["event"] == "findings_received")
+    assert first["counts"] == {"critical": 0, "important": 1, "minor": 1}
+    assert first["tokens_total"] == 900
+    record = r5_record.build(st)
+    assert r5_record.validate(record)["valid"]
+    assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
+
+
+# ---------------------------------------------------------------- refusals
+
+
+def test_every_write_goes_through_the_lock(gate, tmp_path):
+    """A lock held for another bead refuses the transition and leaves the
+    state as it was: the CLI cannot bypass r5_state's check."""
+    root, _ = gate
+    lock = root / ".claude" / f"r5-supervisor-{REPO}.lock"
+    lock.write_text(json.dumps({"repo": REPO, "target": "opensrm-other", "supervisor": "x"}))
+    before = state_of(root)
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert state_of(root) == before
+
+
+def test_a_state_for_another_bead_is_refused(gate):
+    root, _ = gate
+    path = root / ".claude" / f"r5-active-{REPO}.json"
+    st = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(st, target_bead="opensrm-other")))
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+
+
+def test_an_archived_gate_is_refused(gate):
+    root, _ = gate
+    (root / ".claude" / f"r5-active-{REPO}.json").unlink()
+    assert run(root, "tests") == 2
+
+
+@pytest.mark.parametrize("name", ["clarity", "nope"])
+def test_pass_start_takes_only_a_blocking_pass(gate, name):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", name) == 2
+
+
+def test_pass_start_refuses_while_another_pass_runs(gate):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "pass-start", "--pass", "edge-cases") == 2
+
+
+def test_a_completed_pass_cannot_start_again(gate, tmp_path, capsys):
+    root, _ = gate
+    clean_pass(root, tmp_path, capsys, "correctness")
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+
+
+def test_dispatched_needs_the_current_pass(gate, tmp_path):
+    root, _ = gate
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 2
+
+
+def test_dispatched_records_the_brief_length_and_the_iteration(gate, tmp_path, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    first = state_of(root)["audit_trail"][-1]
+    assert (first["brief_chars"], "iteration" in first) == (123, False)
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    assert state_of(root)["audit_trail"][-1]["iteration"] == 2
+
+
+def test_a_missing_brief_is_refused(gate, tmp_path):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief",
+               str(tmp_path / "none.md")) == 2
+
+
+def test_an_unparsable_report_is_logged_unavailable_and_retried(gate, tmp_path, capsys):
+    """Exit 2, reviewer_unavailable for that iteration, and the next report
+    path is the -retry file, not the next iteration's."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    path = write_report(root, capsys, "correctness", [])
+    path.write_text("no findings line\n")
+    assert run(root, "findings", "--pass", "correctness") == 2
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["event"], last["iteration"]) == ("reviewer_unavailable", 1)
+    capsys.readouterr()
+    assert run(root, "report-path", "--pass", "correctness") == 0
+    assert Path(capsys.readouterr().out.strip()).name == "correctness-1-retry.md"
+
+
+def test_a_missing_report_is_refused_without_an_event(gate):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, "findings", "--pass", "correctness") == 2
+    assert len(state_of(root)["audit_trail"]) == n
+
+
+def test_findings_saves_the_parse_beside_the_report(gate, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    path = write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    saved = json.loads(path.with_suffix(".json").read_text())
+    want = r5_findings.parse_report(report([finding()]), "correctness")
+    assert saved == want
+    assert json.loads(path.with_suffix(".open.json").read_text()) == want["open_set"]
+
+
+def test_the_second_review_is_parsed_against_the_first_open_set(gate, capsys):
+    """A closure of a prior fingerprint is valid only with that prior: a
+    reviewer closing the finding leaves an empty open set."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    fp = state_of(root)["audit_trail"][-1]["open_set"][0]["fingerprint"]
+    write_report(root, capsys, "correctness", [finding(resolves=fp)])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["iteration"], last["closures"], last["open_set"]) == (2, [fp], [])
+
+
+def test_fixes_refuses_a_fingerprint_not_open(gate, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "fixes", "--pass", "correctness", "--status", "deadbeef=fixed") == 2
+
+
+@pytest.mark.parametrize("status", ["fixed=", "=fixed", "nope"])
+def test_fixes_refuses_a_malformed_status(gate, status):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "fixes", "--pass", "correctness", "--status", status) == 2
+
+
+def test_a_disputed_finding_needs_its_actor(gate, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    fp = state_of(root)["audit_trail"][-1]["open_set"][0]["fingerprint"]
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{fp}=disputed") == 2
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{fp}=disputed",
+               "--actor", f"{fp}=human") == 0
+    assert state_of(root)["audit_trail"][-1]["dispute_actors"] == {fp: "human"}
+
+
+def test_commit_refuses_a_dirty_checkout_and_a_logged_head(gate):
+    root, repo = gate
+    (repo / "a.py").write_text("dirty\n")
+    assert run(root, "commit", "--checkout", str(repo)) == 2
+    git(repo, "checkout", "-q", "a.py")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "commit", "--checkout", str(repo)) == 2
+
+
+def test_pass_done_without_a_review_is_refused(gate):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 2
+
+
+@pytest.mark.parametrize("severity", ["CRITICAL", "IMPORTANT"])
+def test_pass_done_refuses_a_blocking_open_set(gate, capsys, severity):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding(severity)])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 2
+
+
+def test_pass_done_lets_an_open_minor_through(gate, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding("MINOR")])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 0
+    assert state_of(root)["current_pass"] is None
+
+
+@pytest.mark.parametrize("counters", [[], ["mutations_run=x"], ["nope=1"], ["mutations_run"]])
+def test_provenance_pass_done_needs_good_counters(gate, tmp_path, capsys, counters):
+    root, _ = gate
+    clean_pass(root, tmp_path, capsys, "correctness")
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    assert run(root, "pass-start", "--pass", "provenance") == 0
+    write_report(root, capsys, "provenance", [])
+    assert run(root, "findings", "--pass", "provenance") == 0
+    args = ["--provenance", *counters] if counters else []
+    assert run(root, "pass-done", "--pass", "provenance", *args) == 2
+
+
+def test_advisory_takes_only_an_advisory_pass_once(gate, tmp_path, capsys):
+    root, _ = gate
+    assert run(root, "advisory", "--pass", "correctness", "--verdict", "PASS") == 2
+    write_report(root, capsys, "clarity", [])
+    assert run(root, "advisory", "--pass", "clarity", "--verdict", "PASS") == 0
+    assert run(root, "advisory", "--pass", "clarity", "--verdict", "PASS") == 2
+
+
+@pytest.mark.parametrize("verdict,findings,escalates", [
+    ("NEEDS WORK", [], True),
+    ("PASS", [finding("CRITICAL", lens="excellence")], True),
+    ("SHIP IT", [finding("MINOR", lens="excellence")], False),
+])
+def test_advisory_says_when_to_escalate(gate, capsys, verdict, findings, escalates):
+    root, _ = gate
+    write_report(root, capsys, "excellence", findings)
+    capsys.readouterr()
+    assert run(root, "advisory", "--pass", "excellence", "--verdict", verdict) == 0
+    assert ("ESCALATE" in capsys.readouterr().out) is escalates
+
+
+def test_verdict_refuses_a_dirty_tree_and_a_pass_in_flight(gate, tmp_path, capsys):
+    root, repo = gate
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=1")
+    (repo / "a.py").write_text("dirty\n")
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    git(repo, "checkout", "-q", "a.py")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+def test_verdict_refuses_when_the_record_would_not_build(gate, tmp_path, capsys):
+    """The trial build runs before verdict_recorded is written: a gate with a
+    blocking pass never completed is refused and logs nothing (lesson rj4p)."""
+    root, repo = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    assert len(state_of(root)["audit_trail"]) == n
+
+
+def test_verdict_pins_the_gate_folders_inputs(gate, tmp_path, capsys):
+    root, repo = gate
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    pins = {"nthlayer-common": "c" * 40}
+    (folder / "inputs.json").write_text(json.dumps({"inputs": pins}))
+    path = root / ".claude" / f"r5-active-{REPO}.json"
+    st = json.loads(path.read_text())
+    st["gate_folder"] = str(folder)
+    st["audit_trail"][0]["pinned_inputs"] = pins
+    path.write_text(json.dumps(st))
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=1")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert state_of(root)["audit_trail"][-1]["pinned_inputs"] == pins
+
+
+def test_close_needs_a_verdict(gate):
+    root, _ = gate
+    assert run(root, "close", "--reason", "x") == 2
