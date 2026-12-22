@@ -167,6 +167,10 @@ examples, generator-specific scripts.
     in the ecosystem, deliberately: a checker that imported the packages
     it checks would fail exactly when they are broken. The workspace
     root's `.claude/bin/eco-doctor.sh` is a shim that execs this.
+    `--workspace <dir>` checks the members in another directory than the
+    current one: a gate folder, where each path source resolves to the
+    pinned sibling, which `SIBLING<FLOOR` holds to the declared floor
+    (opensrm-d7ky.2).
     Public surface, all 21 module-level functions:
     - entry point — `main`
     - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
@@ -192,7 +196,7 @@ examples, generator-specific scripts.
     `CURRENCY_PREFIXES`, which its docstring table and
     `test/test_eco_doctor_classes.py` keep in step; the summary under the
     findings says what is true of each class present, opensrm-ttcr):
-    - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
+    - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
       `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`,
       `SIBLING-MISSING`, `PARSE-ERROR`
     - currency, logged only (`--fetch`) — `BEHIND`, `FETCH-FAILED`,

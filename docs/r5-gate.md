@@ -300,7 +300,7 @@ workspace root's `.claude/skills/`, `epic-executor` in `~/.claude/skills/`.
 
 The supervisor refuses to start against a drifted workspace. It runs
 `scripts/eco_doctor.py --fetch` (via the root's `.claude/bin/eco-doctor.sh`)
-and aborts on a **range** finding (`STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
+and aborts on a **range** finding (`STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
 `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`, `SIBLING-MISSING`,
 `PARSE-ERROR`); **currency** findings (`BEHIND`, `FETCH-FAILED`,
 `NO-UPSTREAM`) are logged and do not abort. It classifies by prefix, never by
