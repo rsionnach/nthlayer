@@ -226,7 +226,10 @@ is that tree; anything else refuses, naming the state or the mismatch
 (`scripts/r5_record.py check`). A squash, a reorder or a reworded message
 leaves the tree, and so the verdict, intact. Any change to the content after
 the verdict, one line included, refuses until the bead is gated again. That
-covers advisory fixes too: fold them in before the verdict, or re-gate.
+covers advisory fixes too: fold them in before the verdict, or re-gate. The
+one exception is a merge of `main` into the branch that the merge queue
+verified (below, opensrm-d7ky.8): the batch's own change came through it
+unchanged and round 0 is green on the merged tree.
 
 The merge side runs before `gh pr merge` as a Claude Code PreToolUse hook
 (`scripts/r5_merge_check.py`), since the records are private and CI cannot
@@ -243,6 +246,56 @@ gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only 
 opensrm-73q8), which skip R5, and release-please and dependabot PRs are exempt.
 An asset outside `docs-site/`, or `mkdocs.yml`, is not a doc. A gate over several repos records no verdict: gate each repo on
 its own.
+
+#### Merging after `main` moved: the merge queue (opensrm-d7ky.8)
+
+Two branches gated against the same `main` can each pass and break once
+combined. Decision: `docs/superpowers/decisions/gate-folders.md`, "Parallel
+gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-queue.sh`:
+
+1. `$Q lock acquire --repo <member>`: one batch verifies against a given `main`
+   at a time. Release it on every way out (`$Q lock release --repo <member>`);
+   a crashed holder's lease lapses after 15 minutes, and `rm
+   .claude/r5-merge-<member>.lock` is the manual escape. Acquire again (same
+   session) to refresh it: before the push, and between round 0's steps in
+   step 4, which can outlast one lease.
+2. Fetch. If `origin/main` is an ancestor of the gated head, merge as before:
+   the verdict holds for the PR head's tree.
+3. Otherwise merge `origin/main` into the branch (`git merge --no-edit`, a merge
+   commit, never a rebase, so the gated commits stay as they were) and push it.
+   Its head is the PR head now.
+4. Build `<batch>-merge`, a gate folder with the updated head detached
+   (`eco-gate.sh build <batch>-merge --repo <member> --at <updated head>`, inputs
+   pinned to current `main`), and run round 0 there, each step through
+   `r5-record.sh step`, collected as a JSON list.
+5. `$Q verify --repo <checkout> --bead <batch> --head <updated head> --main
+   <origin/main sha> --steps <steps.json>`. It compares the gated diff (the
+   gate's base..verdict head) with the updated diff (`main`..updated head), each
+   `git diff -U0` with `index` lines dropped and hunk headers reduced to `@@`;
+   a hunk `main` already made, and lockfiles compared by the packages they
+   resolve, are the only exceptions. Exit 0 writes
+   `.claude/r5-merge-verified/<batch>/<head>.json`; exit 1 names why: a
+   differing change is re-gated (outside the lock, then queue again), a red
+   round 0 is fixed and re-gated.
+6. Merge with `--match-head-commit <updated head>`, as always. The merge hook
+   accepts the gate's CLEAN verdict on the gated tree with that
+   `merge_verified` record for the PR head, only when the `main` it was
+   verified against is on the PR's base (`verify` also refuses a `--main` that
+   is not on `main@{upstream}`), and only while GitHub's compare of
+   the PR's base with the head is `ahead` or `identical`: if `main` moved
+   again (a release-please or dependabot merge, or an owner's), go back to 2.
+7. `eco-gate.sh teardown <batch>-merge`, then release the merge lock.
+
+The collisions it re-gates are cheaper avoided: at lane kickoff and at gate
+start, `.claude/bin/gate-overlap.sh --repo <member> --branch <branch>`
+(`scripts/gate_overlap.py`, opensrm-d7ky.9) lists the files the branch shares
+with each branch in flight in the repo. It is advisory and exits 0 whatever it
+finds.
+
+What it cannot catch: a semantic clash the full suite does not detect, and the
+seconds between the hook's check and GitHub's merge, which only a "require
+branches to be up to date" rule on `main` with no bypass closes (a settings
+change for the owner).
 
 #### A PR that changes the record format (opensrm-pu5l)
 

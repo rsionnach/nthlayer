@@ -924,3 +924,69 @@ def test_teardown_refuses_a_scratch_directory_that_is_not_a_worktree(eco: Path) 
     assert refused(run(eco, "teardown", "b1"))
     assert (folder / "nthlayer-workers.scratch" / "keep.txt").exists()
     assert (folder / "nthlayer-workers").is_dir()
+
+
+# --------------------------------------------- the merge queue's folder (--at)
+# opensrm-d7ky.8, gate-folders.md step 4: round 0 on the updated tree runs in
+# <batch>-merge, a detached worktree of the updated head, because the branch
+# stays checked out in the gate's own folder and git checks a branch out in
+# one worktree only.
+
+
+def test_build_at_detaches_the_gated_repo_beside_the_gate_folder(eco: Path) -> None:
+    folder = built(eco)
+    updated = commit(folder / "nthlayer-workers", "merged.txt", "main merged in\n")
+    proc = run(eco, "--json", "build", "b1-merge", "--repo", "nthlayer-workers", "--at", updated)
+    assert proc.returncode == 0, proc.stderr
+    merge = eco / ".gates" / "b1-merge"
+    assert git(merge / "nthlayer-workers", "rev-parse", "HEAD") == updated
+    assert subprocess.run(["git", "-C", str(merge / "nthlayer-workers"), "symbolic-ref", "-q",
+                           "HEAD"], capture_output=True).returncode != 0  # detached
+    assert inputs(eco, "b1-merge")["gated"] == {"repo": "nthlayer-workers", "branch": None,
+                                                "at": updated}
+    report = json.loads(run(eco, "--json", "verify", "b1-merge").stdout)
+    assert {c["id"] for c in report["checks"]} >= {"gated-at"}
+    assert "gated-branch" not in {c["id"] for c in report["checks"]}
+    assert report["ok"] is True
+    # the gate's own folder is still on its branch
+    assert run(eco, "verify", "b1").returncode == 0
+
+
+def test_verify_fails_a_merge_folder_moved_off_its_commit(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    assert run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", head).returncode == 0
+    commit(eco / ".gates" / "b1-merge" / "nthlayer-workers", "stray.txt", "x\n")
+    assert failed_checks(run(eco, "--json", "verify", "b1-merge")) == {"gated-at"}
+
+
+def test_build_at_refuses_a_ref_that_is_not_a_commit(eco: Path) -> None:
+    assert refused(run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", "nope"))
+    assert not (eco / ".gates" / "b1-merge").exists()
+
+
+@pytest.mark.parametrize("extra", [
+    ["--branch", "feat-x", "--at", "HEAD"],  # both
+    [],                                     # neither
+])
+def test_build_takes_exactly_one_of_branch_and_at(eco: Path, extra: list) -> None:
+    assert run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", *extra).returncode == 2
+
+
+def test_build_at_with_create_from_refuses(eco: Path) -> None:
+    head = git(eco / "nthlayer-workers", "rev-parse", "HEAD")
+    assert refused(run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", head,
+                       "--create-from", "main"))
+
+
+def test_postcheck_refuses_a_merge_folder(eco: Path) -> None:
+    head = git(eco / "nthlayer-workers", "rev-parse", "HEAD")
+    assert run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", head).returncode == 0
+    assert refused(run(eco, "postcheck", "b1-merge", "--head", head))
+
+
+def test_a_merge_folder_tears_down(eco: Path) -> None:
+    head = git(eco / "nthlayer-workers", "rev-parse", "HEAD")
+    assert run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", head).returncode == 0
+    assert run(eco, "teardown", "b1-merge").returncode == 0
+    assert not (eco / ".gates" / "b1-merge").exists()

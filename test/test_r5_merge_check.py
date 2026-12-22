@@ -7,10 +7,15 @@ Sources for every input and expected value, never the script:
   refusal naming the state or the mismatch;
 - r5-supervise's Final step 3a for the archive names
   (``r5-state-<bead>-completed.json``, then ``-<repo>-``);
-- gh's own JSON: ``gh pr view --json headRefOid,headRefName,files,
+- gh's own JSON: ``gh pr view --json headRefOid,headRefName,baseRefName,files,
   changedFiles,commits`` (files as ``{"path", "additions", "deletions"}``,
   commits with ``messageHeadline``) and ``gh api repos/<o>/<r>/commits/<sha>``
-  (``commit.tree.sha``), the REST commit object;
+  (``commit.tree.sha``), the REST commit object, and ``gh api
+  repos/<o>/<r>/compare/<base>...<head>``, whose ``status`` is ``ahead``,
+  ``identical``, ``behind`` or ``diverged`` (GitHub's compare API);
+- the merge queue's record (gate-folders.md, "Parallel gates, serial merges",
+  steps 4 and 5): ``merge_verified`` for the PR head, the verdict's tree as the
+  gated tree, round 0 green, and main still an ancestor of the head;
 - the PreToolUse hook protocol: the payload's ``tool_input.command``, exit 2
   blocks with stderr shown to the session;
 - the exemptions ruled for bead 6: doc-only PRs skip R5; release-please and
@@ -50,7 +55,7 @@ def view(files=("scripts/x.py",), subjects=("chore: fix it [opensrm-fx.1]",),
          branch="fx-branch", changed=None, head=HEAD, bodies=None) -> dict:
     """gh pr view's JSON for the fields the script asks for."""
     bodies = bodies or [""] * len(subjects)
-    return {"headRefOid": head, "headRefName": branch,
+    return {"headRefOid": head, "headRefName": branch, "baseRefName": "main",
             "files": [{"path": f, "additions": 1, "deletions": 0} for f in files],
             "changedFiles": len(files) if changed is None else changed,
             "commits": [{"oid": "d" * 40, "messageHeadline": s, "messageBody": bodies[i]}
@@ -101,6 +106,11 @@ def stub(monkeypatch):
             if isinstance(answers.get("renamed_from"), Exception):
                 raise answers["renamed_from"]
             return "".join(p + "\n" for p in answers.get("renamed_from", ()))
+        if args[0] == "api" and args[1].startswith(f"repos/{REPO}/compare/"):
+            if args[1] == f"repos/{REPO}/compare/{VERIFIED_MAIN}...main":
+                return answers.get("main_on_base", "ahead") + "\n"
+            assert args[1] == f"repos/{REPO}/compare/main...{answers['view']['headRefOid']}"
+            return answers.get("compare", "ahead") + "\n"
         if args[0] == "api":
             assert args[1] == f"repos/{REPO}/commits/{answers['view']['headRefOid']}"
             return answers["tree"] + "\n"
@@ -1268,3 +1278,120 @@ def test_a_refused_batch_named_only_by_its_batch_bead_is_a_reason(tmp_path, stub
     with pytest.raises(mc.Refused, match="r5-state-fx-completed.json: batch record_refused") as e:
         mc.judge(tmp_path, REPO, "7", BOUND)
     assert e.value.bootstrap == "changes"
+
+
+# ------------------------------------------------------------- merge queue
+# opensrm-d7ky.8: the branch merged main after its gate, so its head tree is
+# not the verdict's; a merge_verified record for that head covers it.
+
+STEP = {"name": "pytest", "argv": ["pytest"], "exit": 0, "duration_s": 1.0,
+        "output_tail": "ok", "output_bytes": 2}
+
+
+VERIFIED_MAIN = "f" * 40
+
+
+def merge_verified(root: Path, *, bead="opensrm-fx.1", head=HEAD, head_tree=OTHER_TREE,
+                   gated_tree=TREE, identical=True, exits=(0,), repo="nthlayer", **extra) -> Path:
+    rec = {"event": "merge_verified", "bead": bead, "repo": repo, "head_sha": head,
+           "head_tree": head_tree, "gated_tree": gated_tree, "gated_head": "e" * 40,
+           "main": VERIFIED_MAIN, "old_base": "1" * 40,
+           "comparison": {"identical": identical},
+           "steps": [dict(STEP, name=f"s{i}", exit=e) for i, e in enumerate(exits)]}
+    rec.update(extra)
+    path = root / ".claude" / "r5-merge-verified" / bead / f"{head}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(rec))
+    return path
+
+
+def test_a_merge_verified_head_allows_a_verdict_on_the_gated_tree(tmp_path, stub):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path)
+    stub["tree"] = OTHER_TREE
+    assert "merged with main" in mc.judge(tmp_path, REPO, "7", BOUND)
+    assert ["api", f"repos/{REPO}/compare/main...{HEAD}", "--jq", ".status"] in stub["calls"]
+
+
+@pytest.mark.parametrize("status", ["identical", "ahead"])
+def test_main_still_an_ancestor_allows(tmp_path, stub, status):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path)
+    stub["tree"], stub["compare"] = OTHER_TREE, status
+    assert "merged with main" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("status", ["behind", "diverged"])
+def test_main_moved_after_the_merge_refuses(tmp_path, stub, status):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path)
+    stub["tree"], stub["compare"] = OTHER_TREE, status
+    with pytest.raises(mc.Refused, match="moved since the merge was verified"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("status", ["behind", "diverged"])
+def test_a_verified_main_that_is_not_on_the_base_refuses(tmp_path, stub, status):
+    # verify run with --main at a commit nobody reviewed on top of main: the
+    # updated diff left that commit's change out (security review)
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path)
+    stub["tree"], stub["main_on_base"] = OTHER_TREE, status
+    with pytest.raises(mc.Refused, match="is not on main"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("change, match", [
+    ({"main": "f" * 12}, "not a full SHA"),
+    ({"exits": (0, 1)}, "red"),
+    ({"exits": ()}, "round 0"),
+    ({"identical": False}, "identical comparison"),
+    ({"gated_tree": "ef" * 20}, "gated_tree"),
+    ({"head_tree": "aa" * 20}, "head_tree"),
+    ({"repo": "nthlayer-common"}, "repo"),
+    ({"event": "something_else"}, "event"),
+])
+def test_a_merge_verified_record_that_does_not_hold_refuses(tmp_path, stub, change, match):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path, **change)
+    stub["tree"] = OTHER_TREE
+    with pytest.raises(mc.Refused, match=match):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_no_merge_verified_still_refuses_a_commit_after_the_gate(tmp_path, stub):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    stub["tree"] = OTHER_TREE
+    with pytest.raises(mc.Refused, match="no merge_verified"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    assert not any(c[1].startswith(f"repos/{REPO}/compare/") for c in stub["calls"]
+                   if c[0] == "api")
+
+
+def test_a_merge_verified_record_for_another_head_does_not_count(tmp_path, stub):
+    archive(tmp_path, "r5-state-fx.1-completed.json")
+    merge_verified(tmp_path, head="9" * 40)
+    stub["tree"] = OTHER_TREE
+    with pytest.raises(mc.Refused, match="no merge_verified"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("state", ["ESCALATED", "BUDGET"])
+def test_a_not_clean_verdict_is_never_rescued_by_merge_verified(tmp_path, stub, state):
+    # a verdict state r5_record builds (spec section 6) that is not CLEAN,
+    # with a tree, so the refusal is not_clean and not a tree mismatch
+    archive(tmp_path, "r5-state-fx.1-completed.json", state=state)
+    merge_verified(tmp_path)
+    stub["tree"] = OTHER_TREE
+    with pytest.raises(mc.Refused, match="not_clean"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+    # only a tree_mismatch on a CLEAN verdict looks for merge_verified at all
+    assert not any(c[0] == "api" and c[1].startswith(f"repos/{REPO}/compare/")
+                   for c in stub["calls"])
+
+
+def test_a_batch_verdict_merged_with_main_covers_its_members(tmp_path, stub):
+    archive(tmp_path, "r5-state-fx-completed.json", bead="opensrm-fx", members=["opensrm-fx.1"])
+    merge_verified(tmp_path, bead="opensrm-fx")
+    stub["tree"] = OTHER_TREE
+    assert "merged with main" in mc.judge(tmp_path, REPO, "7", BOUND)
