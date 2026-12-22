@@ -18,7 +18,19 @@ Run through the workspace shim, which always passes ``--root``:
     .claude/bin/eco-gate.sh verify <batch>
     .claude/bin/eco-gate.sh env <batch>
     .claude/bin/eco-gate.sh repin <batch> <member> <sha>
+    .claude/bin/eco-gate.sh scratch <batch>
+    .claude/bin/eco-gate.sh scratch-remove <batch>
+    .claude/bin/eco-gate.sh postcheck <batch> --head <sha>
     .claude/bin/eco-gate.sh teardown <batch>
+
+The provenance pass mutates code to run its kill checks. It does that in a
+scratch copy, ``scratch``: a throwaway detached worktree of the gated head at
+``<folder>/<repo>.scratch``, a sibling of the pinned inputs, so its relative
+reads resolve inside the folder as the gate worktree's do. ``scratch-remove``
+throws it away, mutations and all, and ``postcheck`` then confirms the gate
+worktree is on its branch, at the gated head, clean, and the scratch copy gone
+(opensrm-d7ky.4; opensrm-boar left the gate worktree detached, and the next
+commit missed the branch).
 
 An input with no ``--pin`` is pinned at its main checkout's upstream
 (``main@{upstream}``) as last fetched: fetch first, this tool does not touch
@@ -53,6 +65,7 @@ EXIT_REFUSED = 3
 GATES_DIR = ".gates"
 INPUTS_FILE = "inputs.json"
 INPUTS_VERSION = 1
+SCRATCH_SUFFIX = ".scratch"
 
 # What a gate in each member reads from other members, from the inputs table
 # in gate-folders.md. The front door is an input everywhere because the gate
@@ -413,6 +426,111 @@ def _repin_locked(root: Path, batch: str, folder: Path, member: str, ref: str,
     return verify(root, batch, as_json)
 
 
+def scratch_path(folder: Path, gated: str) -> Path:
+    return folder / f"{gated}{SCRATCH_SUFFIX}"
+
+
+def make_scratch(root: Path, batch: str) -> int:
+    """Create the scratch copy and print its path on stdout."""
+    folder = folder_of(root, batch)
+    lock = os.open(folder if folder.is_dir() else root, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_inputs(folder)
+        gated = data["gated"]["repo"]
+        path = scratch_path(folder, gated)
+        if data.get("scratch") is not None or path.exists():
+            raise GateError(f"{path} already exists; scratch-remove it first")
+        worktree = folder / gated
+        if git(worktree, "status", "--porcelain").stdout.strip():
+            raise GateError(f"{worktree} has uncommitted changes; the scratch copy is made "
+                            "from a commit, so commit first")
+        head = resolve_commit(worktree, "HEAD")
+        git(root / gated, "worktree", "add", "--quiet", "--detach", str(path), head)
+        data["scratch"] = {"path": str(path), "head": head, "created": now()}
+        try:
+            write_inputs(folder, data)
+        except BaseException:
+            git(root / gated, "worktree", "remove", "--force", str(path), check=False)
+            raise
+    finally:
+        os.close(lock)
+    print(f"eco-gate: scratch copy of {gated} at {head[:12]}", file=sys.stderr)
+    print(path)
+    return EXIT_OK
+
+
+def remove_scratch(root: Path, batch: str) -> int:
+    """Throw the scratch copy away. Dirt there is the point of it, so --force."""
+    folder = folder_of(root, batch)
+    lock = os.open(folder if folder.is_dir() else root, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_inputs(folder)
+        gated = data["gated"]["repo"]
+        path = scratch_path(folder, gated)
+        if data.get("scratch") is None and not path.exists():
+            print(f"eco-gate: {batch} has no scratch copy", file=sys.stderr)
+            return EXIT_OK
+        _drop_scratch(root, gated, path)
+        data.pop("scratch", None)
+        write_inputs(folder, data)
+    finally:
+        os.close(lock)
+    print(f"eco-gate: removed {path}", file=sys.stderr)
+    return EXIT_OK
+
+
+def _drop_scratch(root: Path, gated: str, path: Path) -> None:
+    if path.exists():
+        git(root / gated, "worktree", "remove", "--force", str(path), check=False)
+    if path.exists():
+        # not a registered worktree (a copy someone made by hand): refuse
+        # rather than rm -rf a directory this tool cannot vouch for
+        raise GateError(f"{path} is not a worktree of {gated}; remove it by hand")
+    git(root / gated, "worktree", "prune")
+
+
+def postcheck(root: Path, batch: str, head: str, as_json: bool = False) -> int:
+    """After the provenance pass: the gate worktree on its branch at the gated
+    head and clean, and the scratch copy gone. Same report shape as verify."""
+    folder = folder_of(root, batch)
+    data = read_inputs(folder)
+    gated = data["gated"]["repo"]
+    branch = data["gated"]["branch"]
+    worktree = folder / gated
+    checks = []
+
+    def record(check_id: str, passed: bool, detail: str) -> None:
+        checks.append({"id": check_id, "ok": passed, "detail": detail})
+        if not as_json:
+            print(f"  {'ok  ' if passed else 'FAIL'}  {detail}",
+                  file=sys.stdout if passed else sys.stderr)
+
+    want = resolve_commit(root / gated, head)
+    ref = git(worktree, "symbolic-ref", "--quiet", "HEAD", check=False).stdout.strip()
+    record("gated-on-branch", ref == f"refs/heads/{branch}",
+           f"{gated} is on {branch}" if ref == f"refs/heads/{branch}"
+           else f"{gated} is not on {branch} (HEAD: {ref or 'detached'})")
+    actual = git(worktree, "rev-parse", "HEAD", check=False).stdout.strip()
+    record("gated-at-head", actual == want, f"{gated} is at {actual[:12] or '?'}"
+           + ("" if actual == want else f", the gated head is {want[:12]}"))
+    dirty = git(worktree, "status", "--porcelain", check=False).stdout.strip()
+    record("gated-clean", not dirty, f"{gated} is clean" if not dirty
+           else f"{gated} has changes: {' '.join(dirty.split())[:200]}")
+    path = scratch_path(folder, gated)
+    gone = data.get("scratch") is None and not path.exists()
+    record("scratch-gone", gone, "no scratch copy" if gone
+           else f"{path} is still there; scratch-remove it")
+
+    failed = [c for c in checks if not c["ok"]]
+    if as_json:
+        print(json.dumps({"ok": not failed, "checks": checks}, indent=2))
+    elif failed:
+        print(f"eco-gate: {folder} postcheck FAILED {len(failed)} check(s)", file=sys.stderr)
+    return EXIT_FAIL if failed else EXIT_OK
+
+
 def teardown(root: Path, batch: str) -> int:
     """Remove the folder's worktrees and the folder.
 
@@ -427,11 +545,12 @@ def teardown(root: Path, batch: str) -> int:
         members = [data["gated"]["repo"], *sorted(data["inputs"])]
     else:
         members = sorted(p.name for p in folder.iterdir() if p.name in MEMBERS)
+    scratches = {scratch_path(folder, m).name: m for m in members}
     for state in sorted((root / ".claude").glob("r5-active-*.json")):
         if names_folder(state, folder):
             raise GateError(f"{state} names {folder}; archive that gate first")
     # a crashed write_inputs leaves its .inputs.json.<pid>.tmp: ours, removable
-    ours = {INPUTS_FILE, *members}
+    ours = {INPUTS_FILE, *members, *scratches}
     stale = [p for p in folder.iterdir()
              if p.name.startswith(f".{INPUTS_FILE}.") and p.name.endswith(".tmp")]
     leftover = sorted(p.name for p in folder.iterdir()
@@ -443,6 +562,8 @@ def teardown(root: Path, batch: str) -> int:
         path = folder / member
         if path.is_dir() and git(path, "status", "--porcelain").stdout.strip():
             raise GateError(f"{path} has uncommitted changes; commit or discard them first")
+    for name, member in scratches.items():
+        _drop_scratch(root, member, folder / name)  # throwaway by design: --force
     for member in members:
         path = folder / member
         if path.is_dir():
@@ -479,8 +600,15 @@ def parser() -> argparse.ArgumentParser:
 
     for name, text in (("verify", "re-check the folder against inputs.json"),
                        ("env", "print the gate's environment as export lines"),
+                       ("scratch", "make a throwaway copy of the gated head for mutations"),
+                       ("scratch-remove", "throw the scratch copy away"),
                        ("teardown", "remove the folder's worktrees and the folder")):
         sub.add_parser(name, help=text).add_argument("batch")
+
+    c = sub.add_parser("postcheck", help="after provenance: the gate worktree on its "
+                       "branch at the gated head and clean, the scratch copy gone")
+    c.add_argument("batch")
+    c.add_argument("--head", required=True, help="the commit the gate is at")
 
     r = sub.add_parser("repin", help="move one input to another commit")
     r.add_argument("batch")
@@ -501,6 +629,12 @@ def main(argv: list = None) -> int:
             return print_env(root, args.batch)
         if args.command == "repin":
             return repin(root, args.batch, args.member, args.sha, args.json)
+        if args.command == "scratch":
+            return make_scratch(root, args.batch)
+        if args.command == "scratch-remove":
+            return remove_scratch(root, args.batch)
+        if args.command == "postcheck":
+            return postcheck(root, args.batch, args.head, args.json)
         return teardown(root, args.batch)
     except GateError as exc:
         print(f"eco-gate: {exc}", file=sys.stderr)
