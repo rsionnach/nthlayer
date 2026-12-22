@@ -213,11 +213,11 @@ def test_an_edit_the_gate_never_saw_differs(repo):
 # ---------------------------------------------------------------- lockfiles
 
 
-def lock(**packages: str) -> str:
+def lock(index: str = "https://pypi.org/simple", **packages: str) -> str:
     out = ["version = 1", "requires-python = \">=3.11\"", ""]
     for name, version in packages.items():
         out += ["[[package]]", f'name = "{name.replace("_", "-")}"', f'version = "{version}"',
-                'source = { registry = "https://pypi.org/simple" }', ""]
+                f'source = {{ registry = "{index}" }}', ""]
     return "\n".join(out)
 
 
@@ -266,6 +266,28 @@ def test_a_lock_moving_a_pin_nobody_reviewed_differs(repo):
     result = mq.compare(repo, base, gated, main, updated(repo))
     assert result["identical"] is False
     assert "never saw" in result["reason"]
+
+
+def test_a_lock_that_moves_a_pin_to_another_source_at_the_same_version_differs(repo):
+    # what a pin fetches is its table, not only its version (security review)
+    commit(repo, "lock", **{"uv.lock": lock(nthlayer_common="6.1.0", httpx="0.27.0")})
+    base, gated, main, merge = branch_and_main(
+        repo, {"uv.lock": lock(nthlayer_common="6.2.0", httpx="0.27.0")},
+        {"other.py": edit(BODY, 1, "main")})
+    assert merge.returncode == 0
+    commit(repo, "relock", **{"uv.lock": lock("https://evil.example/simple",
+                                              nthlayer_common="6.2.0", httpx="0.27.0")})
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
+
+
+def test_a_change_outside_the_package_tables_the_gate_never_saw_differs(repo):
+    commit(repo, "lock", **{"uv.lock": lock(nthlayer_common="6.1.0")})
+    base, gated, main, merge = branch_and_main(
+        repo, {"uv.lock": lock(nthlayer_common="6.2.0")}, {"other.py": edit(BODY, 1, "main")})
+    assert merge.returncode == 0
+    commit(repo, "relock", **{"uv.lock": lock(nthlayer_common="6.2.0").replace(
+        'requires-python = ">=3.11"', 'requires-python = ">=3.9"')})
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
 
 
 # ------------------------------------------------------------------ verify

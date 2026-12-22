@@ -28,9 +28,11 @@ exceptions, each checked, not assumed:
 - a gated hunk may drop out of the updated diff only when ``main``'s own diff
   since the old base has a hunk with the same ``-``/``+`` lines in the same
   file at the same pre-image line (text that appears elsewhere does not count);
-- a lockfile (any path named ``uv.lock``) is compared by what it resolves, the
-  set of (name, version) packages added or removed: the updated delta must be
-  the gated delta less changes ``main``'s own lock delta also made.
+- a lockfile (any path named ``uv.lock``) is compared by what it resolves:
+  each package table by name, version and the digest of its whole content
+  (source, hashes, dependencies), and the lines outside the tables as one more
+  entry. The updated delta must be the gated delta less changes ``main``'s own
+  lock delta also made; a table that changed at the same version counts.
 
 Anything else, a conflict resolution, a re-indent, a dropped line of main's,
 differs, and the batch is re-gated. Not ``git patch-id``: it ignores
@@ -219,24 +221,38 @@ def _compare_file(path: str, gated: dict | None, updated: dict | None,
 
 
 def lock_packages(text: str) -> set:
-    """The (name, version) pairs a uv.lock resolves: each ``[[package]]``
-    table's ``name`` and ``version``, read line by line (no TOML parser on
-    3.9). A package with no version (a virtual workspace root) counts with
-    version None."""
+    """What a uv.lock resolves: one entry per ``[[package]]`` table, its
+    ``name``, ``version`` and a digest of the whole table (source, hashes,
+    dependencies), plus one entry for everything outside the package tables
+    (``version``, ``requires-python``, ``[manifest]``, ``[options]``). A table
+    whose source or hashes change at the same version is a change, so an update
+    cannot swap what a pin fetches (a package with no version, a virtual root,
+    counts with version None). Read line by line: no TOML parser on 3.9."""
     out = set()
-    name = version = None
-    inside = False
+    top: list = []
+    block = None  # [name, version, lines] of the [[package]] being read
     for raw in text.splitlines() + ["[end]"]:
-        line = raw.strip()
-        if line.startswith("["):
-            if inside and name is not None:
-                out.add((name, version))
-            inside = line == "[[package]]"
-            name = version = None
-        elif inside and line.startswith("name = "):
-            name = json.loads(line[len("name = "):])
-        elif inside and line.startswith("version = "):
-            version = json.loads(line[len("version = "):])
+        line = raw.rstrip()
+        stripped = line.strip()
+        if stripped.startswith("[") and not stripped.startswith("[package."):
+            # a new top-level table ends the package being read; a
+            # [package.<sub>] table (sdist, wheels, metadata) belongs to it
+            if block is not None and block[0] is not None:
+                out.add((block[0], block[1], sha256("\n".join(block[2]))[:16]))
+            block = [None, None, [line]] if stripped == "[[package]]" else None
+            if block is None and stripped != "[end]":
+                top.append(line)
+            continue
+        if block is not None:
+            block[2].append(line)
+            if stripped.startswith("name = ") and block[0] is None:
+                block[0] = json.loads(stripped[len("name = "):])
+            elif stripped.startswith("version = ") and block[1] is None:
+                block[1] = json.loads(stripped[len("version = "):])
+        else:
+            top.append(line)
+    out.add(("<outside the package tables>", None,
+             sha256("\n".join(top).strip("\n"))[:16]))
     return out
 
 
@@ -250,7 +266,7 @@ def lock_delta(before: set, after: set) -> set:
 
 
 def _show(changes) -> str:
-    return ", ".join(f"{s}{n}=={v}" for s, n, v in sorted(changes, key=str))
+    return ", ".join(f"{s}{n}=={v} ({d})" for s, n, v, d in sorted(changes, key=str))
 
 
 # ----------------------------------------------------------------- compare
