@@ -398,6 +398,14 @@ examples, generator-specific scripts.
     Never fetches. Standard library
     only. The workspace shim is `.claude/bin/eco-gate.sh`. Tests:
     `test/test_eco_gate.py`, on the runner's Python and on 3.9.
+  - `gate_overlap.py` — the kickoff overlap check (opensrm-d7ky.9): the files
+    a new batch's branch shares with each branch in flight in its repo (gate
+    folders on a branch, and the repo's `r5-active-<repo>.json` head), each
+    read as `git diff --name-only merge-base..tip` against `main@{upstream}`.
+    Advisory, exit 0 whatever it finds (3 when a repo or ref cannot be read):
+    it steers batch formation, and the merge queue is the guarantee. Standard
+    library and git only. The workspace shim is `.claude/bin/gate-overlap.sh`.
+    Tests: `test/test_gate_overlap.py`, on the runner's Python and on 3.9.
   - `three_tier_refs.py` — the commit each component is checked out at in
     one leg of `integration-three-tier.yml` (`main`, or `released`: the
     latest published, non-prerelease release), with `refs` overrides that
@@ -454,6 +462,7 @@ examples, generator-specific scripts.
     `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
+    `test/test_gate_overlap.py` (opensrm-d7ky.9);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a

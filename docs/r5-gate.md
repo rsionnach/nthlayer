@@ -282,6 +282,12 @@ gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-q
    again (a release-please or dependabot merge, or an owner's), go back to 2.
 7. `eco-gate.sh teardown <batch>-merge`, then release the merge lock.
 
+The collisions it re-gates are cheaper avoided: at lane kickoff and at gate
+start, `.claude/bin/gate-overlap.sh --repo <member> --branch <branch>`
+(`scripts/gate_overlap.py`, opensrm-d7ky.9) lists the files the branch shares
+with each branch in flight in the repo. It is advisory and exits 0 whatever it
+finds.
+
 What it cannot catch: a semantic clash the full suite does not detect, and the
 seconds between the hook's check and GitHub's merge, which only a "require
 branches to be up to date" rule on `main` with no bypass closes (a settings
