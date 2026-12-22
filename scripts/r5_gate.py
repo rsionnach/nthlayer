@@ -29,11 +29,13 @@ from the trail, never from the caller.
                                   tests_passed
     commit      --checkout DIR    commit_made for DIR's HEAD
     pass-done   --pass P [--provenance KEY=N ...]
-                                  refuses while P's open set holds a CRITICAL or IMPORTANT;
+                                  refuses while P's open set holds a CRITICAL or IMPORTANT,
+                                  or when no tests_passed follows the pass's last commit;
                                   pass_completed and the pass summary, current_pass = null
     advisory    --pass P --verdict WORD [--tokens N]
                                   parse the report: advisory_pass_completed, advisory_results
-    verdict     --checkout DIR    verdict_recorded CLEAN for DIR's HEAD and tree, written
+    verdict     --checkout DIR    refuses until every blocking pass is complete; then
+                                  verdict_recorded CLEAN for DIR's HEAD and tree, written
                                   only after the record it completes builds, validates and
                                   checks against that tree
     close       --reason TEXT     bead_closed, status completed
@@ -283,7 +285,12 @@ def cmd_pass_done(g: Gate, a) -> str:
         raise Refused(f"{a.pass_name}'s open set still blocks: {', '.join(blocking)}")
     started = max(i for i, e in enumerate(g.trail)
                   if e.get("event") == "pass_started" and e.get("pass") == a.pass_name)
-    shas = [e["sha"] for e in g.trail[started:] if e.get("event") == "commit_made"]
+    since = g.trail[started:]
+    shas = [e["sha"] for e in since if e.get("event") == "commit_made"]
+    if shas:
+        last = max(i for i, e in enumerate(since) if e.get("event") == "commit_made")
+        if not any(e.get("event") == "tests_passed" for e in since[last:]):
+            raise Refused(f"no tests_passed after {a.pass_name}'s last commit {shas[-1][:12]}")
     first = reviews[0]["counts"]
     summary = {"name": a.pass_name,
                "findings_count_initial": first["critical"] + first["important"] + first["minor"],
@@ -333,6 +340,10 @@ def cmd_verdict(g: Gate, a) -> str:
     checkout = Path(a.checkout)
     if g.state.get("current_pass"):
         raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
+    done = {s.get("name") for s in g.state.get("completed_passes", [])}
+    missing = [p for p in g.state.get("passes") or [] if p not in done]
+    if missing:
+        raise Refused(f"blocking pass(es) not complete: {', '.join(missing)}")
     if git(checkout, "status", "--porcelain"):
         raise Refused(f"{checkout} has uncommitted changes: the verdict is HEAD's tree")
     head = git(checkout, "rev-parse", "HEAD")

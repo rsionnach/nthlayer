@@ -136,6 +136,7 @@ def test_a_whole_gate_builds_a_record_that_checks_clean(gate, tmp_path, capsys):
                f"{fps[1]}=fixed_in_passing", "--files", "a.py") == 0
     assert run(root, "tests") == 0
     assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "tests", "--suite", "r5_provenance_checks", "--hits", "0") == 0
     assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
     path = write_report(root, capsys, "correctness",
                         [finding(resolves=fps[0]), finding("MINOR", "a nit", resolves=fps[1])])
@@ -424,3 +425,26 @@ def test_verdict_pins_the_gate_folders_inputs(gate, tmp_path, capsys):
 def test_close_needs_a_verdict(gate):
     root, _ = gate
     assert run(root, "close", "--reason", "x") == 2
+
+
+def test_verdict_refuses_until_every_blocking_pass_completes(gate, tmp_path, capsys):
+    """Round 0 alone, or two of three passes, is not a CLEAN gate."""
+    root, repo = gate
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    assert not any(e["event"] == "verdict_recorded" for e in state_of(root)["audit_trail"])
+
+
+def test_pass_done_needs_tests_after_the_last_commit(gate, tmp_path, capsys):
+    root, repo = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "tests") == 0
+    commit(repo, "a.py", "x = 4\n", f"r5(correctness): tidy · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 2
+    assert run(root, "tests") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 0
