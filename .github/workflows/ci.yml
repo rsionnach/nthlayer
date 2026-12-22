@@ -184,6 +184,14 @@ jobs:
       - name: r5-state tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_state.py
 
+      # eco_gate's tests (opensrm-d7ky.1): the gate folder builder, over a
+      # throwaway ecosystem of real git repos in tmp_path; no network.
+      # Standard library plus pytest; on 3.9 too, as the shim runs.
+      - name: eco-gate tests
+        run: uv run --no-project --with pytest pytest -q test/test_eco_gate.py
+      - name: eco-gate tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_eco_gate.py
+
       # three_tier_refs' tests (opensrm-1uth): the ref resolver behind
       # integration-three-tier.yml's main and released legs, with gh stubbed
       # (in-process and as a script on PATH); no network.

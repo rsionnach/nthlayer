@@ -350,6 +350,18 @@ examples, generator-specific scripts.
     a blocking section 6 provenance finding; exit 0 clean (or `--help`,
     which prints no JSON), 2 hits, 1 a check that could not run. Standard library and git only. Tests:
     `test/test_r5_provenance_checks.py`, on the runner's Python and on 3.9.
+  - `eco_gate.py` — the gate folder builder (opensrm-d7ky.1; decision
+    `docs/superpowers/decisions/gate-folders.md`): `build` makes
+    `<eco>/.gates/<batch>/`, the gated repo as a worktree on its branch and
+    each member the gate reads as a detached worktree at a recorded SHA
+    (`--pin`, else the main checkout's upstream as last fetched), writes
+    `inputs.json` (the SHAs and the absolute roots the gate runs under), and
+    verifies it; `verify` re-checks the folder (`--json` gives each check's
+    id); `env` prints the roots as `export` lines; `repin` moves one input
+    and keeps the history; `teardown` refuses while an `r5-active-*.json`
+    names the folder or a worktree is dirty. Never fetches. Standard library
+    only. The workspace shim is `.claude/bin/eco-gate.sh`. Tests:
+    `test/test_eco_gate.py`, on the runner's Python and on 3.9.
   - `three_tier_refs.py` — the commit each component is checked out at in
     one leg of `integration-three-tier.yml` (`main`, or `released`: the
     latest published, non-prerelease release), with `refs` overrides that
@@ -404,6 +416,7 @@ examples, generator-specific scripts.
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
     `test/test_r5_pull_check.py` (opensrm-pt22);
+    `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
