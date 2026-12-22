@@ -544,6 +544,7 @@ REFUSAL_CASES = {
                                                                 verdict_ev()),
     "round0_without_pinned_inputs": lambda: _in_folder(_gate_after_pinned(
         round0(), verdict_ev(pinned=PINS))),
+    "bad_gate_folder": lambda: dict(_gate_after_pinned(round0(), verdict_ev()), gate_folder=None),
 }
 # The KNOWN_REFUSED a case is built against, where it needs one.
 TABLE_FOR = {
@@ -2840,3 +2841,27 @@ def test_validate_holds_a_folder_record_to_its_pinned_inputs():
     built["verdict"]["pinned_inputs"] = {"opensrm": "d" * 39}
     assert r5_record.validate(built)["errors"] == [
         "verdict.pinned_inputs.opensrm: not a full 40-hex lower-case SHA"]
+
+
+def test_validate_holds_a_record_whose_round_0_carries_the_map():
+    # The folder flow is on from round 0's map alone, with no gate_folder in the
+    # state (the only way it is on until the skill writes gate_folder, CP3).
+    built = r5_record.build(_gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict()))
+    assert "gate_folder" not in built
+    del built["verdict"]["pinned_inputs"]
+    assert r5_record.validate(built)["errors"] == [
+        "verdict: no pinned_inputs in a gate-folder gate (opensrm-d7ky.2)"]
+
+
+@pytest.mark.parametrize("folder", [None, 123, ["/eco/.gates/b1"], {"path": "/eco"}, "", "  "],
+                         ids=["null", "int", "list", "dict", "empty", "blank"])
+def test_a_gate_folder_that_is_not_a_path_refuses(folder):
+    # A wrong-typed gate_folder used to switch the folder flow off silently.
+    record = dict(_gate_after_pinned(round0(), verdict_ev()), gate_folder=folder)
+    assert _refusal(record) == "bad_gate_folder"
+    built = r5_record.build(_gate_after_pinned(round0(), verdict_ev()))
+    built["gate_folder"] = folder
+    # Present, it still turns the folder flow on: a bad value fails closed.
+    assert r5_record.validate(built)["errors"] == [
+        "verdict: no pinned_inputs in a gate-folder gate (opensrm-d7ky.2)",
+        f"gate_folder must be a non-empty string, got {folder!r}"]

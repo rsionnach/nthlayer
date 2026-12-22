@@ -418,6 +418,8 @@ REFUSALS = {
                                      "logs a verdict without pinned_inputs (opensrm-d7ky.2)",
     "round0_without_pinned_inputs": "a state that names its gate_folder logs a round 0 "
                                     "without pinned_inputs (opensrm-d7ky.2)",
+    "bad_gate_folder": "a state's gate_folder is present but not a non-empty string, "
+                       "which would leave the folder flow's rules unknown (opensrm-d7ky.2)",
     "round_after_verdict": "a round 0, dispatch, receipt, fix, commit or batch event "
                            "follows the verdict_recorded",
     "bad_batch_event": "a batch_declared or member_dropped event is malformed, out of "
@@ -837,13 +839,39 @@ def _refuse_round_after_verdict(record: dict) -> None:
         seen = seen or name == VERDICT
 
 
+def gate_folder_problem(record: dict) -> str | None:
+    """Why the record's ``gate_folder`` is unusable, or None. Absent is fine (a
+    gate outside a folder); present, it must be a non-empty string, so a null
+    or a wrong type cannot quietly switch the folder flow off."""
+    if GATE_FOLDER not in record:
+        return None
+    value = record[GATE_FOLDER]
+    if isinstance(value, str) and value.strip():
+        return None
+    return f"gate_folder must be a non-empty string, got {value!r}"
+
+
+def folder_flow_on(record: dict) -> bool:
+    """Whether the gate ran in a gate folder (opensrm-d7ky.2): the state names
+    its ``gate_folder``, or its round 0 carries ``pinned_inputs``. ``build`` and
+    ``validate`` both ask this, so they cannot disagree on it."""
+    if GATE_FOLDER in record:
+        return True
+    trail = record.get("audit_trail")
+    return isinstance(trail, list) and any(
+        isinstance(e, dict) and e.get("event") == ROUND0 and PINNED in e for e in trail)
+
+
 def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> dict | None:
     """The record's ``verdict`` from its one ``verdict_recorded`` event, or None
     for a gate that logged none (every archive before opensrm-6kqs.6).
     ``preflight_failed`` is the derivation's own reading of round 0, so the
     trail is not scanned a second time (opensrm-6kqs.21)."""
     trail = record["audit_trail"]
-    folder = isinstance(record.get(GATE_FOLDER), str)
+    problem = gate_folder_problem(record)
+    if problem:
+        raise BuildRefused("bad_gate_folder", problem)
+    folder = GATE_FOLDER in record
     round0 = next((e for e in trail if e.get("event") == ROUND0), None)
     if folder and round0 is not None and PINNED not in round0:
         raise BuildRefused("round0_without_pinned_inputs",
@@ -862,7 +890,7 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
                "at": event.get("ts") if isinstance(event.get("ts"), str) else None}
     if PINNED in event:
         verdict[PINNED] = copy.deepcopy(event[PINNED])
-    elif folder or (round0 is not None and PINNED in round0):
+    elif folder_flow_on(record):
         raise BuildRefused("verdict_without_pinned_inputs", f"verdict at {verdict['at']}")
     problems = verdict_problems(verdict)
     if problems:
@@ -1414,9 +1442,11 @@ def validate(record: Any) -> dict:
                    for p in verdict_problems(verdict)]
         if isinstance(dr, dict) and len(dr) > 1:
             errors.append("verdict: set on a multi-repo gate (opensrm-6kqs.6: one tree per verdict)")
-        if (isinstance(record.get(GATE_FOLDER), str) and isinstance(verdict, dict)
-                and PINNED not in verdict):
+        if folder_flow_on(record) and isinstance(verdict, dict) and PINNED not in verdict:
             errors.append(f"verdict: no {PINNED} in a gate-folder gate (opensrm-d7ky.2)")
+    problem = gate_folder_problem(record)
+    if problem:
+        errors.append(problem)
     errors += grouped_problems(record.get("bead"), *(record.get(k) for k in GROUPED_KEYS), dr)
     size = record.get("batch_size")
     if isinstance(size, dict):
