@@ -56,6 +56,7 @@ Skip when:
 | [verdict-wire-shape.md](verdict-wire-shape.md) | Decided 2026-11-23 | `Verdict.to_dict` is the one wire shape; outcomes are children; typed relations; legacy stores retire |
 | [grouped-gate.md](grouped-gate.md) | Decided 2026-12-17 | Several beads in one repo may be gated as one unit under a batch bead; gate before merge unchanged |
 | [gate-folders.md](gate-folders.md) | Decided 2026-12-18 | Gates test pinned inputs in their own folder; parallel gates per repo, serial merges through a queue |
+| [dependency-pinning-and-release-cadence.md](dependency-pinning-and-release-cadence.md) | Decided 2026-12-22 | Consumer CI tests the nthlayer-common its floor declares; a canary tests common main; common releases on demand |
 
 ## Linking from code
 
