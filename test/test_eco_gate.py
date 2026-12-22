@@ -556,7 +556,9 @@ def test_build_refuses_a_repo_that_is_not_a_member(eco: Path) -> None:
 
 
 @pytest.mark.parametrize("command", [["verify", "b9"], ["env", "b9"], ["teardown", "b9"],
-                                     ["repin", "b9", "opensrm", "HEAD"]])
+                                     ["repin", "b9", "opensrm", "HEAD"], ["scratch", "b9"],
+                                     ["scratch-remove", "b9"],
+                                     ["postcheck", "b9", "--head", "HEAD"]])
 def test_commands_on_a_batch_never_built_refuse(eco: Path, command: list) -> None:
     assert refused(run(eco, *command))
 
@@ -751,3 +753,137 @@ def test_a_missing_root_or_command_is_a_usage_error(eco: Path, argv: list) -> No
     assert proc.returncode == 2
     assert "Traceback" not in proc.stderr
     assert not (eco / ".gates").exists()
+
+
+# --- the provenance scratch copy (opensrm-d7ky.4) ---------------------------
+#
+# The failure states are git's own: a detached HEAD left by a reviewer's
+# checkout (opensrm-boar, 2026-12-18), a commit that moved the head, a
+# modified file, and a copy left behind.
+
+
+def built(eco: Path) -> Path:
+    proc = run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x")
+    assert proc.returncode == 0, proc.stderr
+    return eco / ".gates" / "b1"
+
+
+def postcheck_failures(eco: Path, head: str) -> set:
+    proc = run(eco, "--json", "postcheck", "b1", "--head", head)
+    assert proc.returncode in (0, 1), proc.stderr
+    failed = failed_checks(proc)
+    assert (proc.returncode == 0) == (not failed)
+    return failed
+
+
+def test_scratch_is_a_detached_copy_of_the_gated_head_beside_the_inputs(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    proc = run(eco, "scratch", "b1")
+    assert proc.returncode == 0, proc.stderr
+    path = Path(proc.stdout.strip())
+    assert path == folder / "nthlayer-workers.scratch"
+    assert git(path, "rev-parse", "HEAD") == head
+    assert subprocess.run(["git", "-C", str(path), "symbolic-ref", "-q", "HEAD"],
+                          capture_output=True).returncode != 0  # detached
+    # its ../nthlayer-common is the folder's pinned input, as the gate worktree's is
+    assert (path / ".." / "nthlayer-common").resolve() == (folder / "nthlayer-common").resolve()
+    assert inputs(eco, "b1")["scratch"]["head"] == head
+    assert run(eco, "verify", "b1").returncode == 0
+
+
+def test_a_mutation_in_the_scratch_copy_leaves_the_gate_worktree_alone(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    path = Path(run(eco, "scratch", "b1").stdout.strip())
+    (path / "pyproject.toml").write_text("mutated\n")
+    (path / "new.py").write_text("x = 1\n")
+    assert git(folder / "nthlayer-workers", "status", "--porcelain") == ""
+    assert postcheck_failures(eco, head) == {"scratch-gone"}
+    assert run(eco, "scratch-remove", "b1").returncode == 0  # dirty, removed anyway
+    assert not path.exists()
+    assert "scratch" not in inputs(eco, "b1")
+    assert not any(str(path) in w for w in worktrees(eco / "nthlayer-workers"))
+    assert postcheck_failures(eco, head) == set()
+
+
+def test_scratch_refuses_a_second_copy_and_a_dirty_gate_worktree(eco: Path) -> None:
+    folder = built(eco)
+    assert run(eco, "scratch", "b1").returncode == 0
+    assert refused(run(eco, "scratch", "b1"))
+    assert run(eco, "scratch-remove", "b1").returncode == 0
+    (folder / "nthlayer-workers" / "README.md").write_text("uncommitted\n")
+    proc = run(eco, "scratch", "b1")
+    assert refused(proc) and "uncommitted" in proc.stderr
+    assert not (folder / "nthlayer-workers.scratch").exists()
+    assert "scratch" not in inputs(eco, "b1")
+
+
+def test_scratch_remove_with_no_copy_is_a_no_op(eco: Path) -> None:
+    built(eco)
+    before = inputs(eco, "b1")
+    assert run(eco, "scratch-remove", "b1").returncode == 0
+    assert inputs(eco, "b1") == before
+
+
+def test_scratch_remove_clears_a_record_whose_directory_is_gone(eco: Path) -> None:
+    folder = built(eco)
+    path = Path(run(eco, "scratch", "b1").stdout.strip())
+    shutil.rmtree(path)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    assert postcheck_failures(eco, head) == {"scratch-gone"}  # still recorded
+    assert run(eco, "scratch-remove", "b1").returncode == 0
+    assert postcheck_failures(eco, head) == set()
+    assert not any(str(path) in w for w in worktrees(eco / "nthlayer-workers"))
+
+
+def test_postcheck_fails_a_gate_worktree_left_detached(eco: Path) -> None:
+    # opensrm-boar: the tree was clean and at the head, but HEAD was detached,
+    # so the next commit missed the branch
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    git(folder / "nthlayer-workers", "checkout", "-q", "--detach", head)
+    assert postcheck_failures(eco, head) == {"gated-on-branch"}
+
+
+def test_postcheck_fails_a_gate_worktree_moved_off_the_gated_head(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    commit(folder / "nthlayer-workers", "stray.txt", "a commit the gate never saw\n")
+    assert postcheck_failures(eco, head) == {"gated-at-head"}
+
+
+def test_postcheck_fails_a_dirty_gate_worktree(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    (folder / "nthlayer-workers" / "README.md").write_text("left mutated\n")
+    assert postcheck_failures(eco, head) == {"gated-clean"}
+
+
+def test_postcheck_refuses_a_head_that_is_not_a_commit(eco: Path) -> None:
+    built(eco)
+    assert refused(run(eco, "postcheck", "b1", "--head", "no-such-ref"))
+
+
+def test_postcheck_without_head_is_a_usage_error(eco: Path) -> None:
+    built(eco)
+    assert run(eco, "postcheck", "b1").returncode == 2
+
+
+def test_teardown_removes_a_dirty_scratch_copy(eco: Path) -> None:
+    folder = built(eco)
+    path = Path(run(eco, "scratch", "b1").stdout.strip())
+    (path / "README.md").write_text("mutated\n")
+    proc = run(eco, "teardown", "b1")
+    assert proc.returncode == 0, proc.stderr
+    assert not folder.exists()
+    assert not any(str(path) in w for w in worktrees(eco / "nthlayer-workers"))
+
+
+def test_teardown_refuses_a_scratch_directory_that_is_not_a_worktree(eco: Path) -> None:
+    folder = built(eco)
+    (folder / "nthlayer-workers.scratch").mkdir()
+    (folder / "nthlayer-workers.scratch" / "keep.txt").write_text("not ours\n")
+    assert refused(run(eco, "teardown", "b1"))
+    assert (folder / "nthlayer-workers.scratch" / "keep.txt").exists()
+    assert (folder / "nthlayer-workers").is_dir()

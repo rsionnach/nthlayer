@@ -371,7 +371,12 @@ examples, generator-specific scripts.
     verifies it; `verify` re-checks the folder (`--json` gives each check's
     id); `env` prints the roots as `export` lines; `repin` moves one input
     and keeps the history; `teardown` refuses while an `r5-active-*.json`
-    names the folder or a worktree is dirty. Never fetches. Standard library
+    names the folder or a worktree is dirty. `scratch` makes the provenance
+    pass's throwaway detached copy of the gated head at
+    `<folder>/<repo>.scratch`, `scratch-remove` throws it away (dirty or
+    not), and `postcheck --head <sha>` checks the gate worktree is on its
+    branch at that head and clean, with the scratch copy gone
+    (opensrm-d7ky.4); teardown removes a scratch copy too. Never fetches. Standard library
     only. The workspace shim is `.claude/bin/eco-gate.sh`. Tests:
     `test/test_eco_gate.py`, on the runner's Python and on 3.9.
   - `three_tier_refs.py` — the commit each component is checked out at in

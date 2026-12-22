@@ -181,10 +181,26 @@ writes to the working tree:
   artefact, not to the implementation under test. A negative fixture derived
   from an error message tests the error message.
 
-"I could not run the kill check" is not a pass; it escalates. After the pass
-the supervisor checks `git status` itself: a mutation left in place would
-otherwise be committed as if it were a fix. Commit a fix **before** running a
-kill check on it, since restoring with `git checkout` returns to HEAD.
+"I could not run the kill check" is not a pass; it escalates.
+
+**Where it mutates.** In a gate run through a gate folder, the reviewer
+mutates a scratch copy, never the gate worktree (opensrm-d7ky.4):
+`eco-gate.sh scratch <batch>` makes a throwaway detached worktree of the gated
+head at `<folder>/<repo>.scratch`, beside the pinned inputs so its relative
+reads resolve as the gate worktree's do, and the brief points the reviewer
+there. After the pass, `eco-gate.sh scratch-remove <batch>` throws it away,
+mutations and all, and `eco-gate.sh postcheck <batch> --head <gated head>`
+must pass: the gate worktree is on its branch (not detached), at the gated
+head, clean, and the scratch copy is gone. On 2026-12-18 a reviewer that had
+restored every file still left HEAD detached; the tree was clean, so `git
+status` passed, the next commit missed the branch, and the PR showed the wrong
+head (opensrm-boar). A failed postcheck stops the gate.
+
+A gate run outside a folder still mutates its own checkout: the supervisor
+checks `git status` itself after the pass, because a mutation left in place
+would otherwise be committed as if it were a fix, and a fix is committed
+**before** its kill check, since restoring with `git checkout` returns to
+HEAD.
 
 ## Gate before merge — always
 
