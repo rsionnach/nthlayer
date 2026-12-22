@@ -84,6 +84,16 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
    is probably in the PR's new format: still refused, but the message names
    that case and the owner's hand-merge (opensrm-pu5l; docs/r5-gate.md).
 
+9. A verdict whose tree is not the head's (``tree_mismatch``) still covers
+   its bead when the branch merged ``main`` after the gate (the merge queue,
+   opensrm-d7ky.8, ``r5_merge_queue.py``): ``.claude/r5-merge-verified/<bead>/
+   <head>.json`` must name this bead and repo, this head and its tree, the
+   verdict's tree as ``gated_tree``, an identical comparison and a green round
+   0, and GitHub's compare of the PR's base branch with the head must be
+   ``ahead`` or ``identical``: ``main`` is still an ancestor, so the merge adds
+   nothing round 0 did not test. A batch verdict is read the same way. Any
+   other commit after the verdict still refuses.
+
 Standard library only, Python 3.9 compatible, like the other gate scripts.
 """
 
@@ -117,6 +127,7 @@ PR_URL = re.compile(r"^https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)/?$")
 # severity tables. The hook runs main's copies, never a PR's.
 FRONT_DOOR = "nthlayer"
 READERS = ("scripts/r5_record.py", "scripts/r5_findings.py")
+MERGE_VERIFIED_DIR = "r5-merge-verified"  # r5_merge_queue.py's VERIFIED_DIR
 
 
 class Refused(Exception):
@@ -245,10 +256,11 @@ def target_of(args: list) -> tuple[str, str]:
 
 def pr_facts(repo: str, number: str) -> dict:
     raw = gh(["pr", "view", number, "-R", repo, "--json",
-              "headRefOid,headRefName,files,changedFiles,commits"])
+              "headRefOid,headRefName,baseRefName,files,changedFiles,commits"])
     try:
         data = json.loads(raw)
         return {"head": data["headRefOid"], "branch": data["headRefName"],
+                "base": data["baseRefName"],
                 "files": [f["path"] for f in data["files"]],
                 "changed": int(data["changedFiles"]),
                 "subjects": [subject_of(c) for c in data["commits"]]}
@@ -349,7 +361,46 @@ def batch_archives(root: Path) -> list[tuple[Path, dict]]:
     return out
 
 
-def batch_cover(root: Path, beads: list, name: str, tree: str) -> tuple:
+def merge_verified(root: Path, repo: str, bead: str, head: str, tree: str,
+                   gated_tree: str, base: str) -> tuple:
+    """(True, record name) when ``r5_merge_queue.py verify`` recorded that the
+    gate's change came through a merge of main unchanged, round 0 green, for
+    exactly this head and tree, and ``base`` is still an ancestor of the head
+    on GitHub; else (False, why) (opensrm-d7ky.8)."""
+    path = root / ".claude" / MERGE_VERIFIED_DIR / bead / f"{head.lower()}.json"
+    if not path.is_file():
+        return False, f"no merge_verified for head {head[:12]}"
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"{path.name}: unreadable ({exc})"
+    if not isinstance(rec, dict):
+        return False, f"{path.name}: not a merge_verified record"
+    want = {"event": "merge_verified", "bead": bead, "repo": repo.split("/", 1)[1],
+            "head_sha": head.lower(), "head_tree": tree, "gated_tree": gated_tree}
+    for key, value in want.items():
+        if rec.get(key) != value:
+            return False, f"merge_verified {key} is {rec.get(key)!r}, not {value!r}"
+    comparison = rec.get("comparison")
+    if not isinstance(comparison, dict) or comparison.get("identical") is not True:
+        return False, "merge_verified does not hold an identical comparison"
+    problems = r5_record._step_problems(rec.get("steps"))
+    if problems:
+        return False, "merge_verified round 0: " + "; ".join(problems)
+    red = [s["name"] for s in rec["steps"] if s["exit"] != 0]
+    if red:
+        return False, f"merge_verified round 0 is red: {', '.join(red)}"
+    try:
+        status = gh(["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".status"]).strip()
+    except GhError as exc:
+        return False, f"cannot compare {base} with the head: {exc}"
+    if status not in ("ahead", "identical"):
+        return False, (f"{base} moved since the merge was verified (compare: {status}): "
+                       "merge it in and verify again")
+    return True, path.name
+
+
+def batch_cover(root: Path, beads: list, name: str, tree: str, merged=None) -> tuple:
     """(archive, batch bead) of the one grouped gate whose CLEAN verdict for
     ``tree`` in repo ``name`` covers every bead, else (None, reasons,
     unreadable) for the batches that name one of them (opensrm-thm6.4)."""
@@ -385,6 +436,11 @@ def batch_cover(root: Path, beads: list, name: str, tree: str) -> tuple:
         result = r5_record.check(built, tree)
         if result["ok"]:
             return path, batch
+        if result["reason"] == "tree_mismatch" and merged is not None:
+            ok, why = merged(batch, result["tree_sha"])
+            if ok:
+                return path, f"{batch} (merged with main, {why})"
+            result["detail"] += f"; {why}"
         reasons.append(f"{path.name}: batch {batch}: {result['reason']}: {result['detail']}")
     return None, reasons, unreadable
 
@@ -446,6 +502,10 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
                       f"--match-head-commit {head}"
                       + ("" if match is None else f" (got {match})"))
     name = repo.split("/", 1)[1]
+
+    def merged(bead: str, gated_tree: str) -> tuple:
+        return merge_verified(root, repo, bead, head, tree, gated_tree, facts["base"])
+
     # Every bead named in a subject must be covered by its own CLEAN verdict
     # for this tree. One gated bead never vouches for another (opensrm-thm6.2:
     # nthlayer#240 merged opensrm-xfxx's commit on opensrm-n2xc's verdict).
@@ -480,6 +540,12 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
             if result["ok"]:
                 covered[bead] = path.name
                 break
+            if result["reason"] == "tree_mismatch":
+                ok, why = merged(bead, result["tree_sha"])
+                if ok:
+                    covered[bead] = f"{path.name}, merged with main: {why}"
+                    break
+                result["detail"] += f"; {why}"
             bead_reasons.append(f"{path.name}: {result['reason']}: {result['detail']}")
             bead_unreadable = bead_unreadable or result["reason"] == "record_refused"
         if bead not in covered:
@@ -491,7 +557,7 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
                 + ", ".join(f"{bead} ({archive})" for bead, archive in covered.items()))
     # A grouped gate: one batch verdict covers every bead or none of them
     # (grouped-gate.md item 8); it never tops up per-bead verdicts.
-    found = batch_cover(root, beads, name, tree)
+    found = batch_cover(root, beads, name, tree, merged)
     if found[0] is not None:
         path, batch = found
         return (f"{repo}#{number}: verdict CLEAN for tree {tree} from batch {batch} "

@@ -312,8 +312,24 @@ examples, generator-specific scripts.
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
     PR that changes the record format is refused with that case named, and
     the owner merges it by hand (opensrm-pu5l). It reads the command with
-    `shell_scan.py`. Standard library only. Tests:
+    `shell_scan.py`. A verdict whose tree is not the head's still covers its
+    bead (or batch) with a `merge_verified` record for that head from
+    `r5_merge_queue.py`, while GitHub's compare of the PR's base with the head
+    is `ahead` or `identical` (opensrm-d7ky.8). Standard library only. Tests:
     `test/test_r5_merge_check.py`, on the runner's Python and on 3.9.
+  - `r5_merge_queue.py` — the merge queue (opensrm-d7ky.8; decision
+    `docs/superpowers/decisions/gate-folders.md`, "Parallel gates, serial
+    merges"; procedure in `docs/r5-gate.md`): `compare` decides whether a gated
+    change came through a merge of `main` unchanged (the gated and updated
+    `git diff -U0`, `index` lines and hunk positions dropped, byte-identical
+    but for a hunk `main` already made at the same line, and `uv.lock` compared
+    by the packages it resolves); `verify` checks that and a green round 0 on
+    the updated tree, and writes `.claude/r5-merge-verified/<bead>/<head>.json`
+    (never over one); `lock` is the per-repo merge lock
+    (`.claude/r5-merge-<repo>.lock`, 15-minute lease). Standard library and git
+    only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
+    `test/test_r5_merge_queue.py`, over real git merges, on the runner's
+    Python and on 3.9.
   - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
     workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses
     `git pull`/`merge`/`rebase`/`reset`/`checkout`/`switch` aimed at a
@@ -376,7 +392,10 @@ examples, generator-specific scripts.
     `<folder>/<repo>.scratch`, `scratch-remove` throws it away (dirty or
     not), and `postcheck --head <sha>` checks the gate worktree is on its
     branch at that head and clean, with the scratch copy gone
-    (opensrm-d7ky.4); teardown removes a scratch copy too. Never fetches. Standard library
+    (opensrm-d7ky.4); teardown removes a scratch copy too. `build --at <sha>`
+    makes the merge queue's `<batch>-merge` folder, the gated repo detached at
+    the updated head, which `verify` checks as `gated-at` (opensrm-d7ky.8).
+    Never fetches. Standard library
     only. The workspace shim is `.claude/bin/eco-gate.sh`. Tests:
     `test/test_eco_gate.py`, on the runner's Python and on 3.9.
   - `three_tier_refs.py` — the commit each component is checked out at in
@@ -434,6 +453,7 @@ examples, generator-specific scripts.
     `test/test_r5_state.py` (opensrm-flni);
     `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
+    `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a

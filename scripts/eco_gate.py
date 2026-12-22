@@ -15,6 +15,7 @@ Run through the workspace shim, which always passes ``--root``:
 
     .claude/bin/eco-gate.sh build <batch> --repo <member> --branch <branch> [--create-from <ref>]
                                   [--pin <member>=<sha>]... [--with <member>]...
+    .claude/bin/eco-gate.sh build <batch>-merge --repo <member> --at <sha> [--pin ...]...
     .claude/bin/eco-gate.sh verify <batch>
     .claude/bin/eco-gate.sh env <batch>
     .claude/bin/eco-gate.sh repin <batch> <member> <sha>
@@ -31,6 +32,12 @@ throws it away, mutations and all, and ``postcheck`` then confirms the gate
 worktree is on its branch, at the gated head, clean, and the scratch copy gone
 (opensrm-d7ky.4; opensrm-boar left the gate worktree detached, and the next
 commit missed the branch).
+
+``build --at <sha>`` makes the merge queue's folder (opensrm-d7ky.8): the gated
+repo detached at a commit, the updated head of a branch that merged ``main``,
+since the branch itself stays checked out in the gate's folder and git checks a
+branch out in one worktree only. ``verify`` then checks ``gated-at`` in place of
+``gated-branch``, and ``postcheck`` refuses it: there is no branch to be on.
 
 An input with no ``--pin`` is pinned at its main checkout's upstream
 (``main@{upstream}``) as last fetched: fetch first, this tool does not touch
@@ -255,9 +262,18 @@ def verify(root: Path, batch: str, as_json: bool = False) -> int:
                   file=sys.stdout if passed else sys.stderr)
 
     head = git(folder / gated, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
-    on_branch = head.stdout.strip() == branch
-    record("gated-branch", on_branch, f"{gated} is on {branch}" if on_branch else
-           f"{gated} is not on {branch} (HEAD: {head.stdout.strip() or 'detached'})")
+    if branch is None:
+        # a merge folder (build --at): the gated repo detached at a commit
+        want = data["gated"].get("at")
+        actual = git(folder / gated, "rev-parse", "HEAD", check=False).stdout.strip()
+        at = head.returncode != 0 and actual == want
+        record("gated-at", at, f"{gated} is detached at {str(want)[:12]}" if at else
+               f"{gated} is not detached at {str(want)[:12]} (HEAD: "
+               f"{head.stdout.strip() or actual[:12] or '?'})")
+    else:
+        on_branch = head.stdout.strip() == branch
+        record("gated-branch", on_branch, f"{gated} is on {branch}" if on_branch else
+               f"{gated} is not on {branch} (HEAD: {head.stdout.strip() or 'detached'})")
 
     for member, sha in sorted(inputs.items()):
         if not (folder / member).is_dir():
@@ -329,6 +345,9 @@ def build(root: Path, args: argparse.Namespace) -> int:
             raise GateError(f"{root / member} is not a git checkout")
     if folder.exists():
         raise GateError(f"{folder} already exists; tear it down first")
+    if args.at is not None and args.create_from:
+        raise GateError("--create-from goes with --branch, not --at")
+    at = resolve_commit(root / gated, args.at) if args.at is not None else None
 
     shas, sources = {}, {}
     for member in wanted:
@@ -346,9 +365,14 @@ def build(root: Path, args: argparse.Namespace) -> int:
     created = []  # (main checkout, worktree path), for rollback
     try:
         gated_repo = root / gated
-        has_branch = git(gated_repo, "rev-parse", "--verify", "--quiet",
-                         f"refs/heads/{args.branch}", check=False).returncode == 0
-        if has_branch:
+        has_branch = args.branch is not None and git(
+            gated_repo, "rev-parse", "--verify", "--quiet",
+            f"refs/heads/{args.branch}", check=False).returncode == 0
+        if args.at is not None:
+            # the merge queue's folder: the updated head detached, since the
+            # branch stays checked out in the gate's own folder (opensrm-d7ky.8)
+            git(gated_repo, "worktree", "add", "--quiet", "--detach", str(folder / gated), at)
+        elif has_branch:
             git(gated_repo, "worktree", "add", "--quiet", str(folder / gated), args.branch)
         elif args.create_from:
             git(gated_repo, "worktree", "add", "--quiet", "-b", args.branch,
@@ -366,7 +390,8 @@ def build(root: Path, args: argparse.Namespace) -> int:
             "batch": args.batch,
             "folder": str(folder),
             "created": now(),
-            "gated": {"repo": gated, "branch": args.branch},
+            "gated": ({"repo": gated, "branch": None, "at": at} if args.at is not None
+                      else {"repo": gated, "branch": args.branch}),
             "inputs": shas,
             "pin_sources": sources,
             "env": gate_env(folder, [gated, *wanted]),
@@ -498,6 +523,8 @@ def postcheck(root: Path, batch: str, head: str, as_json: bool = False) -> int:
     data = read_inputs(folder)
     gated = data["gated"]["repo"]
     branch = data["gated"]["branch"]
+    if branch is None:
+        raise GateError(f"{folder} is a merge folder (build --at): it has no branch to check")
     worktree = folder / gated
     checks = []
 
@@ -592,7 +619,11 @@ def parser() -> argparse.ArgumentParser:
     b = sub.add_parser("build", help="create the folder, write inputs.json, verify")
     b.add_argument("batch")
     b.add_argument("--repo", required=True, help="the gated member")
-    b.add_argument("--branch", required=True, help="the branch under gate")
+    where = b.add_mutually_exclusive_group(required=True)
+    where.add_argument("--branch", help="the branch under gate")
+    where.add_argument("--at", metavar="SHA",
+                       help="the gated repo detached at this commit instead: the merge "
+                            "queue's <batch>-merge folder (opensrm-d7ky.8)")
     b.add_argument("--create-from", help="create --branch from this ref if it does not exist")
     b.add_argument("--pin", action="append", default=[], metavar="MEMBER=SHA")
     b.add_argument("--with", dest="with_", action="append", default=[], metavar="MEMBER",

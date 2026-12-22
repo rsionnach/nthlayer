@@ -192,6 +192,14 @@ jobs:
       - name: eco-gate tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_eco_gate.py
 
+      # r5_merge_queue's tests (opensrm-d7ky.8): the merge queue's diff
+      # comparison, merge_verified and merge lock, over real git merges in
+      # tmp_path; no network. Standard library plus pytest; on 3.9 too.
+      - name: merge-queue tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_merge_queue.py
+      - name: merge-queue tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_queue.py
+
       # three_tier_refs' tests (opensrm-1uth): the ref resolver behind
       # integration-three-tier.yml's main and released legs, with gh stubbed
       # (in-process and as a script on PATH); no network.
