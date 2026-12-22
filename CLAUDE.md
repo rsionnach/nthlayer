@@ -290,6 +290,13 @@ examples, generator-specific scripts.
     `human` or `service`) becomes the fix round's `dispute_actors`, kept for
     the findings that round left `disputed` (opensrm-ra58; spec section 6
     v1.21); a round with no actor has no key.
+    A gate run in a gate folder names the commit of every member it read:
+    `round0_completed` and `verdict_recorded` carry `pinned_inputs`
+    (member to 40-hex commit, the folder's `inputs.json`), and the
+    verdict's becomes `verdict.pinned_inputs`. Once round 0 carries them, or
+    the state names its `gate_folder`, a verdict without them refuses
+    (opensrm-d7ky.2). Not spec section 6's `verdict.inputs`, which holds
+    optional digests that never refuse.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when
