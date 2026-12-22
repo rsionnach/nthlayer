@@ -112,7 +112,12 @@ def overlap(root: Path, member: str, branch: str) -> dict:
     new_tip = commit_of(repo, branch)
     mine = set(files_changed(repo, main, new_tip))
     seen, entries = {new_tip}, []
+    skipped = []
     for source, label, ref in in_flight(root, member):
+        if source.startswith("gate folder") and not Path(ref).is_dir():
+            # inputs.json outlived its worktree (an interrupted teardown)
+            skipped.append(f"{source}: no worktree at {ref}")
+            continue
         tip = (git(Path(ref), "rev-parse", "HEAD").stdout.strip() if Path(ref).is_dir()
                else commit_of(repo, ref))
         if tip in seen or (source.startswith("gate state") and any(
@@ -126,7 +131,7 @@ def overlap(root: Path, member: str, branch: str) -> dict:
         entries.append({"source": source, "branch": label, "tip": tip, "files": theirs,
                         "overlap": sorted(mine & set(theirs))})
     return {"repo": member, "branch": branch, "tip": new_tip, "main": main,
-            "files": sorted(mine), "in_flight": entries,
+            "files": sorted(mine), "in_flight": entries, "skipped": skipped,
             "overlap": sorted({f for e in entries for f in e["overlap"]})}
 
 
@@ -145,6 +150,8 @@ def main(argv: list) -> int:
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
+    for note in report["skipped"]:
+        print(f"SKIPPED  {note}")
     for entry in report["in_flight"]:
         if entry["overlap"]:
             print(f"OVERLAP  {entry['branch']} ({entry['source']}): "

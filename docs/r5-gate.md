@@ -256,7 +256,9 @@ gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-q
 1. `$Q lock acquire --repo <member>`: one batch verifies against a given `main`
    at a time. Release it on every way out (`$Q lock release --repo <member>`);
    a crashed holder's lease lapses after 15 minutes, and `rm
-   .claude/r5-merge-<member>.lock` is the manual escape.
+   .claude/r5-merge-<member>.lock` is the manual escape. Acquire again (same
+   session) to refresh it: before the push, and between round 0's steps in
+   step 4, which can outlast one lease.
 2. Fetch. If `origin/main` is an ancestor of the gated head, merge as before:
    the verdict holds for the PR head's tree.
 3. Otherwise merge `origin/main` into the branch (`git merge --no-edit`, a merge

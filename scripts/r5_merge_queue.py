@@ -14,6 +14,7 @@ update unchanged:
     r5_merge_queue.py --root <eco> verify --repo <path> --bead <id>
                               --head <updated head> --main <sha> --steps <file> [--json]
     r5_merge_queue.py --root <eco> lock acquire|release|status --repo <member>
+                              (acquire again to refresh the lease)
                               [--session <id>]
 
 The workspace shim ``.claude/bin/r5-merge-queue.sh`` passes ``--root``.
@@ -63,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -414,12 +416,16 @@ def verify(root: Path, repo: Path, bead: str, head: str, main: str, steps_file: 
     }
     out = root / ".claude" / VERIFIED_DIR / bead / f"{head}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+    # written whole to a temp file, then linked into place: os.link never
+    # replaces, and a write that fails leaves no half record to block a retry
+    tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
     try:
-        with open(out, "x", encoding="utf-8") as fh:
-            json.dump(record, fh, indent=2, sort_keys=True)
-            fh.write("\n")
+        tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.link(tmp, out)
     except FileExistsError as exc:
         raise Refused(f"{out} exists already; it is never overwritten") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
     record["path"] = str(out)
     return record
 
@@ -445,41 +451,51 @@ def _age(data: dict) -> float:
     return (datetime.datetime.now(UTC) - then.replace(tzinfo=UTC)).total_seconds()
 
 
+def _write_lock(path: Path, data: dict) -> None:
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def lock(root: Path, action: str, repo: str, session: str | None) -> str:
+    """acquire, release or status of the repo's merge lock. Every read and
+    write happens under an exclusive ``flock`` on ``<lock>.mutex``, so two
+    sessions reclaiming one lapsed lease cannot both win. A holder refreshes
+    its lease by acquiring again; nothing else does."""
     path = lock_path(root, repo)
-    try:
-        held = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        held = None
-    except (OSError, ValueError):
-        held = {}
-    if action == "status":
-        return json.dumps(held) if held is not None else f"no merge lock for {repo}"
-    if not session:
+    if action != "status" and not session:
         raise Refused("--session is required (or $CLAUDE_CODE_SESSION_ID)")
-    if action == "release":
-        if held is None:
-            return f"no merge lock for {repo}"
-        if held.get("session") != session:
-            raise Refused(f"the merge lock for {repo} is held by {held.get('session')}, not you")
-        path.unlink()
-        return f"released the merge lock for {repo}"
-    # acquire
-    if held is not None:
-        if held.get("session") != session and _age(held) <= LEASE_SECONDS:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".mutex"), "a", encoding="utf-8") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        try:
+            held = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            held = None
+        except (OSError, ValueError):
+            held = {}
+        if held is not None and not isinstance(held, dict):
+            held = {}  # not a lock this wrote: treated as unreadable, so lapsed
+        if action == "status":
+            return json.dumps(held) if held is not None else f"no merge lock for {repo}"
+        if action == "release":
+            if held is None:
+                return f"no merge lock for {repo}"
+            if held.get("session") != session:
+                raise Refused(f"the merge lock for {repo} is held by {held.get('session')}, "
+                              "not you")
+            path.unlink()
+            return f"released the merge lock for {repo}"
+        # acquire: free, ours (a refresh) or a lapsed lease
+        if held and held.get("session") != session and _age(held) <= LEASE_SECONDS:
             raise Refused(f"the merge lock for {repo} is held by {held.get('session')} "
                           f"since {held.get('acquired_at')}; wait, or rm {path} if it is stale")
-        path.unlink()  # ours (a refresh) or a lapsed lease
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = now()
-    acquired = held.get("acquired_at", stamp) if held and held.get("session") == session else stamp
-    try:
-        with open(path, "x", encoding="utf-8") as fh:
-            json.dump({"repo": repo, "session": session, "acquired_at": acquired,
-                       "refreshed_at": stamp}, fh)
-    except FileExistsError as exc:
-        raise Refused(f"the merge lock for {repo} was taken just now; wait") from exc
-    return f"holding the merge lock for {repo}"
+        stamp = now()
+        acquired = (held.get("acquired_at", stamp) if held and held.get("session") == session
+                    else stamp)
+        _write_lock(path, {"repo": repo, "session": session, "acquired_at": acquired,
+                           "refreshed_at": stamp})
+        return f"holding the merge lock for {repo}"
 
 
 # --------------------------------------------------------------------- CLI

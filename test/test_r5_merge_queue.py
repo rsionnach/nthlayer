@@ -20,10 +20,12 @@ Run: uv run --no-project --with pytest pytest -q test/test_r5_merge_queue.py
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -459,6 +461,53 @@ def test_a_lapsed_merge_lock_is_reclaimed(tmp_path):
     path.write_text(json.dumps(held))
     assert "holding" in mq.lock(tmp_path, "acquire", "nthlayer", "s2")
     assert json.loads(path.read_text())["session"] == "s2"
+
+
+def test_a_reclaim_reads_the_lock_under_the_mutex(tmp_path):
+    # two sessions reclaiming one lapsed lease (edge-cases review): the second
+    # must read the lock the first wrote, never the stale one both saw before
+    mq.lock(tmp_path, "acquire", "nthlayer", "s1")
+    path = mq.lock_path(tmp_path, "nthlayer")
+    held = json.loads(path.read_text())
+    held["refreshed_at"] = "2026-01-01T00:00:00Z"
+    path.write_text(json.dumps(held))
+    with open(path.with_name(path.name + ".mutex"), "a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)  # session A is mid-reclaim
+        b = subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(tmp_path), "lock",
+                              "acquire", "--repo", "nthlayer", "--session", "s3"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.0)
+        assert b.poll() is None  # B waits for the mutex
+        held.update(session="s2", refreshed_at=mq.now())  # A's fresh lock lands
+        path.write_text(json.dumps(held))
+    out, err = b.communicate(timeout=30)
+    assert b.returncode == 1 and "held by s2" in err
+    assert json.loads(path.read_text())["session"] == "s2"
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", '"s1"', "null", "not json"])
+def test_a_lock_file_this_did_not_write_counts_as_lapsed(tmp_path, text):
+    path = mq.lock_path(tmp_path, "nthlayer")
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    assert "holding" in mq.lock(tmp_path, "acquire", "nthlayer", "s2")
+    assert json.loads(path.read_text())["session"] == "s2"
+
+
+def test_a_merge_verified_write_that_fails_leaves_nothing_to_block_a_retry(
+        tmp_path, repo, monkeypatch):
+    base, gated, main, head = merged_case(repo)
+    gate_archive(tmp_path, "opensrm-fx.1", base, gated, git(repo, "rev-parse", f"{gated}^{{tree}}"))
+
+    def full_disk(src, dst):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(mq.os, "link", full_disk)
+    with pytest.raises(OSError):
+        mq.verify(tmp_path, repo, "opensrm-fx.1", head, main, steps_file(tmp_path, 0))
+    folder = tmp_path / ".claude" / "r5-merge-verified" / "opensrm-fx.1"
+    assert list(folder.iterdir()) == []
+    monkeypatch.undo()
+    assert mq.verify(tmp_path, repo, "opensrm-fx.1", head, main, steps_file(tmp_path, 0))
 
 
 # --------------------------------------------------------------------- CLI

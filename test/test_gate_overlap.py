@@ -175,6 +175,20 @@ def test_the_new_batchs_own_lagging_state_is_skipped(eco):
     assert go.overlap(eco, MEMBER, "batch-a")["in_flight"] == []
 
 
+def test_a_folder_whose_worktree_is_gone_is_skipped_not_fatal(eco):
+    # an interrupted teardown removes the worktree before inputs.json
+    repo = eco / MEMBER
+    branch(repo, "batch-a", "src/core.py")
+    branch(repo, "batch-b", "src/core.py")
+    f = folder(eco, "opensrm-a", "batch-a")
+    git(repo, "worktree", "remove", "--force", str(f / MEMBER))
+    report = go.overlap(eco, MEMBER, "batch-b")
+    assert report["in_flight"] == [] and len(report["skipped"]) == 1
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(eco), "--repo", MEMBER,
+                           "--branch", "batch-b"], capture_output=True, text=True)
+    assert proc.returncode == 0 and "SKIPPED" in proc.stdout
+
+
 def test_the_new_branch_itself_is_skipped(eco):
     repo = eco / MEMBER
     branch(repo, "batch-a", "src/core.py")
