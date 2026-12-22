@@ -167,6 +167,10 @@ examples, generator-specific scripts.
     in the ecosystem, deliberately: a checker that imported the packages
     it checks would fail exactly when they are broken. The workspace
     root's `.claude/bin/eco-doctor.sh` is a shim that execs this.
+    `--workspace <dir>` checks the members in another directory than the
+    current one: a gate folder, where each path source resolves to the
+    pinned sibling, which `SIBLING<FLOOR` holds to the declared floor
+    (opensrm-d7ky.2).
     Public surface, all 21 module-level functions:
     - entry point — `main`
     - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
@@ -192,7 +196,7 @@ examples, generator-specific scripts.
     `CURRENCY_PREFIXES`, which its docstring table and
     `test/test_eco_doctor_classes.py` keep in step; the summary under the
     findings says what is true of each class present, opensrm-ttcr):
-    - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
+    - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
       `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`,
       `SIBLING-MISSING`, `PARSE-ERROR`
     - currency, logged only (`--fetch`) — `BEHIND`, `FETCH-FAILED`,
@@ -286,6 +290,14 @@ examples, generator-specific scripts.
     `human` or `service`) becomes the fix round's `dispute_actors`, kept for
     the findings that round left `disputed` (opensrm-ra58; spec section 6
     v1.21); a round with no actor has no key.
+    A gate run in a gate folder names the commit of every member it read:
+    `round0_completed` and `verdict_recorded` carry `pinned_inputs`
+    (member to 40-hex commit, the folder's `inputs.json`), and the
+    verdict's becomes `verdict.pinned_inputs`. Once round 0 carries them, or
+    the state names its `gate_folder`, a verdict without them refuses
+    (opensrm-d7ky.2); a `gate_folder` that is not a non-empty string refuses
+    too (`bad_gate_folder`). Not spec section 6's `verdict.inputs`, which
+    holds optional digests that never refuse.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
     `gh pr merge`: the PR (named by number with `-R`, or URL) merges only when

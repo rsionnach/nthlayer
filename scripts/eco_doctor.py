@@ -23,8 +23,9 @@ sibling actually on disk.
 
 FINDING CLASSES — the /r5-supervise pre-flight classifies output by PREFIX
 
-    range      STALE  LOCK<FLOOR  SIBLING>CEILING  NO-CEILING  DUPLICATE-NAME
-               DUPLICATE-SCRIPT  SIBLING-MISSING  PARSE-ERROR      -> abort
+    range      STALE  LOCK<FLOOR  SIBLING<FLOOR  SIBLING>CEILING  NO-CEILING
+               DUPLICATE-NAME  DUPLICATE-SCRIPT  SIBLING-MISSING
+               PARSE-ERROR                                         -> abort
     currency   BEHIND  FETCH-FAILED  NO-UPSTREAM (--fetch only)    -> log, continue
 
 A new prefix must be added to this list, to RANGE_PREFIXES or CURRENCY_PREFIXES
@@ -64,7 +65,7 @@ EXIT_ERROR = 2
 # reads them: by a line's first token. Range findings abort a gate, currency
 # findings are logged and the gate goes on (opensrm-px23, opensrm-ttcr).
 RANGE_PREFIXES = frozenset({
-    "STALE", "LOCK<FLOOR", "SIBLING>CEILING", "NO-CEILING", "DUPLICATE-NAME",
+    "STALE", "LOCK<FLOOR", "SIBLING<FLOOR", "SIBLING>CEILING", "NO-CEILING", "DUPLICATE-NAME",
     "DUPLICATE-SCRIPT", "SIBLING-MISSING", "PARSE-ERROR",
 })
 CURRENCY_PREFIXES = frozenset({"BEHIND", "FETCH-FAILED", "NO-UPSTREAM"})
@@ -733,6 +734,14 @@ def check_repo(repo: Path) -> list[str]:
             findings.append(
                 f"LOCK<FLOOR       {name:28} lock has {dep} {lock_v}, below declared floor {bounds.floor}"
             )
+        # The checkout itself below the floor (opensrm-d7ky.2): in a gate folder
+        # the path source resolves to the pinned sibling, so this is the pinned
+        # commit's version against the declared floor, the p3bm case, caught
+        # even when the lock has no entry for it to disagree with.
+        if bounds.below_floor(sib):
+            findings.append(
+                f"SIBLING<FLOOR    {name:28} checkout {dep} {sib} below declared floor {bounds.floor}"
+            )
         if bounds.above_ceiling(sib):
             findings.append(
                 f"SIBLING>CEILING  {name:28} checkout {dep} {sib} excluded by declared ceiling {bounds.ceiling}"
@@ -772,10 +781,18 @@ def main(argv: list[str] | None = None) -> int:
         "--fetch", action="store_true",
         help="also report behind/ahead vs each tracking remote (needs network)",
     )
+    parser.add_argument(
+        "--workspace", type=Path, default=None,
+        help="the directory holding the members (default: the current one); a gate "
+             "folder, to check the gated repo against its pinned siblings",
+    )
     parser.add_argument("repos", nargs="*", help="limit to these member dirs")
     args = parser.parse_args(argv)
 
-    workspace = Path.cwd()
+    workspace = args.workspace if args.workspace is not None else Path.cwd()
+    if not workspace.is_dir():
+        print(f"eco-doctor: not a directory: {workspace}", file=sys.stderr)
+        return EXIT_ERROR
 
     if args.repos:
         repos = []

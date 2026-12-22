@@ -1579,6 +1579,73 @@ else
     fail "expected a DUPLICATE-SCRIPT line for the padded name (exit $rc), got: $out"
 fi
 
+# --- Test: a sibling below the declared floor, with no lock entry ---------
+# opensrm-d7ky.2. LOCK<FLOOR and STALE both need the lock to name the sibling;
+# a lock without the entry (a dependency added since the last relock) left a
+# sibling older than the floor unreported. The lock here names another package.
+
+echo
+echo "=== Test: sibling below the declared floor is SIBLING<FLOOR ==="
+SFLOOR="$WORK/sibling-floor"
+mkdir -p "$SFLOOR"
+make_sibling "$SFLOOR/nthlayer-common" nthlayer-common 2.0.0
+make_consumer "$SFLOOR/nthlayer-workers" nthlayer-workers ">=2.1.2,<3.0.0" 2.0.0 \
+    nthlayer-common ../nthlayer-common some-other-package
+rc=0
+out="$(cd "$SFLOOR" && run_doctor)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SIBLING<FLOOR .*nthlayer-workers .*nthlayer-common 2.0.0 below declared floor 2.1.2" <<<"$out" \
+        && ! grep -qE "^(STALE|LOCK<FLOOR)" <<<"$out"; then
+    pass "a sibling below the floor is SIBLING<FLOOR, with no lock entry to compare"
+else
+    fail "expected only SIBLING<FLOOR (exit $FINDINGS_RC), got exit $rc: $out"
+fi
+# At the floor exactly, an inclusive floor holds.
+make_sibling "$SFLOOR/at-floor/nthlayer-common" nthlayer-common 2.1.2
+make_consumer "$SFLOOR/at-floor/nthlayer-workers" nthlayer-workers ">=2.1.2,<3.0.0" 2.1.2
+rc=0
+out="$(cd "$SFLOOR/at-floor" && run_doctor)" || rc=$?
+if (( rc == 0 )) && ! grep -q "SIBLING<FLOOR" <<<"$out"; then
+    pass "a sibling at an inclusive floor is not SIBLING<FLOOR"
+else
+    fail "false SIBLING<FLOOR at the floor (exit $rc): $out"
+fi
+
+# --- Test: --workspace checks a gate folder's pinned siblings --------------
+# opensrm-d7ky.2. The shim cds to the ecosystem root; a gate runs the check over
+# its folder (scripts/eco_gate.py's layout: the gated repo and its pinned
+# inputs as siblings), where ../nthlayer-common is the pinned commit's checkout.
+
+echo
+echo "=== Test: --workspace reads the gate folder's pinned sibling ==="
+GF="$WORK/gate-folder-case"
+mkdir -p "$GF/root" "$GF/root/.gates/b1"
+make_sibling "$GF/root/nthlayer-common" nthlayer-common 2.2.0
+make_consumer "$GF/root/nthlayer-workers" nthlayer-workers ">=2.1.2,<3.0.0" 2.2.0
+make_sibling "$GF/root/.gates/b1/nthlayer-common" nthlayer-common 2.0.0
+make_consumer "$GF/root/.gates/b1/nthlayer-workers" nthlayer-workers ">=2.1.2,<3.0.0" 2.2.0
+rc=0
+out="$(cd "$GF/root" && run_doctor)" || rc=$?
+if (( rc == 0 )); then
+    pass "the root's own checkouts are clean (exit 0)"
+else
+    fail "the root's checkouts should be clean, got exit $rc: $out"
+fi
+rc=0
+out="$(cd "$GF/root" && run_doctor --workspace "$GF/root/.gates/b1")" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SIBLING<FLOOR .*nthlayer-common 2.0.0" <<<"$out" \
+        && grep -q "^STALE .*lock has nthlayer-common 2.2.0, checkout is 2.0.0" <<<"$out"; then
+    pass "--workspace checks the folder's pinned sibling, not the root's"
+else
+    fail "--workspace should report the folder's 2.0.0 sibling, got exit $rc: $out"
+fi
+rc=0
+out="$(run_doctor --workspace "$GF/no-such-dir")" || rc=$?
+if (( rc == 2 )); then
+    pass "a --workspace that is not a directory is a usage error (exit 2)"
+else
+    fail "expected exit 2 for a missing --workspace, got $rc: $out"
+fi
+
 echo
 echo "==============================================="
 echo "  Passed: $pass_count"

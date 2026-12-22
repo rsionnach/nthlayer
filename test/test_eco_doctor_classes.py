@@ -27,7 +27,7 @@ _spec.loader.exec_module(eco_doctor)
 # emptied constant fails collection instead of collecting nothing. Each guard
 # repeats its parametrize argument, sorted(...) included, because that exact
 # expression is what r5_provenance_checks recognises as guarded.
-assert len(sorted(eco_doctor.RANGE_PREFIXES)) == 8
+assert len(sorted(eco_doctor.RANGE_PREFIXES)) == 9
 assert len(sorted(eco_doctor.CURRENCY_PREFIXES)) == 3
 
 PREFIX_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-")
@@ -95,7 +95,7 @@ def docstring_classes() -> dict[str, set[str]]:
 
 def test_every_emitted_prefix_is_classified():
     emitted = emitted_prefixes()
-    assert len(emitted) == 11
+    assert len(emitted) == 12
     assert emitted == eco_doctor.RANGE_PREFIXES | eco_doctor.CURRENCY_PREFIXES
 
 

@@ -300,7 +300,7 @@ workspace root's `.claude/skills/`, `epic-executor` in `~/.claude/skills/`.
 
 The supervisor refuses to start against a drifted workspace. It runs
 `scripts/eco_doctor.py --fetch` (via the root's `.claude/bin/eco-doctor.sh`)
-and aborts on a **range** finding (`STALE`, `LOCK<FLOOR`, `SIBLING>CEILING`,
+and aborts on a **range** finding (`STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
 `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`, `SIBLING-MISSING`,
 `PARSE-ERROR`); **currency** findings (`BEHIND`, `FETCH-FAILED`,
 `NO-UPSTREAM`) are logged and do not abort. It classifies by prefix, never by
@@ -381,6 +381,22 @@ that is the provenance pass's kill check.
   for `Bash` and `Write|Edit|MultiEdit|NotebookEdit` once this code is on
   `main`: the shim runs main's `r5_state.py`, and one without `hook` would
   refuse every call naming a state file.
+- **Which front door runs.** Every `.claude/bin` shim that runs a front-door
+  script runs the copy under `$NTHLAYER_FRONT_DOOR` when it is set, else the
+  front door's main checkout: `eco-doctor.sh`, `eco-gate.sh`,
+  `r5-baseline.sh`, `r5-corpus.sh`, `r5-findings.sh`, `r5-record.sh` and
+  `r5-state.sh` (opensrm-d7ky.3). A gate run in a gate folder sets it to the
+  folder's pinned `nthlayer/`, so its tooling is the version its inputs
+  name, not whatever main became mid-gate. `r5-corpus.sh` passes the
+  ecosystem root as `--workspace` and `--archive-dir`, because
+  `r5_corpus.py`'s defaults are its own `parents[2]`, the folder when run
+  from one. Two places do not follow it, on purpose. The merge hook
+  (`r5-merge-gate.sh`) judges with main's `r5_merge_check.py` and
+  `r5_record.py`, never a branch's, so a PR cannot loosen the check that
+  admits it (opensrm-pu5l); and PreToolUse hooks get the session's
+  environment, not a variable a Bash call exported. The pull guard reads
+  main checkouts and retires with per-gate locks (opensrm-d7ky.6).
+  `eco-worktree.sh` runs no front-door script.
 - **Pull guard.** `scripts/r5_pull_check.py`, run by the workspace's
   PreToolUse hook `.claude/hooks/r5-pull-gate.sh` on every Bash call that
   names git, refuses `git pull`, `merge`, `rebase`, `reset`, `checkout` or
