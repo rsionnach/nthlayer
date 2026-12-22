@@ -1376,11 +1376,14 @@ def test_a_merge_verified_record_for_another_head_does_not_count(tmp_path, stub)
         mc.judge(tmp_path, REPO, "7", BOUND)
 
 
-def test_a_not_clean_verdict_is_never_rescued_by_merge_verified(tmp_path, stub):
-    archive(tmp_path, "r5-state-fx.1-completed.json", state="PREFLIGHT_FAILED")
+@pytest.mark.parametrize("state", ["ESCALATED", "BUDGET"])
+def test_a_not_clean_verdict_is_never_rescued_by_merge_verified(tmp_path, stub, state):
+    # a verdict state r5_record builds (spec section 6) that is not CLEAN,
+    # with a tree, so the refusal is not_clean and not a tree mismatch
+    archive(tmp_path, "r5-state-fx.1-completed.json", state=state)
     merge_verified(tmp_path)
     stub["tree"] = OTHER_TREE
-    with pytest.raises(mc.Refused, match="not gated for this tree"):
+    with pytest.raises(mc.Refused, match="not_clean"):
         mc.judge(tmp_path, REPO, "7", BOUND)
     # only a tree_mismatch on a CLEAN verdict looks for merge_verified at all
     assert not any(c[0] == "api" and c[1].startswith(f"repos/{REPO}/compare/")

@@ -101,6 +101,43 @@ def test_a_shared_file_with_a_gated_branch_is_reported(eco):
     assert report["overlap"] == ["src/core.py"]
 
 
+def test_mains_own_changes_after_a_branch_is_cut_are_not_the_branchs(eco):
+    # each branch is read from its merge-base with main, so a file main
+    # changed since is in neither branch's list
+    repo = eco / MEMBER
+    branch(repo, "batch-a", "src/a.py")
+    branch(repo, "batch-b", "src/b.py")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "main_only.py").write_text("main\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "main moves")
+    folder(eco, "opensrm-a", "batch-a")
+    report = go.overlap(eco, MEMBER, "batch-b")
+    assert report["files"] == ["src/b.py"]
+    assert report["in_flight"][0]["files"] == ["src/a.py"]
+
+
+def test_main_is_read_from_its_upstream_as_fetched(eco):
+    # the branch was cut from origin/main, which the local main has not pulled:
+    # origin/main's own commit is not the branch's
+    repo = eco / MEMBER
+    git(repo, "remote", "add", "origin", str(repo))
+    git(repo, "checkout", "-q", "-b", "upstream-tip", "main")
+    (repo / "fetched.py").write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "landed upstream")
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/main", tip)
+    git(repo, "branch", "-q", "--set-upstream-to=origin/main", "main")
+    git(repo, "checkout", "-q", "-b", "batch-b", tip)
+    (repo / "mine.py").write_text("y\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "batch")
+    git(repo, "checkout", "-q", "main")
+    report = go.overlap(eco, MEMBER, "batch-b")
+    assert report["main"] == tip and report["files"] == ["mine.py"]
+
+
 def test_disjoint_branches_report_no_overlap(eco):
     repo = eco / MEMBER
     branch(repo, "batch-a", "src/a.py")

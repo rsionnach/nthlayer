@@ -124,7 +124,10 @@ def test_a_main_edit_that_shifts_the_branchs_lines_is_still_identical(repo):
         repo, {"app.py": edit(BODY, 30, "line 30 changed")},
         {"app.py": "new first line\nanother\n" + BODY})
     assert merge.returncode == 0
-    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is True
+    result = mq.compare(repo, base, gated, main, updated(repo))
+    assert result["identical"] is True
+    # the whole normalized diff, hunk positions dropped, is the same bytes
+    assert result["gated_diff_sha256"] == result["updated_diff_sha256"]
 
 
 def test_a_reindent_in_the_resolution_differs(repo):
@@ -203,6 +206,53 @@ def test_a_mode_change_lost_in_the_update_differs(repo):
     assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
 
 
+def test_a_binary_file_changed_again_after_the_update_differs(repo):
+    # git prints "Binary files a/x and b/x differ" for both versions: only the
+    # index line says which blob, so it is kept for a binary file
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "blob.bin").write_bytes(b"\x00\x01gated\x00")
+    gated = commit(repo, "binary")
+    git(repo, "checkout", "-q", "main")
+    main = commit(repo, "main moves", **{"other.py": edit(BODY, 30, "main")})
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    (repo / "blob.bin").write_bytes(b"\x00\x01swapped\x00")
+    commit(repo, "another blob")
+    assert "Binary files" in git(repo, "diff", main, "HEAD", "--", "blob.bin")
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
+
+
+def test_main_making_the_same_change_at_another_copy_of_the_line_does_not_count(repo):
+    # a file with the line twice: the branch edits the first copy, main the
+    # second; a resolution that loses the branch's edit leaves a hunk with the
+    # same -/+ text as main's, at another pre-image line
+    dup = edit(edit(BODY, 5, "dup"), 25, "dup")
+    commit(repo, "dup", **{"app.py": dup})
+    base, gated, main, merge = branch_and_main(
+        repo, {"app.py": edit(dup, 5, "x = 1")}, {"app.py": edit(dup, 25, "x = 1")})
+    assert merge.returncode == 0
+    write(repo, "app.py", edit(dup, 25, "x = 1"))  # the branch's edit lost
+    commit(repo, "lose it")
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
+
+
+def test_a_mode_change_lost_on_a_file_the_update_still_edits_differs(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    write(repo, "app.py", edit(BODY, 10, "line 10 changed"))
+    (repo / "app.py").chmod(0o755)
+    gated = commit(repo, "edit and exec")
+    git(repo, "checkout", "-q", "main")
+    main = commit(repo, "main moves", **{"other.py": edit(BODY, 30, "main")})
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    (repo / "app.py").chmod(0o644)  # the edit stays, the mode goes
+    commit(repo, "drop the mode")
+    assert "line 10 changed" in git(repo, "diff", main, "HEAD", "--", "app.py")
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
+
+
 def test_an_edit_the_gate_never_saw_differs(repo):
     base, gated, main, merge = branch_and_main(
         repo, {"app.py": edit(BODY, 10, "line 10 changed")},
@@ -215,11 +265,23 @@ def test_an_edit_the_gate_never_saw_differs(repo):
 # ---------------------------------------------------------------- lockfiles
 
 
-def lock(index: str = "https://pypi.org/simple", **packages: str) -> str:
+def lock(index: str = "https://pypi.org/simple", extras: dict = None, **packages: str) -> str:
+    """A uv.lock in uv's own shape: each ``[[package]]`` table may carry the
+    ``[package.optional-dependencies]`` and ``[package.metadata]`` subtables
+    nthlayer-workers/uv.lock has (``extras`` maps a package to its extra's
+    names)."""
     out = ["version = 1", "requires-python = \">=3.11\"", ""]
     for name, version in packages.items():
-        out += ["[[package]]", f'name = "{name.replace("_", "-")}"', f'version = "{version}"',
+        dist = name.replace("_", "-")
+        out += ["[[package]]", f'name = "{dist}"', f'version = "{version}"',
                 f'source = {{ registry = "{index}" }}', ""]
+        names = (extras or {}).get(name)
+        if names:
+            out += ["[package.optional-dependencies]", "otel = ["]
+            out += [f'    {{ name = "{n}" }},' for n in names]
+            out += ["]", "", "[package.metadata]", "requires-dist = ["]
+            out += [f'    {{ name = "{n}", marker = "extra == \'otel\'" }},' for n in names]
+            out += ["]", ""]
     return "\n".join(out)
 
 
@@ -280,6 +342,21 @@ def test_a_lock_that_moves_a_pin_to_another_source_at_the_same_version_differs(r
     commit(repo, "relock", **{"uv.lock": lock("https://evil.example/simple",
                                               nthlayer_common="6.2.0", httpx="0.27.0")})
     assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is False
+
+
+def test_each_packages_subtables_belong_to_that_package(repo):
+    # the batch adds an extra to common, main adds one to httpx, uv relocks
+    # with both: per package, the update holds the batch's change and main's
+    pins = {"nthlayer_common": "6.2.0", "httpx": "0.27.0"}
+    commit(repo, "lock", **{"uv.lock": lock(**pins)})
+    base, gated, main, merge = branch_and_main(
+        repo, {"uv.lock": lock(extras={"nthlayer_common": ["opentelemetry-sdk"]}, **pins)},
+        {"uv.lock": lock(extras={"httpx": ["h2"]}, **pins)})
+    write(repo, "uv.lock", lock(extras={"nthlayer_common": ["opentelemetry-sdk"],
+                                        "httpx": ["h2"]}, **pins))
+    git(repo, "add", "uv.lock")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "relock")
+    assert mq.compare(repo, base, gated, main, updated(repo))["identical"] is True
 
 
 def test_a_change_outside_the_package_tables_the_gate_never_saw_differs(repo):
