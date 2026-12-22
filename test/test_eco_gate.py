@@ -819,6 +819,43 @@ def test_scratch_refuses_a_second_copy_and_a_dirty_gate_worktree(eco: Path) -> N
     assert "scratch" not in inputs(eco, "b1")
 
 
+def drop_scratch_record(folder: Path) -> None:
+    data = json.loads((folder / "inputs.json").read_text())
+    data.pop("scratch")
+    (folder / "inputs.json").write_text(json.dumps(data))
+
+
+def test_scratch_refuses_a_directory_already_at_its_path(eco: Path) -> None:
+    # git worktree add takes over an existing empty directory, so the record
+    # alone cannot stand for "a copy is there"
+    folder = built(eco)
+    (folder / "nthlayer-workers.scratch").mkdir()
+    assert refused(run(eco, "scratch", "b1"))
+    assert "scratch" not in inputs(eco, "b1")
+    assert not any("nthlayer-workers.scratch" in w for w in worktrees(eco / "nthlayer-workers"))
+
+
+def test_scratch_refuses_while_a_copy_is_recorded_even_if_its_directory_is_gone(eco: Path) -> None:
+    folder = built(eco)
+    path = Path(run(eco, "scratch", "b1").stdout.strip())
+    assert run(eco, "scratch-remove", "b1").returncode == 0
+    data = json.loads((folder / "inputs.json").read_text())
+    data["scratch"] = {"path": str(path), "head": "0" * 40, "created": "2026-12-22T00:00:00Z"}
+    (folder / "inputs.json").write_text(json.dumps(data))
+    assert not path.exists()
+    assert refused(run(eco, "scratch", "b1"))
+    assert not path.exists()
+
+
+def test_postcheck_fails_a_scratch_copy_left_on_disk_without_its_record(eco: Path) -> None:
+    folder = built(eco)
+    head = git(folder / "nthlayer-workers", "rev-parse", "HEAD")
+    path = Path(run(eco, "scratch", "b1").stdout.strip())
+    drop_scratch_record(folder)
+    assert path.exists()
+    assert postcheck_failures(eco, head) == {"scratch-gone"}
+
+
 def test_scratch_remove_with_no_copy_is_a_no_op(eco: Path) -> None:
     built(eco)
     before = inputs(eco, "b1")
