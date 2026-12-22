@@ -418,6 +418,18 @@ def test_verify_uses_the_re_gate_that_covers_the_branch(tmp_path, repo):
     assert saved["archive"].endswith("r5-state-fx.1-nthlayer-2-completed.json")
 
 
+def test_an_archive_whose_head_the_repo_lacks_is_skipped(tmp_path, repo):
+    base, gated, main, head = merged_case(repo)
+    gone = gate_archive(tmp_path, "opensrm-fx.1", base, "ab" * 20, "cd" * 20)
+    gone.rename(gone.parent / "r5-state-fx.1-completed.json.tmp")
+    gate_archive(tmp_path, "opensrm-fx.1", base, gated, git(repo, "rev-parse", f"{gated}^{{tree}}"))
+    live = tmp_path / ".claude" / "r5-state-fx.1-completed.json"
+    live.rename(live.parent / "r5-state-fx.1-nthlayer-2-completed.json")
+    (gone.parent / "r5-state-fx.1-completed.json.tmp").rename(live)
+    rec = mq.verify(tmp_path, repo, "opensrm-fx.1", head, main, steps_file(tmp_path, 0))
+    assert json.loads(Path(rec["path"]).read_text())["gated_head"] == gated
+
+
 def test_verify_refuses_without_a_clean_gate(tmp_path, repo):
     base, gated, main, head = merged_case(repo)
     with pytest.raises(mq.Refused, match="no CLEAN gate record"):

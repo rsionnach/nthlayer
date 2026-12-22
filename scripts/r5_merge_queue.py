@@ -338,7 +338,14 @@ def gated_record(root: Path, bead: str, repo_name: str, repo: Path = None,
             return path, built
         gated = verdict.get("head_sha")
         if not (isinstance(gated, str) and r5_record._full_sha(gated)
-                and is_ancestor(repo, gated, head)):
+                and git(repo, "cat-file", "-e", f"{gated}^{{commit}}",
+                        check=False).returncode == 0):
+            # an old gate whose branch was deleted and collected: skip it,
+            # never let it stop the queue reaching a newer one
+            reasons.append(f"{path.name}: the gated head {str(gated)[:12]} is not a commit "
+                           f"in {repo_name}")
+            continue
+        if not is_ancestor(repo, gated, head):
             reasons.append(f"{path.name}: the gated head {str(gated)[:12]} is not in "
                            f"{head[:12]}: the update must merge main into the gated branch, "
                            "never rebase it")
