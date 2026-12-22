@@ -189,6 +189,22 @@ It refuses a malformed event (``bad_verdict_event``), a second one
 after it (``round_after_verdict``): a verdict holds for the tree it names, so
 nothing that changes or reviews the tree may follow it.
 
+Pinned inputs (opensrm-d7ky.2; decision ``gate-folders.md``). A gate run in a
+gate folder (``scripts/eco_gate.py``) names the commit of every member it read:
+``round0_completed`` and ``verdict_recorded`` may carry
+``"pinned_inputs": {"<member>": "<40-hex commit>", ...}``, the ``inputs`` of
+the folder's ``inputs.json`` when the event was logged. The verdict's becomes
+the record's ``verdict.pinned_inputs``; round 0's stays in its event, since a
+preflight round's keys are cúramóir's closed set. The two may differ: a
+mid-gate repin re-runs round 0, and the verdict names the inputs in force when
+it is recorded. The folder flow is on when round 0 carries ``pinned_inputs`` or
+the state names its ``gate_folder``; then a verdict without them refuses
+(``verdict_without_pinned_inputs``), and so does a ``gate_folder`` state whose
+round 0 lacks them (``round0_without_pinned_inputs``). A malformed map is
+``bad_preflight_event`` or ``bad_verdict_event``. The name is not spec section
+6's ``verdict.inputs`` (R5-R75), which maps names to digests, is optional and
+never refuses: these are commits, and in the folder flow they are required.
+
 ``check`` is section 6's verdict check, for ``bd close`` and the merge check
 (``scripts/r5_merge_check.py``): it passes when the verdict is CLEAN and its
 ``tree_sha`` equals the tree given (``--tree``) or the tree of ``--ref``
@@ -343,6 +359,10 @@ COMMIT = "commit_made"
 # The gate's verdict (opensrm-6kqs.6, R5-R49), logged once, last: the state and
 # the tree it holds for. Nothing that changes the tree or reviews it may follow.
 VERDICT = "verdict_recorded"
+# The members a gate-folder gate read, at the commits it read them
+# (opensrm-d7ky.2): on round0_completed and verdict_recorded.
+PINNED = "pinned_inputs"
+GATE_FOLDER = "gate_folder"
 # Grouped gate (opensrm-thm6.3): logged by pre-flight, and when a member is
 # reverted out of the batch.
 BATCH_DECLARED = "batch_declared"
@@ -393,6 +413,11 @@ REFUSALS = {
     "verdict_state_mismatch": "a verdict's state disagrees with round 0 (PREFLIGHT_FAILED "
                               "exactly when round 0 failed)",
     "verdict_head_mismatch": "a verdict's head_sha is not the commit the gate ended on",
+    "verdict_without_pinned_inputs": "a gate in a gate folder (round 0 carries "
+                                     "pinned_inputs, or the state names gate_folder) "
+                                     "logs a verdict without pinned_inputs (opensrm-d7ky.2)",
+    "round0_without_pinned_inputs": "a state that names its gate_folder logs a round 0 "
+                                    "without pinned_inputs (opensrm-d7ky.2)",
     "round_after_verdict": "a round 0, dispatch, receipt, fix, commit or batch event "
                            "follows the verdict_recorded",
     "bad_batch_event": "a batch_declared or member_dropped event is malformed, out of "
@@ -669,6 +694,8 @@ def _preflight_round(event: dict, head: str | None) -> tuple[dict, bool]:
                            "carries neither steps nor results")
     steps_shape = shapes == ["steps"]
     problems = _step_event_problems(event) if steps_shape else _results_event_problems(event)
+    if PINNED in event:
+        problems += pinned_problems(event[PINNED])
     if problems:
         reason = "preflight_verdict_mismatch" if all(
             p.startswith("verdict: ") and " but " in p for p in problems) else "bad_preflight_event"
@@ -767,6 +794,17 @@ def _full_sha(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 40 and set(value) <= _HEX
 
 
+def pinned_problems(pinned: Any) -> list[str]:
+    """What is wrong with a ``pinned_inputs`` map: a non-empty object of member
+    names to full 40-hex lower-case commit SHAs (opensrm-d7ky.2)."""
+    if not isinstance(pinned, dict) or not pinned:
+        return [f"{PINNED}: not a non-empty object"]
+    return [f"{PINNED}.{name}: not a full 40-hex lower-case SHA"
+            if isinstance(name, str) and name else f"{PINNED}: key {name!r} is not a member name"
+            for name, sha in pinned.items()
+            if not (isinstance(name, str) and name and _full_sha(sha))]
+
+
 def verdict_problems(verdict: Any) -> list[str]:
     """What is wrong with a verdict object (section 6), as a bare verdict file
     or a record's ``verdict``: state, and full lower-case tree and head SHAs."""
@@ -780,6 +818,8 @@ def verdict_problems(verdict: Any) -> list[str]:
             errors.append(f"{key}: not a full 40-hex lower-case SHA")
     if not _is_str_or_none(verdict.get("at")):
         errors.append("at: not a string or null")
+    if PINNED in verdict:
+        errors += pinned_problems(verdict[PINNED])
     return errors
 
 
@@ -803,6 +843,11 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
     ``preflight_failed`` is the derivation's own reading of round 0, so the
     trail is not scanned a second time (opensrm-6kqs.21)."""
     trail = record["audit_trail"]
+    folder = isinstance(record.get(GATE_FOLDER), str)
+    round0 = next((e for e in trail if e.get("event") == ROUND0), None)
+    if folder and round0 is not None and PINNED not in round0:
+        raise BuildRefused("round0_without_pinned_inputs",
+                           f"{record[GATE_FOLDER]}: round 0 at {round0.get('ts')}")
     at = [i for i, e in enumerate(trail) if e.get("event") == VERDICT]
     if not at:
         return None
@@ -815,6 +860,10 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
     verdict = {"state": event.get("state"), "tree_sha": event.get("tree_sha"),
                "head_sha": event.get("head_sha"),
                "at": event.get("ts") if isinstance(event.get("ts"), str) else None}
+    if PINNED in event:
+        verdict[PINNED] = copy.deepcopy(event[PINNED])
+    elif folder or (round0 is not None and PINNED in round0):
+        raise BuildRefused("verdict_without_pinned_inputs", f"verdict at {verdict['at']}")
     problems = verdict_problems(verdict)
     if problems:
         raise BuildRefused("bad_verdict_event", "; ".join(problems))
@@ -1365,6 +1414,9 @@ def validate(record: Any) -> dict:
                    for p in verdict_problems(verdict)]
         if isinstance(dr, dict) and len(dr) > 1:
             errors.append("verdict: set on a multi-repo gate (opensrm-6kqs.6: one tree per verdict)")
+        if (isinstance(record.get(GATE_FOLDER), str) and isinstance(verdict, dict)
+                and PINNED not in verdict):
+            errors.append(f"verdict: no {PINNED} in a gate-folder gate (opensrm-d7ky.2)")
     errors += grouped_problems(record.get("bead"), *(record.get(k) for k in GROUPED_KEYS), dr)
     size = record.get("batch_size")
     if isinstance(size, dict):

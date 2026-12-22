@@ -52,9 +52,11 @@ HEAD0_FULL, FIX1_FULL = HEAD0 + "0" * 33, FIX1 + "0" * 33
 
 
 def verdict_ev(ts: str = "10:30", state_: str = "CLEAN", tree: str = TREE,
-               head: str = FIX1_FULL) -> dict:
-    """r5-supervise's Final step logs the verdict last (opensrm-6kqs.6)."""
-    return ev(ts, "verdict_recorded", state=state_, tree_sha=tree, head_sha=head)
+               head: str = FIX1_FULL, pinned: dict | None = None) -> dict:
+    """r5-supervise's Final step logs the verdict last (opensrm-6kqs.6); a
+    gate-folder gate adds the inputs it read (opensrm-d7ky.2)."""
+    extra = {} if pinned is None else {"pinned_inputs": pinned}
+    return ev(ts, "verdict_recorded", state=state_, tree_sha=tree, head_sha=head, **extra)
 
 
 def _gate_with(*events) -> dict:
@@ -537,6 +539,11 @@ REFUSAL_CASES = {
     "verdict_head_mismatch": lambda: _gate_with(verdict_ev(head=HEAD0_FULL)),
     "round_after_verdict": lambda: _gate_with(
         verdict_ev(), ev("10:40", "commit_made", sha=FIX2, repo="nthlayer")),
+    # opensrm-d7ky.2: a gate-folder gate names the inputs it read.
+    "verdict_without_pinned_inputs": lambda: _gate_after_pinned(round0(pinned_inputs=PINS),
+                                                                verdict_ev()),
+    "round0_without_pinned_inputs": lambda: _in_folder(_gate_after_pinned(
+        round0(), verdict_ev(pinned=PINS))),
 }
 # The KNOWN_REFUSED a case is built against, where it needs one.
 TABLE_FOR = {
@@ -2756,3 +2763,80 @@ def test_is_bead_id_follows_the_merge_check_s_form():
                   "opensrm-x.1.", 7, None, "opensrm-x\u00b2"):
         assert not r5_record.is_bead_id(value)
         assert not (isinstance(value, str) and r5_merge_check.BEAD.fullmatch(value))
+
+
+# --- pinned inputs (opensrm-d7ky.2) ------------------------------------------
+# The map is the "inputs" object of a gate folder's inputs.json, as
+# scripts/eco_gate.py's build writes it: member name -> the full commit SHA its
+# detached worktree is at (git rev-parse prints 40 hex).
+PINS = {"nthlayer-common": "c" * 40, "opensrm": "d" * 40, "nthlayer": "e" * 40}
+
+
+def _gate_after_pinned(round0_event: dict, verdict_event: dict) -> dict:
+    """The full gate, round 0 first and the verdict last."""
+    g = _gate_after(round0_event)
+    g["audit_trail"].append(verdict_event)
+    return g
+
+
+def _in_folder(record: dict) -> dict:
+    record["gate_folder"] = "/eco/.gates/b1"
+    return record
+
+
+def _pinned_verdict(pins=None) -> dict:
+    return verdict_ev(pinned=PINS if pins is None else pins)
+
+
+def test_the_verdict_names_the_pinned_inputs_in_force():
+    built = r5_record.build(_gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict()))
+    assert built["verdict"]["pinned_inputs"] == PINS
+    assert r5_record.validate(built)["valid"], r5_record.validate(built)
+    # round 0's map stays in its event: the preflight round's keys are cúramóir's
+    assert "pinned_inputs" not in built["rounds"][0]
+    assert built["audit_trail"][0]["pinned_inputs"] == PINS
+
+
+def test_a_repin_after_round_0_is_the_verdict_s_inputs():
+    repinned = dict(PINS, **{"nthlayer-common": "f" * 40})
+    built = r5_record.build(_gate_after_pinned(round0(pinned_inputs=PINS),
+                                               _pinned_verdict(repinned)))
+    assert built["verdict"]["pinned_inputs"] == repinned
+
+
+def test_a_gate_outside_a_folder_needs_no_pinned_inputs():
+    built = r5_record.build(_gate_after_pinned(round0(), verdict_ev()))
+    assert "pinned_inputs" not in built["verdict"]
+    assert r5_record.validate(built)["valid"]
+
+
+def test_a_folder_gate_with_both_maps_builds():
+    built = r5_record.build(_in_folder(_gate_after_pinned(round0(pinned_inputs=PINS),
+                                                          _pinned_verdict())))
+    assert r5_record.validate(built)["valid"]
+
+
+def test_a_folder_gate_without_a_verdict_map_refuses():
+    record = _in_folder(_gate_after_pinned(round0(pinned_inputs=PINS), verdict_ev()))
+    assert _refusal(record) == "verdict_without_pinned_inputs"
+
+
+@pytest.mark.parametrize("pins", [{}, {"nthlayer-common": "c" * 12},
+                                  {"nthlayer-common": "C" * 40}, {"": "c" * 40}, ["c" * 40]],
+                         ids=["empty", "short", "upper", "no-name", "list"])
+def test_a_malformed_pinned_map_refuses(pins):
+    assert _refusal(_gate_after_pinned(round0(pinned_inputs=pins), _pinned_verdict())) \
+        == "bad_preflight_event"
+    assert _refusal(_gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict(pins))) \
+        == "bad_verdict_event"
+
+
+def test_validate_holds_a_folder_record_to_its_pinned_inputs():
+    built = r5_record.build(_in_folder(_gate_after_pinned(round0(pinned_inputs=PINS),
+                                                          _pinned_verdict())))
+    del built["verdict"]["pinned_inputs"]
+    assert r5_record.validate(built)["errors"] == [
+        "verdict: no pinned_inputs in a gate-folder gate (opensrm-d7ky.2)"]
+    built["verdict"]["pinned_inputs"] = {"opensrm": "d" * 39}
+    assert r5_record.validate(built)["errors"] == [
+        "verdict.pinned_inputs.opensrm: not a full 40-hex lower-case SHA"]
