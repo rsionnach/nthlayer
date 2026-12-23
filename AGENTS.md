@@ -71,6 +71,9 @@ CURAMOIR_SRC=../curamoir uv run --no-project --python 3.12 --with pytest --with 
 # The meta-package's next release tag vs release-please and release.yml (ci.yml)
 uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
 
+# The meta-package README's majors and newest upgrade section vs the ranges (ci.yml)
+uv run --no-project --with pytest pytest -q test/test_meta_readme.py
+
 # Demo regression tests; no Docker
 bash test/test_demo_paths.sh
 bash test/test_demo_live_view.sh
