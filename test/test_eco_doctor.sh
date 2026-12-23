@@ -1744,6 +1744,31 @@ else
 fi
 rm -rf "$SK/.claude/skills/lane"
 
+# An identical copy that has gained a __pycache__/ is still current: bytecode
+# is not part of the procedure.
+cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+mkdir -p "$SK/.claude/skills/lane/__pycache__" && printf 'bytecode' > "$SK/.claude/skills/lane/__pycache__/x.pyc"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "__pycache__/ inside an installed copy is not drift"
+else
+    fail "__pycache__ should be ignored, got exit $rc: $out"
+fi
+rm -rf "$SK/.claude/skills/lane/__pycache__"
+
+# An installed copy that cannot be read is drift, named as unreadable, not a
+# crash and not current. (Run as a non-root user, as CI does: root reads a
+# mode-000 file.)
+chmod 000 "$SK/.claude/skills/lane/SKILL.md"
+rc=0; out="$(skills_run)" || rc=$?
+chmod 644 "$SK/.claude/skills/lane/SKILL.md"
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*lane .*cannot be read: Permission denied" <<<"$out"; then
+    pass "an unreadable installed copy is SKILL-DRIFT, cannot be read"
+else
+    fail "expected SKILL-DRIFT cannot be read, got exit $rc: $out"
+fi
+rm -rf "$SK/.claude/skills/lane"
+
 # Where there is nothing installed to compare, there is no finding.
 rm -rf "$SK/.claude"
 rc=0; out="$(skills_run)" || rc=$?

@@ -108,10 +108,21 @@ else
     fail "expected exit 2 when .claude/skills is a file, got $rc: $out"
 fi
 
+ln -s "$WORK/elsewhere/lane" "$R/.claude/skills/lane"
+chmod 555 "$R/.claude/skills"
+rc=0; out="$(run --root "$R")" || rc=$?
+chmod 755 "$R/.claude/skills"
+if (( rc == 1 )) && grep -q "^failed     lane: could not relink" <<<"$out" && ! grep -q "^relinked" <<<"$out"; then
+    pass "a relink that cannot be made fails (exit 1), never reports relinked"
+else
+    fail "expected exit 1 and a could-not-relink line, got exit $rc: $out"
+fi
+rm -f "$R/.claude/skills/lane"
+
 echo "=== Test: usage errors ==="
 mkdir -p "$WORK/bare"
-rc=0; out="$(run --root "$WORK/bare")" || rc=$?
-if (( rc == 2 )) && [[ ! -e "$WORK/bare/.claude" ]]; then
+rc=0; out="$(run --root "$WORK/bare" --front-door "$R/nthlayer")" || rc=$?
+if (( rc == 2 )) && grep -q "has no .claude/ directory" <<<"$out" && [[ ! -e "$WORK/bare/.claude" ]]; then
     pass "a root with no .claude/ is a usage error, and nothing is created"
 else
     fail "expected exit 2 and no .claude/ created, got exit $rc: $out"
@@ -126,6 +137,12 @@ rc=0; out="$(run --bogus)" || rc=$?
 if (( rc == 2 )); then pass "an unknown argument is a usage error"; else fail "expected exit 2, got $rc"; fi
 rc=0; out="$(run --root)" || rc=$?
 if (( rc == 2 )); then pass "--root without a value is a usage error"; else fail "expected exit 2, got $rc"; fi
+rc=0; out="$(run --root "$R" --front-door)" || rc=$?
+if (( rc == 2 )) && grep -q "front-door needs a directory" <<<"$out"; then
+    pass "--front-door without a value is a usage error"
+else
+    fail "expected exit 2 for --front-door without a value, got $rc: $out"
+fi
 
 echo "=== Test: --front-door names another source ==="
 mkdir -p "$WORK/fd2/skills/lane" && printf 'pinned\n' > "$WORK/fd2/skills/lane/SKILL.md"
