@@ -33,6 +33,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 OWNER = "rsionnach"
 FRONT_DOOR = f"{OWNER}/nthlayer"
@@ -40,15 +41,32 @@ REFERENCE = "nthlayer-core"
 # The consumers the decision names, the reference first.
 CONSUMERS = ("nthlayer-core", "nthlayer-workers", "nthlayer-bench",
              "nthlayer-override-adapter", "nthlayer-generate")
-CANARY = ".github/workflows/common-main-canary.yml"
+CANARY_FILE = "common-main-canary.yml"
+CANARY = f".github/workflows/{CANARY_FILE}"
 FLOOR_SCRIPT = "scripts/common_floor_tag.py"
-MAX_AGE = timedelta(hours=48)
+MAX_AGE_HOURS = 48
+MAX_AGE = timedelta(hours=MAX_AGE_HOURS)
 ISSUE_TITLE = "Consumer canary red or stale (canary-watch)"
 USAGE = "canary_watch.py [--issue] [--now <ISO 8601>]"
 
 
 class ReadFailed(Exception):
-    """A gh call that did not answer; the consumer is red, never green."""
+    """A read that failed or answered in an unexpected shape (a gh error, non-JSON,
+    a truncated tree); the consumer is red, never green."""
+
+
+class Row(NamedTuple):
+    """One consumer's verdict: its canary and its floor script, each ok or not."""
+
+    repo: str
+    canary_ok: bool
+    canary: str
+    floor_ok: bool
+    floor: str
+
+    @property
+    def red(self) -> bool:
+        return not (self.canary_ok and self.floor_ok)
 
 
 def gh(args: list, payload=None):
@@ -87,7 +105,7 @@ def tree_blobs(repo: str) -> dict:
 
 def canary_state(repo: str, now: datetime) -> tuple:
     """(green, detail) for the newest completed canary run on main."""
-    answer = gh([f"repos/{OWNER}/{repo}/actions/workflows/{CANARY.rsplit('/', 1)[1]}"
+    answer = gh([f"repos/{OWNER}/{repo}/actions/workflows/{CANARY_FILE}"
                  "/runs?branch=main&status=completed&per_page=1"])
     try:
         runs = answer["workflow_runs"]
@@ -103,12 +121,12 @@ def canary_state(repo: str, now: datetime) -> tuple:
     if conclusion != "success":
         return False, f"{conclusion} at {updated} {link}"
     if age > MAX_AGE:
-        return False, f"stale: last success {updated}, over 48h ago {link}"
+        return False, f"stale: last success {updated}, over {MAX_AGE_HOURS}h ago {link}"
     return True, f"success at {updated} {link}"
 
 
 def watch(now: datetime) -> list:
-    """One row per consumer: (repo, canary_green, canary_detail, floor_green, floor_detail)."""
+    """One Row per consumer, in CONSUMERS order."""
     blobs = {}
     for repo in CONSUMERS:
         try:
@@ -121,7 +139,7 @@ def watch(now: datetime) -> list:
     for repo in CONSUMERS:
         files = blobs[repo]
         if isinstance(files, ReadFailed):
-            rows.append((repo, False, f"could not read: {files}", False, "could not read"))
+            rows.append(Row(repo, False, f"could not read: {files}", False, "could not read"))
             continue
         if CANARY not in files:
             canary = (False, f"missing: no {CANARY} on main")
@@ -139,7 +157,7 @@ def watch(now: datetime) -> list:
             floor = (False, f"differs from {REFERENCE}'s ({sha[:12]} vs {ref_sha[:12]})")
         else:
             floor = (True, f"identical to {REFERENCE}'s ({sha[:12]})")
-        rows.append((repo, *canary, *floor))
+        rows.append(Row(repo, *canary, *floor))
     return rows
 
 
@@ -150,14 +168,15 @@ def _cell(text: str) -> str:
 
 def report(rows: list, now: datetime) -> str:
     """The Markdown report: a verdict line and a table."""
-    red = [r[0] for r in rows if not (r[1] and r[3])]
+    red = [r.repo for r in rows if r.red]
     head = (f"**Red:** {', '.join(red)}." if red else "**All green.**")
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")  # noqa: UP017 (3.9)
     lines = [f"## Consumer canaries and floor scripts ({stamp})", "",
              head, "", "| consumer | canary | floor script |", "|---|---|---|"]
     mark = {True: "ok", False: "RED"}
-    for repo, cg, cd, fg, fd in rows:
-        lines.append(f"| {repo} | {mark[cg]}: {_cell(cd)} | {mark[fg]}: {_cell(fd)} |")
+    for r in rows:
+        lines.append(f"| {r.repo} | {mark[r.canary_ok]}: {_cell(r.canary)} "
+                     f"| {mark[r.floor_ok]}: {_cell(r.floor)} |")
     lines += ["", "From `scripts/canary_watch.py` (opensrm-nzs2.10); decision "
               "`docs/superpowers/decisions/canary-alerting-and-floor-script.md`."]
     return "\n".join(lines) + "\n"
@@ -208,7 +227,7 @@ def main(argv: list) -> int:
             print(f"canary_watch: unknown or incomplete argument {flag!r}\n{USAGE}", file=sys.stderr)
             return 1
     rows = watch(now)
-    red = any(not (r[1] and r[3]) for r in rows)
+    red = any(r.red for r in rows)
     text = report(rows, now)
     print(text, end="")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

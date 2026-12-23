@@ -113,7 +113,7 @@ def fake(monkeypatch):
 
 
 def _rows(rows):
-    return {r[0]: r[1:] for r in rows}
+    return {r.repo: r for r in rows}
 
 
 def test_the_watched_consumers_are_the_five_the_decision_names():
@@ -127,7 +127,7 @@ def test_all_green(fake, capsys):
     assert cw.main(["--now", _stamp(NOW)]) == 0
     out = capsys.readouterr().out
     assert "**All green.**" in out
-    assert all(r[1] and r[3] for r in cw.watch(NOW)), cw.watch(NOW)
+    assert not any(r.red for r in cw.watch(NOW)), cw.watch(NOW)
     assert g.writes == []
 
 
@@ -149,9 +149,9 @@ def test_a_canary_that_did_not_succeed_is_red(fake, conclusion):
     runs["nthlayer-bench"] = _runs(_run(conclusion))
     fake(runs=runs)
     rows = _rows(cw.watch(NOW))
-    green, detail = rows["nthlayer-bench"][0], rows["nthlayer-bench"][1]
+    green, detail = rows["nthlayer-bench"].canary_ok, rows["nthlayer-bench"].canary
     assert green is False and detail.startswith(conclusion), detail
-    assert all(rows[r][0] for r in CONSUMERS if r != "nthlayer-bench")
+    assert all(rows[r].canary_ok for r in CONSUMERS if r != "nthlayer-bench")
 
 
 @pytest.mark.parametrize("hours,green", [(47, True), (48, True), (48.01, False), (240, False)])
@@ -159,7 +159,8 @@ def test_a_success_older_than_48_hours_is_stale(fake, hours, green):
     runs = {r: _runs(_run()) for r in CONSUMERS}
     runs["nthlayer-workers"] = _runs(_run(finished=NOW - timedelta(hours=hours)))
     fake(runs=runs)
-    got, detail = _rows(cw.watch(NOW))["nthlayer-workers"][:2]
+    row = _rows(cw.watch(NOW))["nthlayer-workers"]
+    got, detail = row.canary_ok, row.canary
     assert got is green, detail
     assert detail.startswith("stale") is (not green), detail
 
@@ -168,7 +169,8 @@ def test_no_completed_run_is_red(fake):
     runs = {r: _runs(_run()) for r in CONSUMERS}
     runs["nthlayer-generate"] = _runs()
     fake(runs=runs)
-    got, detail = _rows(cw.watch(NOW))["nthlayer-generate"][:2]
+    row = _rows(cw.watch(NOW))["nthlayer-generate"]
+    got, detail = row.canary_ok, row.canary
     assert got is False and "no completed run" in detail
 
 
@@ -177,7 +179,8 @@ def test_a_canary_named_otherwise_counts_as_missing(fake):
     trees["nthlayer-override-adapter"] = _tree(
         {".github/workflows/common-canary.yml": "c" * 40, FLOOR: CORE_SHA})
     g = fake(trees=trees)
-    got, detail = _rows(cw.watch(NOW))["nthlayer-override-adapter"][:2]
+    row = _rows(cw.watch(NOW))["nthlayer-override-adapter"]
+    got, detail = row.canary_ok, row.canary
     assert got is False and detail.startswith("missing"), detail
     assert not any("nthlayer-override-adapter/actions" in p for p in g.paths)
 
@@ -187,16 +190,17 @@ def test_a_floor_script_that_differs_from_cores_is_red(fake):
     trees["nthlayer-bench"] = _tree({CANARY: "c" * 40, FLOOR: "f" * 40})
     fake(trees=trees)
     rows = _rows(cw.watch(NOW))
-    assert rows["nthlayer-bench"][2] is False and "differs" in rows["nthlayer-bench"][3]
-    assert rows["nthlayer-bench"][0] is True
-    assert all(rows[r][2] for r in CONSUMERS if r != "nthlayer-bench")
+    assert rows["nthlayer-bench"].floor_ok is False and "differs" in rows["nthlayer-bench"].floor
+    assert rows["nthlayer-bench"].canary_ok is True
+    assert all(rows[r].floor_ok for r in CONSUMERS if r != "nthlayer-bench")
 
 
 def test_a_missing_floor_script_is_red(fake):
     trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
     trees["nthlayer-workers"] = _tree({CANARY: "c" * 40, "scripts/common_floor.py": CORE_SHA})
     fake(trees=trees)
-    got, detail = _rows(cw.watch(NOW))["nthlayer-workers"][2:]
+    row = _rows(cw.watch(NOW))["nthlayer-workers"]
+    got, detail = row.floor_ok, row.floor
     assert got is False and detail.startswith("missing"), detail
 
 
@@ -205,7 +209,7 @@ def test_without_cores_script_no_consumer_is_judged_identical(fake):
     trees["nthlayer-core"] = _tree({CANARY: "c" * 40})
     fake(trees=trees)
     rows = _rows(cw.watch(NOW))
-    assert all(rows[r][2] is False and rows[r][3].startswith("no reference") for r in CONSUMERS)
+    assert all(rows[r].floor_ok is False and rows[r].floor.startswith("no reference") for r in CONSUMERS)
 
 
 def test_a_truncated_tree_is_a_failed_read_not_a_missing_file(fake):
@@ -213,15 +217,15 @@ def test_a_truncated_tree_is_a_failed_read_not_a_missing_file(fake):
     trees["nthlayer-generate"] = _tree({}, truncated=True)
     fake(trees=trees)
     row = _rows(cw.watch(NOW))["nthlayer-generate"]
-    assert row[0] is False and row[1].startswith("could not read") and "truncated" in row[1]
-    assert row[2] is False
+    assert row.canary_ok is False and row.canary.startswith("could not read") and "truncated" in row.canary
+    assert row.floor_ok is False
 
 
 def test_a_failed_read_is_red_and_the_others_still_judged(fake, capsys):
     fake(fail={"nthlayer-workers/git/trees"})
     rows = _rows(cw.watch(NOW))
-    assert rows["nthlayer-workers"][0] is False and rows["nthlayer-workers"][1].startswith("could not read")
-    assert all(rows[r][0] and rows[r][2] for r in CONSUMERS if r != "nthlayer-workers")
+    assert rows["nthlayer-workers"].canary_ok is False and rows["nthlayer-workers"].canary.startswith("could not read")
+    assert all(rows[r].canary_ok and rows[r].floor_ok for r in CONSUMERS if r != "nthlayer-workers")
     assert cw.main(["--now", _stamp(NOW)]) == 2
     assert "**Red:** nthlayer-workers." in capsys.readouterr().out
 
@@ -229,8 +233,8 @@ def test_a_failed_read_is_red_and_the_others_still_judged(fake, capsys):
 def test_a_failed_runs_read_is_red(fake):
     fake(fail={"nthlayer-bench/actions"})
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
-    assert row[0] is False and row[1].startswith("could not read")
-    assert row[2] is True
+    assert row.canary_ok is False and row.canary.startswith("could not read")
+    assert row.floor_ok is True
 
 
 def _floor_only_red(fake, **kw):
@@ -389,8 +393,8 @@ def test_an_unexpected_tree_answer_is_a_failed_read(fake, answer):
     trees["nthlayer-bench"] = answer
     fake(trees=trees)
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
-    assert row[0] is False and row[1].startswith("could not read"), row
-    assert all(_rows(cw.watch(NOW))[r][0] for r in CONSUMERS if r != "nthlayer-bench")
+    assert row.canary_ok is False and row.canary.startswith("could not read"), row
+    assert all(_rows(cw.watch(NOW))[r].canary_ok for r in CONSUMERS if r != "nthlayer-bench")
 
 
 @pytest.mark.parametrize("answer", [{"message": "Not Found"},
@@ -401,8 +405,8 @@ def test_an_unexpected_runs_answer_is_a_failed_read(fake, answer):
     runs["nthlayer-generate"] = answer
     fake(runs=runs)
     row = _rows(cw.watch(NOW))["nthlayer-generate"]
-    assert row[0] is False and row[1].startswith("could not read"), row
-    assert row[2] is True
+    assert row.canary_ok is False and row.canary.startswith("could not read"), row
+    assert row.floor_ok is True
 
 
 def test_the_report_stamps_now_in_utc():
@@ -451,8 +455,8 @@ def test_gh_missing_from_path_raises_read_failed(tmp_path, monkeypatch):
 def test_a_multi_line_error_stays_in_its_table_row(fake):
     fake(fail={"nthlayer-workers/git/trees"})
     rows = cw.watch(NOW)
-    rows = [r if r[0] != "nthlayer-workers" else
-            (r[0], False, "could not read: gh api x:\nHTTP 502\n| bad gateway", False, "could not read")
+    rows = [r if r.repo != "nthlayer-workers" else
+            r._replace(canary="could not read: gh api x:\nHTTP 502\n| bad gateway")
             for r in rows]
     table = [line for line in cw.report(rows, NOW).splitlines() if line.startswith("|")]
     assert len(table) == 2 + len(CONSUMERS), table
