@@ -399,6 +399,24 @@ def test_the_watch_job_is_serialised():
     assert "cancel-in-progress: false" in watch
 
 
+def test_gh_missing_from_path_raises_read_failed(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(cw.ReadFailed):
+        cw.gh(["repos/o/r/git/trees/main?recursive=1"])
+
+
+def test_a_multi_line_error_stays_in_its_table_row(fake):
+    fake(fail={"nthlayer-workers/git/trees"})
+    rows = cw.watch(NOW)
+    rows = [r if r[0] != "nthlayer-workers" else
+            (r[0], False, "could not read: gh api x:\nHTTP 502\n| bad gateway", False, "could not read")
+            for r in rows]
+    table = [line for line in cw.report(rows, NOW).splitlines() if line.startswith("|")]
+    assert len(table) == 2 + len(CONSUMERS), table
+    workers = next(line for line in table if line.startswith("| nthlayer-workers"))
+    assert workers.count(" | ") == 2 and "\\| bad gateway" in workers, workers
+
+
 def test_gh_failure_raises_read_failed(tmp_path, monkeypatch):
     _fake_gh_bin(tmp_path, 1, "")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")

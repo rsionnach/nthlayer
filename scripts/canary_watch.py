@@ -56,8 +56,11 @@ def gh(args: list, payload=None):
     argv = ["gh", "api", *args]
     if payload is not None:
         argv += ["--input", "-"]
-    proc = subprocess.run(argv, capture_output=True, text=True,
-                          input=None if payload is None else json.dumps(payload))
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              input=None if payload is None else json.dumps(payload))
+    except OSError as exc:  # gh not installed or not runnable
+        raise ReadFailed(f"gh api {' '.join(args)}: cannot run gh: {exc}") from exc
     if proc.returncode != 0:
         raise ReadFailed(f"gh api {' '.join(args)}: {proc.stderr.strip() or proc.returncode}")
     try:
@@ -140,6 +143,11 @@ def watch(now: datetime) -> list:
     return rows
 
 
+def _cell(text: str) -> str:
+    """One Markdown table cell: a multi-line gh error or a pipe would split the row."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def report(rows: list, now: datetime) -> str:
     """The Markdown report: a verdict line and a table."""
     red = [r[0] for r in rows if not (r[1] and r[3])]
@@ -149,7 +157,7 @@ def report(rows: list, now: datetime) -> str:
              head, "", "| consumer | canary | floor script |", "|---|---|---|"]
     mark = {True: "ok", False: "RED"}
     for repo, cg, cd, fg, fd in rows:
-        lines.append(f"| {repo} | {mark[cg]}: {cd} | {mark[fg]}: {fd} |")
+        lines.append(f"| {repo} | {mark[cg]}: {_cell(cd)} | {mark[fg]}: {_cell(fd)} |")
     lines += ["", "From `scripts/canary_watch.py` (opensrm-nzs2.10); decision "
               "`docs/superpowers/decisions/canary-alerting-and-floor-script.md`."]
     return "\n".join(lines) + "\n"
