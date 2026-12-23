@@ -25,7 +25,7 @@ FINDING CLASSES — the /r5-supervise pre-flight classifies output by PREFIX
 
     range      STALE  LOCK<FLOOR  SIBLING<FLOOR  SIBLING>CEILING  NO-CEILING
                DUPLICATE-NAME  DUPLICATE-SCRIPT  SIBLING-MISSING
-               PARSE-ERROR                                         -> abort
+               PARSE-ERROR  SKILL-MISSING  SKILL-DRIFT             -> abort
     currency   BEHIND  FETCH-FAILED  NO-UPSTREAM (--fetch only)    -> log, continue
 
 A new prefix must be added to this list, to RANGE_PREFIXES or CURRENCY_PREFIXES
@@ -66,7 +66,7 @@ EXIT_ERROR = 2
 # findings are logged and the gate goes on (opensrm-px23, opensrm-ttcr).
 RANGE_PREFIXES = frozenset({
     "STALE", "LOCK<FLOOR", "SIBLING<FLOOR", "SIBLING>CEILING", "NO-CEILING", "DUPLICATE-NAME",
-    "DUPLICATE-SCRIPT", "SIBLING-MISSING", "PARSE-ERROR",
+    "DUPLICATE-SCRIPT", "SIBLING-MISSING", "PARSE-ERROR", "SKILL-MISSING", "SKILL-DRIFT",
 })
 CURRENCY_PREFIXES = frozenset({"BEHIND", "FETCH-FAILED", "NO-UPSTREAM"})
 
@@ -772,6 +772,64 @@ def check_currency(repo: Path) -> list[str]:
     return []
 
 
+def _skill_files(directory: Path) -> dict[str, bytes]:
+    """Every file under a skill directory, by path relative to it, with its bytes."""
+    return {
+        f.relative_to(directory).as_posix(): f.read_bytes()
+        for f in sorted(directory.rglob("*"))
+        if f.is_file() and "__pycache__" not in f.parts
+    }
+
+
+def skill_findings(skills_root: Path, front_door: Path) -> list[str]:
+    """SKILL-MISSING / SKILL-DRIFT for each skill the front door ships (opensrm-pcb2.2).
+
+    The procedure skills (``/lane``) are versioned in the front door under
+    ``skills/<name>/`` and installed into ``<skills_root>/.claude/skills/<name>``,
+    as a symlink by ``scripts/install-skills.sh`` or as a copy. An installed
+    skill that is not the front door's runs a procedure nobody reviewed, so both
+    findings are range findings: a gate refuses to start on a stale procedure.
+
+    ``front_door`` is the root's main checkout, ``<skills_root>/nthlayer``,
+    never ``$NTHLAYER_FRONT_DOOR``: the installed links target the main
+    checkout, and a gate that changes ``skills/`` sets that variable to the
+    change under review, which must not read as drift of the installed copy.
+
+    Only a directory with a ``.claude/`` is an ecosystem root to check; anywhere
+    else (a fixture workspace, a CI checkout) there is nothing installed to
+    compare, and no finding. A front door with no ``skills/`` ships none.
+    """
+    shipped = front_door / "skills"
+    if not (skills_root / ".claude").is_dir() or not shipped.is_dir():
+        return []
+    findings = []
+    for source in sorted(d for d in shipped.iterdir() if (d / "SKILL.md").is_file()):
+        name = source.name
+        installed = skills_root / ".claude" / "skills" / name
+        where = f".claude/skills/{name}"
+        if not installed.exists():
+            state = "a broken link" if installed.is_symlink() else "absent"
+            findings.append(f"SKILL-MISSING    {name:28} {where} is {state}; "
+                            "run nthlayer/scripts/install-skills.sh")
+            continue
+        if installed.resolve() == source.resolve():
+            continue
+        if not installed.is_dir():
+            findings.append(f"SKILL-DRIFT      {name:28} {where} is not a directory; "
+                            "move it aside and run nthlayer/scripts/install-skills.sh")
+            continue
+        try:
+            want, have = _skill_files(source), _skill_files(installed)
+        except OSError as exc:
+            findings.append(f"SKILL-DRIFT      {name:28} {where} cannot be read: {exc.strerror}")
+            continue
+        differ = sorted(k for k in want.keys() | have.keys() if want.get(k) != have.get(k))
+        if differ:
+            findings.append(f"SKILL-DRIFT      {name:28} {where} differs from the front "
+                            f"door's in {', '.join(differ)}; run nthlayer/scripts/install-skills.sh")
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="eco-doctor",
@@ -785,6 +843,13 @@ def main(argv: list[str] | None = None) -> int:
         "--workspace", type=Path, default=None,
         help="the directory holding the members (default: the current one); a gate "
              "folder, to check the gated repo against its pinned siblings",
+    )
+    parser.add_argument(
+        "--skills-root", type=Path, default=None,
+        help="the ecosystem root whose .claude/skills/ is checked against the front "
+             "door's skills/ (default: the current directory, which the shim makes "
+             "the root); the reference is <root>/nthlayer, the main checkout the "
+             "links target, never $NTHLAYER_FRONT_DOOR",
     )
     parser.add_argument("repos", nargs="*", help="limit to these member dirs")
     args = parser.parse_args(argv)
@@ -813,6 +878,8 @@ def main(argv: list[str] | None = None) -> int:
 
     findings: list[str] = duplicate_name_findings(repos)
     findings.extend(duplicate_script_findings(repos))
+    skills_root = args.skills_root if args.skills_root is not None else Path.cwd()
+    findings.extend(skill_findings(skills_root, skills_root / "nthlayer"))
     for repo in repos:
         findings.extend(check_repo(repo))
         if args.fetch:

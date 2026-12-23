@@ -371,7 +371,8 @@ The supervisor refuses to start against a drifted workspace. It runs
 `scripts/eco_doctor.py --fetch` (via the root's `.claude/bin/eco-doctor.sh`)
 and aborts on a **range** finding (`STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
 `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`, `SIBLING-MISSING`,
-`PARSE-ERROR`); **currency** findings (`BEHIND`, `FETCH-FAILED`,
+`PARSE-ERROR`, and `SKILL-MISSING` / `SKILL-DRIFT` for an installed skill
+that is not the front door's, opensrm-pcb2); **currency** findings (`BEHIND`, `FETCH-FAILED`,
 `NO-UPSTREAM`) are logged and do not abort. It classifies by prefix, never by
 exit code. A gate run against a sibling older than the declared floor tests
 the wrong version and still produces a clean record (opensrm-p3bm).

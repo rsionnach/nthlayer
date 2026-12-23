@@ -1646,6 +1646,146 @@ else
     fail "expected exit 2 for a missing --workspace, got $rc: $out"
 fi
 
+echo "=== Test: installed skills match the front door's (opensrm-pcb2.2) ==="
+# An ecosystem root: a .claude/ dir and a front door shipping skills/lane/. The
+# installed copy is what a lane session reads; the front door's is the reviewed
+# one. SKILL-MISSING and SKILL-DRIFT are range findings, so a gate refuses.
+SK="$WORK/skills-case"
+make_sibling "$SK/nthlayer" nthlayer 1.0.0
+mkdir -p "$SK/.claude/skills" "$SK/nthlayer/skills/lane/refs"
+printf 'lane procedure v1\n' > "$SK/nthlayer/skills/lane/SKILL.md"
+printf 'kickoff\n' > "$SK/nthlayer/skills/lane/refs/kickoff.md"
+skills_run() { (cd "$SK" && NTHLAYER_FRONT_DOOR="" run_doctor "$@"); }
+
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-MISSING .*lane .*\.claude/skills/lane is absent" <<<"$out"; then
+    pass "a shipped skill not installed is SKILL-MISSING"
+else
+    fail "expected SKILL-MISSING for an absent skill, got exit $rc: $out"
+fi
+
+ln -s "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "a symlink to the front door's skill is current (exit 0)"
+else
+    fail "a symlinked skill should be clean, got exit $rc: $out"
+fi
+
+rm "$SK/.claude/skills/lane"
+ln -s "$SK/nowhere" "$SK/.claude/skills/lane"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-MISSING .*is a broken link" <<<"$out"; then
+    pass "a broken link is SKILL-MISSING, named as a broken link"
+else
+    fail "expected SKILL-MISSING for a broken link, got exit $rc: $out"
+fi
+
+rm "$SK/.claude/skills/lane"
+cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "a byte-identical copy is current (exit 0)"
+else
+    fail "an identical copy should be clean, got exit $rc: $out"
+fi
+
+printf 'lane procedure v0\n' > "$SK/.claude/skills/lane/SKILL.md"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*lane .*differs from the front door's in SKILL.md;" <<<"$out" \
+        && grep -q "finding(s): .*range" <<<"$out"; then
+    pass "an edited copy is SKILL-DRIFT, naming the file, counted as range"
+else
+    fail "expected SKILL-DRIFT naming SKILL.md, got exit $rc: $out"
+fi
+
+cp "$SK/nthlayer/skills/lane/SKILL.md" "$SK/.claude/skills/lane/SKILL.md"
+printf 'stale extra\n' > "$SK/.claude/skills/lane/old.md"
+rm "$SK/.claude/skills/lane/refs/kickoff.md"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*in old.md, refs/kickoff.md;" <<<"$out"; then
+    pass "an extra file and a missing file are both drift"
+else
+    fail "expected SKILL-DRIFT naming old.md and refs/kickoff.md, got exit $rc: $out"
+fi
+
+rm -rf "$SK/.claude/skills/lane"
+printf 'not a dir\n' > "$SK/.claude/skills/lane"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*is not a directory" <<<"$out"; then
+    pass "a file where the skill directory belongs is SKILL-DRIFT"
+else
+    fail "expected SKILL-DRIFT for a non-directory, got exit $rc: $out"
+fi
+rm "$SK/.claude/skills/lane"
+
+# NTHLAYER_FRONT_DOOR is never the reference: a gate that changes skills/
+# points it at the change under review, and the installed link targets the
+# root's main checkout. Reading the variable would fail every such gate's
+# pre-flight with drift no install can clear (correctness pass, opensrm-pcb2).
+PIN="$WORK/skills-pinned-fd"
+mkdir -p "$PIN/skills/lane"
+printf 'lane procedure v2, under review\n' > "$PIN/skills/lane/SKILL.md"
+ln -s "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+rc=0; out="$(cd "$SK" && NTHLAYER_FRONT_DOOR="$PIN" run_doctor)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "NTHLAYER_FRONT_DOOR naming a changed skill is not drift of the installed link"
+else
+    fail "NTHLAYER_FRONT_DOOR must not be the reference, got exit $rc: $out"
+fi
+rm "$SK/.claude/skills/lane"
+cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+printf 'edited\n' > "$SK/.claude/skills/lane/SKILL.md"
+rc=0; out="$(cd "$WORK" && run_doctor --workspace "$SK" --skills-root "$SK")" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*in SKILL.md;" <<<"$out"; then
+    pass "--skills-root names the root from any cwd"
+else
+    fail "--skills-root should find the edited copy from another cwd, got exit $rc: $out"
+fi
+rm -rf "$SK/.claude/skills/lane"
+
+# An identical copy that has gained a __pycache__/ is still current: bytecode
+# is not part of the procedure.
+cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+mkdir -p "$SK/.claude/skills/lane/__pycache__" && printf 'bytecode' > "$SK/.claude/skills/lane/__pycache__/x.pyc"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "__pycache__/ inside an installed copy is not drift"
+else
+    fail "__pycache__ should be ignored, got exit $rc: $out"
+fi
+rm -rf "$SK/.claude/skills/lane/__pycache__"
+
+# An installed copy that cannot be read is drift, named as unreadable, not a
+# crash and not current. (Run as a non-root user, as CI does: root reads a
+# mode-000 file.)
+chmod 000 "$SK/.claude/skills/lane/SKILL.md"
+rc=0; out="$(skills_run)" || rc=$?
+chmod 644 "$SK/.claude/skills/lane/SKILL.md"
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*lane .*cannot be read: Permission denied" <<<"$out"; then
+    pass "an unreadable installed copy is SKILL-DRIFT, cannot be read"
+else
+    fail "expected SKILL-DRIFT cannot be read, got exit $rc: $out"
+fi
+rm -rf "$SK/.claude/skills/lane"
+
+# Where there is nothing installed to compare, there is no finding.
+rm -rf "$SK/.claude"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "a directory with no .claude/ is not an ecosystem root: no skill finding"
+else
+    fail "no .claude/ should mean no skill finding, got exit $rc: $out"
+fi
+mkdir -p "$SK/.claude"
+rm -rf "$SK/nthlayer/skills"
+rc=0; out="$(skills_run)" || rc=$?
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "a front door with no skills/ ships none: no skill finding"
+else
+    fail "no skills/ should mean no skill finding, got exit $rc: $out"
+fi
+
 echo
 echo "==============================================="
 echo "  Passed: $pass_count"
