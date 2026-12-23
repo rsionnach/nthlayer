@@ -91,6 +91,10 @@ def refused(proc: subprocess.CompletedProcess) -> bool:
 
 
 def worktrees(repo: Path) -> list:
+    """The `worktree <path>` lines of `git worktree list --porcelain`.
+
+    Never search the plain listing for a name: it also holds short shas, and
+    a sha can contain the name (opensrm-w147)."""
     return [line for line in git(repo, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")]
 
@@ -229,7 +233,7 @@ def test_teardown_refuses_while_a_state_file_names_the_folder(eco: Path) -> None
     state.unlink()
     assert run(eco, "teardown", "b1").returncode == 0
     assert not folder.exists()
-    assert "b1" not in git(eco / "nthlayer-common", "worktree", "list")
+    assert not any("/.gates/b1/" in path for path in worktrees(eco / "nthlayer-common"))
 
 
 def test_teardown_refuses_a_dirty_input_before_removing_anything(eco: Path) -> None:
@@ -271,7 +275,7 @@ def test_build_refuses_an_unknown_pin_before_making_anything(eco: Path) -> None:
     assert refused(proc)
     assert not (eco / ".gates" / "b1").exists()
     for member in ("nthlayer-workers", "opensrm"):
-        assert ".gates" not in git(eco / member, "worktree", "list")
+        assert not any(".gates" in path for path in worktrees(eco / member))
 
 
 def test_build_refuses_an_existing_folder_and_a_missing_branch(eco: Path) -> None:
