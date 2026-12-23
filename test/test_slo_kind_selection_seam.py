@@ -73,8 +73,10 @@ CATEGORIES = frozenset({
 LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
     ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "_legacy_to_srm_v1"):
         ("never_judgment", "compares to latency only, and writes the type through"),
-    ("nthlayer-generate", "nthlayer_generate/cli/slo.py", "slo_show_command"):
-        ("display", "prints the indicator type"),
+    ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "_openslo_indicator"):
+        ("never_judgment", "compares to latency and error_rate only, to pick the v2 query form"),
+    ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "legacy_to_v2"):
+        ("never_judgment", "compares to latency only, to write a latency SLO's bound"),
     ("nthlayer-generate", "nthlayer_generate/cli/slo.py", "_no_budget_reason"):
         ("display", "a message for an SLO _is_objective already turned away"),
     ("nthlayer-generate", "nthlayer_generate/core/slo_kind.py", "slo_kind"):
