@@ -94,6 +94,8 @@ async def _write_records(core: CoreAPIClient) -> list[tuple[str, str, str]]:
         "underlying_verdict": "vrd-seam-0", "service": "checkout",
     }))
     writes.append(("case", "case-seam", "created"))
+    # Core refuses a lease that has already expired, so its expiry is real
+    # time ahead, not the frozen T0 the records are stamped with.
     await _ok(core.acquire_lease(
         "case-seam", "seam-operator", (datetime.now(UTC) + timedelta(minutes=5)).isoformat()))
     writes.append(("case", "case-seam", "updated"))
@@ -113,7 +115,9 @@ async def test_iter_events_pages_through_every_write_in_order(core):
     seqs = [row["seq"] for row in rows]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), seqs
     assert all(set(row) >= {"seq", "kind", "id", "op", "at"} for row in rows), rows
-    # A row is a reference: each one reads back through its own route.
+    # A row is a reference: verdicts and cases read back by id. common has no
+    # by-id getter for an assessment (only get_assessments, a query), so its
+    # rows are checked by the shape above alone.
     readers = {"verdict": core.get_verdict, "case": core.get_case}
     for kind, record_id, _op in writes:
         if kind in readers:
