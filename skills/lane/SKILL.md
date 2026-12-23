@@ -49,8 +49,12 @@ gate's state or lock: the hooks refuse it, and the owner removes it by hand.
    miss its decision.
    ```bash
    skill="$(git -C <ROOT>/nthlayer log -1 --format=%H -- skills/lane)"
+   [ -n "$skill" ] || { echo "no skills/lane history: cannot scan" >&2; false; }
    git -C <ROOT>/nthlayer log "$skill"..HEAD --format='%h %s' -- docs/superpowers/decisions docs/r5-gate.md
    ```
+   An empty `$skill` (a shallow clone, or a checkout from before the skill
+   reached main) means the scan never ran: stop and say so, never read it as
+   "no new decisions".
    Where one contradicts this skill, follow the decision, and file a
    `repo:nthlayer` bead to bring the skill in line (if none is open for it).
 3. **Release work owed** (section 6) comes before a new batch.
