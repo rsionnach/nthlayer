@@ -178,6 +178,14 @@ def _parse(g: Gate, pass_name: str, path: Path, prior: list) -> dict:
     return result
 
 
+def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
+    """Two UNAVAILABLE reviews of one iteration make the pass not clean: a
+    third report is not taken in its place (the skill's Step 4.3)."""
+    if pass_name in (g.state.get("passes") or []) and g.unavailable(pass_name, n) > 1:
+        raise Refused(f"{pass_name} review {n} was UNAVAILABLE twice: the pass is NOT "
+                      "clean; surface it, never re-dispatch it")
+
+
 # ------------------------------------------------------------------ commands
 
 
@@ -201,6 +209,7 @@ def cmd_dispatched(g: Gate, a) -> str:
     except (OSError, UnicodeDecodeError) as exc:
         raise Refused(f"cannot read the brief {a.brief}: {exc}") from None
     n = g.iteration(a.pass_name)
+    _not_twice_unavailable(g, a.pass_name, n)
     event = {"event": "reviewer_dispatched", "pass": a.pass_name, "brief_chars": chars}
     if n > 1:
         event["iteration"] = n
@@ -218,6 +227,7 @@ def cmd_findings(g: Gate, a) -> str:
     if g.state.get("current_pass") != a.pass_name:
         raise Refused(f"pass {a.pass_name!r} is not the current pass")
     n, path = g.iteration(a.pass_name), g.report_path(a.pass_name)
+    _not_twice_unavailable(g, a.pass_name, n)
     try:
         result = _parse(g, a.pass_name, path, g.prior_open(a.pass_name))
     except r5_findings.ReportError as exc:

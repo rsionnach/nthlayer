@@ -506,14 +506,31 @@ def test_each_retry_of_one_review_gets_its_own_report(gate, capsys):
     root, _ = gate
     assert run(root, "pass-start", "--pass", "correctness") == 0
     names = []
-    for _ in range(3):
+    for _ in range(2):
         path = write_report(root, capsys, "correctness", [])
         path.write_text("no findings line\n")
         names.append(path.name)
         capsys.readouterr()
         assert run(root, "findings", "--pass", "correctness") == 2
-    assert names == ["correctness-1.md", "correctness-1-retry.md", "correctness-1-retry-2.md"]
+    assert names == ["correctness-1.md", "correctness-1-retry.md"]
     assert "NOT clean" in capsys.readouterr().err
+
+
+def test_a_review_unavailable_twice_takes_no_third_report(gate, tmp_path, capsys):
+    """The pass is not clean: no third dispatch, and a valid third report is
+    not parsed in place of the two that failed."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    for _ in range(2):
+        path = write_report(root, capsys, "correctness", [])
+        path.write_text("no findings line\n")
+        assert run(root, "findings", "--pass", "correctness") == 2
+    write_report(root, capsys, "correctness", [])
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 2
+    assert run(root, "findings", "--pass", "correctness") == 2
+    assert run(root, "pass-done", "--pass", "correctness") == 2
+    assert len(state_of(root)["audit_trail"]) == n
 
 
 def test_pass_done_without_pass_started_is_refused(gate, tmp_path, capsys):
