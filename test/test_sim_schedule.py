@@ -102,8 +102,8 @@ def test_plan_runs_without_core_or_model(capsys):
 def test_plan_counts_the_exact_mix_and_previews_distinct_clusters():
     from collections import Counter
 
-    from sim.night_shift import PLAN_PREVIEW, build_plan
-    from sim.recipes import night_mix
+    from sim.night_shift import PLAN_PREVIEW, build_plan, table_rows
+    from sim.recipes import CLARITIES, SHAPES, make_incident, night_mix
 
     plan = build_plan(seed=3, incidents=40, hours=1, clusters=24)
     assert plan.counts == Counter(night_mix(40, 3))
@@ -116,6 +116,16 @@ def test_plan_counts_the_exact_mix_and_previews_distinct_clusters():
     clusters = [name for _, name, *_ in plan.preview]
     assert len(set(clusters)) == PLAN_PREVIEW, clusters
     assert [(shape, clarity) for _, _, shape, clarity, _ in plan.preview] == night_mix(40, 3)[:PLAN_PREVIEW]
+    by_name = {c.name: c for c in plan.fleet}
+    for n, name, shape, clarity, scored in plan.preview:
+        incident = make_incident(n, 3, by_name[name], shape, clarity)
+        assert scored == incident.case.answer_key["scored_service"]
+    # The printed table is these rows: every shape, a count per clarity.
+    rows = table_rows(plan)
+    assert [shape for shape, _ in rows] == list(SHAPES)
+    for shape, row in rows:
+        assert row == [plan.counts.get((shape, c), 0) for c in CLARITIES]
+    assert sum(sum(row) for _, row in rows) == 40
 
 
 @pytest.mark.parametrize("argv", [["plan", "--incidents", "0"], ["plan", "--hours", "0"],
@@ -169,7 +179,9 @@ async def _run_night(incidents, fleet, tmp_path):
             (specs / f"{service['name']}.yaml").write_text(
                 yaml.safe_dump(fleet_manifest(service), sort_keys=False))
     catalogue = ManifestCatalogue(specs)
-    catalogue.load()
+    # Core skips a manifest it refuses, with a warning: every one must load.
+    assert sorted(catalogue.load()) == sorted(
+        {s["name"] for i in incidents for s in i.case.topology})
     store = Store(str(tmp_path / "core.db"))
     server.set_store(store)
     server.set_catalogue(catalogue)

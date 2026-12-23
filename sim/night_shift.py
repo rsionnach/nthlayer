@@ -55,6 +55,11 @@ def build_plan(seed: int, incidents: int, hours: float, clusters: int) -> Plan:
                 preview=preview)
 
 
+def table_rows(plan: Plan) -> list[tuple[str, list[int]]]:
+    """The mix table ``plan`` prints: per shape, its count per clarity."""
+    return [(shape, [plan.counts.get((shape, c), 0) for c in CLARITIES]) for shape in SHAPES]
+
+
 def _plan(args: argparse.Namespace) -> int:
     plan = build_plan(args.seed, args.incidents, args.hours, args.clusters)
     print(f"Night Shift plan: seed {args.seed}, {args.incidents} incidents, {args.hours:g} h")
@@ -64,8 +69,7 @@ def _plan(args: argparse.Namespace) -> int:
     print(f"Ceiling: {plan.ceiling} incidents in {args.hours:g} h ({fits})")
     print()
     print(f"{'shape':<20}" + "".join(f"{c:>11}" for c in CLARITIES) + f"{'total':>8}")
-    for shape in SHAPES:
-        row = [plan.counts.get((shape, c), 0) for c in CLARITIES]
+    for shape, row in table_rows(plan):
         print(f"{shape:<20}" + "".join(f"{n:>11}" for n in row) + f"{sum(row):>8}")
     print()
     for n, name, shape, clarity, scored in plan.preview:
