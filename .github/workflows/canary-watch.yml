@@ -1,0 +1,58 @@
+name: canary-watch
+
+# opensrm-nzs2.10, implementing
+# docs/superpowers/decisions/canary-alerting-and-floor-script.md (nzs2.8, .9).
+# Each consumer runs common-main-canary.yml, its suite against nthlayer-common
+# main, on a schedule; a red one used to reach only GitHub's email to the
+# cron's last editor. scripts/canary_watch.py reads each consumer's newest
+# completed canary run on main (red when it did not succeed, when none
+# finished in the last 48 hours, or when the workflow is missing) and checks
+# its scripts/common_floor_tag.py is byte-identical to nthlayer-core's. The
+# nightly keeps ONE issue titled "Consumer canary red or stale (canary-watch)"
+# open while anything is red and closes it on green.
+#
+# On a PR touching it, only the script's tests run: a PR never writes an
+# issue, and a consumer's state is not the PR's to fix.
+#
+# Security note: no untrusted event input reaches a shell command. The repos
+# read are public, so the default token reads their Actions runs and trees.
+
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/canary_watch.py
+      - test/test_canary_watch.py
+      - .github/workflows/canary-watch.yml
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: canary-watch tests
+        run: uv run --no-project --with pytest pytest -q test/test_canary_watch.py
+
+  watch:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Watch the consumer canaries and floor scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/canary_watch.py --issue
