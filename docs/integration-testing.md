@@ -18,6 +18,7 @@ test. Decided 2026-12-23; every check keeps its ref.
 |---|---|---|
 | `change-ingestion-seam.yml` | common, core, workers | no |
 | `component-state-seam.yml` | common, core, workers | no |
+| `core-feed-lease-seam.yml` | common, core | no |
 | `eval-harness.yml` | common, core, workers | no |
 | `night-shift.yml` | common, core, workers | no |
 | `override-binding-smoke.yml` | common, core, override-adapter | no |

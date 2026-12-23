@@ -1,0 +1,79 @@
+# Core change feed and named leases seam (opensrm-emlf.2).
+#
+# test/test_core_feed_lease_seam.py drives nthlayer-common's CoreAPIClient
+# change-feed (get_events, iter_events) and named-lease calls against the
+# real nthlayer-core app in one process (ASGI transport, no network, no
+# Docker): paging, resuming, the kinds filter, an unknown kind, a drained
+# long poll, and a lease's life with names that need quoting. common tests
+# the client against a fake built from core's OpenAPI, core tests the routes
+# with its own client; this is where the two meet.
+#
+# Workspace layout:
+#   <workspace>/nthlayer/          — this repo (the test)
+#   <workspace>/nthlayer-common/   — core's path source
+#   <workspace>/nthlayer-core/     — the environment the test runs in
+#
+# Siblings are checked out at `main`: a canary on the seam as it stands
+# (docs/integration-testing.md, opensrm-nzs2.7), not a published
+# combination. Nightly as well as on PRs, because what breaks it lands in
+# core or common, not here.
+#
+# Security note: no untrusted event input reaches a shell command.
+
+name: core-feed-lease-seam
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "55 4 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - test/test_core_feed_lease_seam.py
+      - pyproject.toml
+      - .github/workflows/core-feed-lease-seam.yml
+  push:
+    branches: [main]
+    paths:
+      - test/test_core_feed_lease_seam.py
+      - pyproject.toml
+      - .github/workflows/core-feed-lease-seam.yml
+
+permissions:
+  contents: read
+
+jobs:
+  core-feed-lease-seam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout front-door (the test lives here)
+        uses: actions/checkout@v7
+        with:
+          path: nthlayer
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # Core's own environment (its uv.lock, common from ../nthlayer-common),
+      # with its dev extra for the locked pytest and pytest-asyncio. -rs and
+      # --strict-markers keep a skip or a stray marker visible.
+      - name: Run the core feed and lease seam test
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          python -m pytest -rs --strict-markers -o asyncio_mode=auto
+          ../nthlayer/test/test_core_feed_lease_seam.py
