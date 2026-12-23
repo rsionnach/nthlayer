@@ -54,7 +54,14 @@ the choices it left open.
    (`r5-supervisor-<repo>.lock`) is held, because a gate in flight under the
    old names would lose its lock and state paths mid-run. Until a legacy lock
    is gone, `acquire` refuses a new gate in its repo rather than running
-   beside a gate that cannot see it.
+   beside a gate that cannot see it. The two halves switch in ONE step: the
+   staged `install.sh` pulls the front door's main checkout itself, refuses
+   unless the pulled `r5_state.py` speaks the per-gate names, and only then
+   copies the root files. Pulling main by hand first would leave the new
+   `r5_state.py` beside the old `r5-lock.sh`, which refuses every new gate's
+   first state write, and installing before the pull leaves the reverse.
+   A lapsed legacy lock is a crashed gate that waiting never clears: the
+   installer names it, and it is archived and removed by hand.
 
 ## Canonical alternative
 
