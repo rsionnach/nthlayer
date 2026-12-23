@@ -76,7 +76,8 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
     ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "_openslo_indicator"):
         ("never_judgment", "compares to latency and error_rate only, to pick the v2 query form"),
     ("nthlayer-generate", "nthlayer_generate/cli/migrate.py", "legacy_to_v2"):
-        ("never_judgment", "compares to latency only, to write a latency SLO's bound"),
+        ("never_judgment", "compares to latency only, to write a latency SLO's bound; "
+         "its other compare, with the v2-loaded kind, only writes a note"),
     ("nthlayer-generate", "nthlayer_generate/cli/slo.py", "_no_budget_reason"):
         ("display", "a message for an SLO _is_objective already turned away"),
     ("nthlayer-generate", "nthlayer_generate/core/slo_kind.py", "slo_kind"):
