@@ -193,13 +193,18 @@ async def drive(case: Case, config: RunConfig, client: CoreAPIClient, result: Ru
     are this case's, so an earlier case's never stands in for it. On the
     eval's fresh store everything is new, so the eval's result is unchanged.
     """
+    if (correlate is not None or respond is not None) and known_snapshot_ids is None:
+        raise ValueError("shared modules need known_snapshot_ids: without them an "
+                         "earlier case's snapshot would count as this case's")
     scored = case.answer_key["scored_service"]
     known = set(known_snapshot_ids or ())
     correlate = correlate or correlate_module(config, client)
     seen = 0
     for _ in range(MAX_CORRELATE_CYCLES):
         await correlate.process_cycle()
-        count = len(await _snapshots(client))
+        # New snapshots only: core returns the newest first, at most a page,
+        # so a count of the page stalls once the store holds more than that.
+        count = len(await snapshot_ids(client) - known)
         if count == seen:
             break
         seen = count
@@ -217,7 +222,10 @@ async def drive(case: Case, config: RunConfig, client: CoreAPIClient, result: Ru
     for _ in range(MAX_RESPOND_CYCLES):
         await respond.process_cycle()
         incidents = (await respond.get_state())["incidents"]
-        if incidents and all(i["state"] in _SETTLED for i in incidents.values()):
+        # Settled means this case's incidents: an earlier one left unsettled
+        # on shared modules must not hold every later case for all cycles.
+        mine = [i for key, i in incidents.items() if key not in earlier]
+        if mine and all(i["state"] in _SETTLED for i in mine):
             break
     plain = [_plain(i) for key, i in incidents.items() if key not in earlier]
     result.incident, result.other_incidents = scored_incident(plain, result.snapshot["id"])

@@ -38,7 +38,7 @@ def test_no_two_incidents_on_a_cluster_inside_the_cooldown(seed):
         # Posting takes a moment; the cooldown counts from when it finished.
         done_posting = start + rng.uniform(0, 5)
         if name in posted:
-            assert start >= posted[name] + COOLDOWN_SECONDS
+            assert start >= posted[name] + COOLDOWN_SECONDS + lead
         scheduler.record(name, done_posting)
         posted[name] = done_posting
         starts.append((start, lead))
@@ -113,17 +113,16 @@ def test_start_clears_the_previous_start_by_the_next_incidents_lead():
     assert scheduler.start_time("b", 100.0, lead=106) == 100.0 + 106 + MIN_SPACING_SECONDS
     # Later than that already: now wins.
     assert scheduler.start_time("b", 500.0, lead=106) == 500.0
+    # On its own cluster the cooldown counts the lead too.
+    assert scheduler.start_time("a", 100.0, lead=106) == 100.0 + COOLDOWN_SECONDS + 106
     # The first start of a night waits for nothing.
     assert Scheduler(["a"]).start_time("a", 7.0, lead=180) == 7.0
 
 
-# A cascade's first (dependency) breach is ``signal_lead`` seconds before its
-# start. Spaced only a second after the previous incident, it fell at or before
-# correlate's cursor, which the previous incident left at its last breach, and
-# correlate skipped it: no dependency snapshot. The scheduler's spacing is what
-# keeps it, on one core with one correlate and respond, as a night runs.
-async def test_scheduled_cascade_after_another_incident_keeps_its_dependency_breach(
-        monkeypatch, tmp_path):
+async def _run_night(incidents, fleet, tmp_path):
+    """Drive ``incidents`` one after another as a night does: one core, one
+    correlate and respond, each started where the scheduler says. Returns,
+    per incident, its result and the snapshots new to it."""
     from datetime import UTC, datetime, timedelta
 
     import yaml
@@ -134,6 +133,59 @@ async def test_scheduled_cascade_after_another_incident_keeps_its_dependency_bre
     import eval.harness as harness
     from eval.cases import signal_lead
     from eval.harness import CORE_URL, RunConfig, RunResult, _InProcessClient
+
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    for incident in incidents:
+        for service in incident.case.topology:
+            (specs / f"{service['name']}.yaml").write_text(
+                yaml.safe_dump(harness._manifest(service), sort_keys=False))
+    catalogue = ManifestCatalogue(specs)
+    catalogue.load()
+    store = Store(str(tmp_path / "core.db"))
+    server.set_store(store)
+    server.set_catalogue(catalogue)
+    runs = []
+    try:
+        client = _InProcessClient(base_url=CORE_URL)
+        config = RunConfig(model="stub-model")
+        correlate = harness.correlate_module(config, client)
+        respond = harness.respond_module(config, client)
+        scheduler = Scheduler([c.name for c in fleet])
+        base = datetime.now(UTC) - timedelta(hours=3)
+        now = 0.0
+        for n, incident in enumerate(incidents):
+            assert scheduler.next_cluster() == incident.cluster
+            now = scheduler.start_time(incident.cluster, now, lead=signal_lead(incident.case))
+            result = RunResult(case_id=incident.case.id, run_index=n)
+            known = await harness.snapshot_ids(client)
+            await harness.post_signals(incident.case, client, random.Random(n), result,
+                                       now=base + timedelta(seconds=now))
+            await harness.drive(incident.case, config, client, result, correlate=correlate,
+                                respond=respond, known_snapshot_ids=known)
+            scheduler.record(incident.cluster, now)
+            assert result.stage_error is None, result.stage_error
+            new = [s for s in await harness._snapshots(client) if s["id"] not in known]
+            runs.append((result, new))
+    finally:
+        server.set_catalogue(None)
+        server.set_store(None)
+        store.close()
+    return runs
+
+
+def _service(snapshot):
+    return (snapshot.get("data") or {}).get("domain", {}).get("service")
+
+
+# A cascade's first (dependency) breach is ``signal_lead`` seconds before its
+# start. Spaced only a second after the previous incident, it fell at or before
+# correlate's cursor, which the previous incident left at its last breach, and
+# correlate skipped it: no dependency snapshot. The scheduler's spacing is what
+# keeps it, on one core with one correlate and respond, as a night runs.
+async def test_scheduled_cascade_after_another_incident_keeps_its_dependency_breach(
+        monkeypatch, tmp_path):
+    from eval.cases import signal_lead
     from sim.fleet import build_fleet
     from sim.recipes import make_incident
 
@@ -145,44 +197,35 @@ async def test_scheduled_cascade_after_another_incident_keeps_its_dependency_bre
                    if s["kind"] == "slo_breach" and s["at"] == 0]
     assert signal_lead(cascade.case) > MIN_SPACING_SECONDS  # the case the old rule lost
 
-    specs = tmp_path / "specs"
-    specs.mkdir()
-    for incident in (first, cascade):
-        for service in incident.case.topology:
-            (specs / f"{service['name']}.yaml").write_text(
-                yaml.safe_dump(harness._manifest(service), sort_keys=False))
-    catalogue = ManifestCatalogue(specs)
-    catalogue.load()
-    store = Store(str(tmp_path / "core.db"))
-    server.set_store(store)
-    server.set_catalogue(catalogue)
-    try:
-        client = _InProcessClient(base_url=CORE_URL)
-        config = RunConfig(model="stub-model")
-        correlate = harness.correlate_module(config, client)
-        respond = harness.respond_module(config, client)
-        scheduler = Scheduler([c.name for c in fleet])
-        base = datetime.now(UTC) - timedelta(hours=1)
-        now = 0.0
-        new_services = {}
-        for n, incident in enumerate((first, cascade)):
-            assert scheduler.next_cluster() == incident.cluster
-            now = scheduler.start_time(incident.cluster, now, lead=signal_lead(incident.case))
-            result = RunResult(case_id=incident.case.id, run_index=n)
-            known = await harness.snapshot_ids(client)
-            await harness.post_signals(incident.case, client, random.Random(n), result,
-                                       now=base + timedelta(seconds=now))
-            await harness.drive(incident.case, config, client, result, correlate=correlate,
-                                respond=respond, known_snapshot_ids=known)
-            scheduler.record(incident.cluster, now)
-            assert result.stage_error is None, result.stage_error
-            new_services[n] = {
-                (s.get("data") or {}).get("domain", {}).get("service")
-                for s in await harness._snapshots(client) if s["id"] not in known}
-    finally:
-        server.set_catalogue(None)
-        server.set_store(None)
-        store.close()
+    runs = await _run_night([first, cascade], fleet, tmp_path)
+    services = {_service(s) for s in runs[1][1]}
+    assert dependency in services, services
+    assert cascade.case.answer_key["scored_service"] in services
 
-    assert dependency in new_services[1], new_services
-    assert cascade.case.answer_key["scored_service"] in new_services[1]
+
+# The same lead reaches back on its own cluster: the dependency's window opens
+# lookback before the dependency breach, ``lead`` seconds before the start. A
+# contested incident leaves a change 30 s before its first breach, so a
+# cascade with a lead of 150 s or more, started at the bare cooldown, would
+# find that change. The cluster's cooldown counts the lead too.
+async def test_cascade_on_the_same_cluster_never_sees_the_previous_incidents_changes(
+        monkeypatch, tmp_path):
+    from eval.cases import signal_lead
+    from sim.fleet import build_fleet
+    from sim.recipes import make_incident
+
+    monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+    fleet = build_fleet(1, 1)
+    first = make_incident(142, 1, fleet[0], "dependency-config", "contested")
+    cascade = make_incident(2, 1, fleet[0], "cascade", "clear")
+    # The shapes that make the overlap: a change 30 s before T, a long lead.
+    assert max(s["at"] for s in first.case.signals if s["kind"] == "change") - signal_lead(first.case) >= -30
+    assert signal_lead(cascade.case) >= 150
+
+    runs = await _run_night([first, cascade], fleet, tmp_path)
+    first_ids = set(runs[0][0].change_ids.values())
+    assert not first_ids & set(runs[1][0].change_ids.values())  # no ID drawn twice
+    seen = {c["id"] for s in runs[1][1]
+            for c in (s.get("data") or {}).get("change_candidates") or []}
+    assert seen, "the cascade's snapshots name no change at all"
+    assert not seen & first_ids, seen & first_ids

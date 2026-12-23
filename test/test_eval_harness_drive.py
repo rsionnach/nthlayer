@@ -106,3 +106,94 @@ async def test_earlier_snapshot_is_never_this_cases(core):
                 known_snapshot_ids=await snapshot_ids(client))
     assert again.stage_error == "correlate_no_snapshot"
     assert again.snapshot is None
+
+
+@pytest.mark.parametrize("shared", ["correlate", "respond"])
+async def test_shared_modules_without_known_snapshot_ids_are_refused(core, shared):
+    """Without the IDs core held before, every snapshot on a shared core would
+    count as this case's: refused, not guessed."""
+    case, client = core
+    config = RunConfig(model="stub-model")
+    modules = {"correlate": correlate_module(config, client),
+               "respond": respond_module(config, client)}
+    with pytest.raises(ValueError, match="known_snapshot_ids"):
+        await drive(case, config, client, RunResult(case_id=case.id, run_index=0),
+                    **{shared: modules[shared]})
+
+
+class _Page:
+    def __init__(self, data):
+        self.ok, self.data, self.status_code, self.error = True, data, 200, None
+
+
+class _CappedClient:
+    """Core's snapshot read, newest first, at most ``cap`` rows: the store
+    already holds a full page of earlier cases' snapshots."""
+
+    def __init__(self, snapshots, cap):
+        self.snapshots, self.cap = snapshots, cap
+
+    async def get_assessments(self, kind, limit):
+        return _Page(list(reversed(self.snapshots))[:min(limit, self.cap)])
+
+
+class _Correlate:
+    """Emits one snapshot for ``service`` on each of its first ``emit`` cycles."""
+
+    def __init__(self, client, service, emit):
+        self.client, self.service, self.emit, self.cycles = client, service, emit, 0
+
+    async def process_cycle(self):
+        self.cycles += 1
+        if self.cycles <= self.emit:
+            self.client.snapshots.append(
+                {"id": f"new-{self.cycles}", "data": {"domain": {"service": self.service}}})
+
+
+class _Respond:
+    """Respond's state: ``earlier`` already there, plus one settled incident
+    for the newest snapshot from its first cycle on."""
+
+    def __init__(self, client, earlier):
+        self.client, self.state, self.cycles = client, dict(earlier), 0
+
+    async def get_state(self):
+        return {"incidents": dict(self.state)}
+
+    async def process_cycle(self):
+        self.cycles += 1
+        newest = self.client.snapshots[-1]["id"]
+        self.state["mine"] = {"state": harness.IncidentState.AWAITING_APPROVAL,
+                              "trigger_verdict_ids": [newest]}
+
+
+async def test_correlate_keeps_cycling_while_snapshots_arrive_past_a_full_page():
+    """With a full page of earlier snapshots, the page length never changes;
+    only the count of new snapshots shows correlate still emitting."""
+    case = load_case(SAMPLE)
+    scored = case.answer_key["scored_service"]
+    earlier = [{"id": f"old-{n}", "data": {"domain": {"service": scored}}} for n in range(3)]
+    client = _CappedClient(list(earlier), cap=3)
+    correlate = _Correlate(client, scored, emit=3)
+    result = RunResult(case_id=case.id, run_index=0)
+    await drive(case, RunConfig(model="-"), client, result, correlate=correlate,
+                respond=_Respond(client, {}), known_snapshot_ids={s["id"] for s in earlier})
+    assert correlate.cycles == 4  # three that emitted, one that did not
+    assert result.snapshot["id"] == "new-3"
+
+
+async def test_respond_settles_on_this_cases_incidents_not_an_earlier_stuck_one():
+    """An earlier case's incident that never settles must not hold this case
+    for every respond cycle."""
+    case = load_case(SAMPLE)
+    scored = case.answer_key["scored_service"]
+    client = _CappedClient([], cap=1000)
+    stuck = {"earlier": {"state": harness.IncidentState.INVESTIGATING, "trigger_verdict_ids": []}}
+    assert harness.IncidentState.INVESTIGATING not in harness._SETTLED
+    respond = _Respond(client, stuck)
+    result = RunResult(case_id=case.id, run_index=0)
+    await drive(case, RunConfig(model="-"), client, result,
+                correlate=_Correlate(client, scored, emit=1), respond=respond,
+                known_snapshot_ids=set())
+    assert respond.cycles == 1
+    assert result.incident is not None and result.stage_error is None

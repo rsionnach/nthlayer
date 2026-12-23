@@ -1,9 +1,11 @@
 """Which cluster runs next, and the cooldown rule (opensrm-ukja).
 
 Spec: docs/superpowers/specs/2026-12-16-night-shift-design.md, "Scheduling
-and isolation". Incidents run one at a time. No incident starts on a cluster
-that had any change posted within the last lookback + skew + 60 s, so an
-earlier incident's changes never land in a later one's window. Of the free
+and isolation". Incidents run one at a time. No incident's first breach is
+within lookback + skew + 60 s of any change posted on its cluster, so an
+earlier incident's changes never land in a later one's window: the cooldown
+counts from the last change, plus the new incident's lead (a cascade's first
+breach is that long before its start). Of the free
 clusters, the one idle longest goes next (never-used first, by name).
 
 Starts are also spaced across the fleet so that each incident's first breach
@@ -54,13 +56,16 @@ class Scheduler:
     def start_time(self, cluster: str, now: float, lead: float = 0) -> float:
         """The earliest time an incident whose signals span ``lead`` seconds
         (``eval.cases.signal_lead``) may start on ``cluster``: ``now`` or
-        later, after the cluster's cooldown, and at least the previous start
-        plus ``lead`` plus ``MIN_SPACING_SECONDS``."""
+        later, at least the cluster's cooldown plus ``lead`` after its last
+        change, and at least the previous start plus ``lead`` plus
+        ``MIN_SPACING_SECONDS``. The cooldown takes the lead too: correlate
+        opens a service's window lookback before its first breach, which
+        sits ``lead`` seconds before the start."""
         if cluster not in self._last_change:
             raise KeyError(f"unknown cluster {cluster!r}")
         if lead < 0:
             raise ValueError(f"lead must not be negative, got {lead}")
-        start = max(now, self._free_at(cluster))
+        start = max(now, self._free_at(cluster) + lead)
         if self._last_start is not None:
             start = max(start, self._last_start + lead + MIN_SPACING_SECONDS)
         return start
