@@ -75,9 +75,21 @@ def test_newest_upgrade_is_the_current_or_next_meta_major():
     assert major in (released, released + 1), (major, released)
 
 
+def _pin_bullet(section: list[str]) -> str:
+    """The "Pin `nthlayer<N>`" bullet, joined to its end (the next bullet,
+    blank line or end of section)."""
+    at = next(i for i, line in enumerate(section) if "Pin `nthlayer<" in line)
+    lines = [section[at]]
+    for line in section[at + 1:]:
+        if not line.strip() or line.startswith("- "):
+            break
+        lines.append(line)
+    return " ".join(lines)
+
+
 def test_newest_upgrade_pins_below_itself():
     major, section = _newest_upgrade()
-    assert any(f"Pin `nthlayer<{major}`" in line for line in section), section
+    assert f"Pin `nthlayer<{major}`" in _pin_bullet(section), section
 
 
 def _named_majors(words: list[str], prefix: str = "") -> dict[str, int]:
@@ -118,9 +130,7 @@ def test_newest_upgrade_names_the_ranges_and_keeps_the_majors_before():
     installs = _installs(opening)
     assert installs, opening
     assert installs == {t: majors[t] for t in installs}, (installs, majors)
-    pin_at = next(i for i, line in enumerate(section) if "Pin `nthlayer<" in line)
-    pin = " ".join(section[pin_at:pin_at + 2])
-    kept = _named_majors(pin.split("keeps", 1)[1].split())
+    kept = _named_majors(_pin_bullet(section).split("keeps", 1)[1].split())
     assert kept == {t: majors[t] - 1 for t in installs}, (kept, installs)
 
 

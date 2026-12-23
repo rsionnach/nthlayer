@@ -34,10 +34,11 @@ pass quietly now stops:
   needs `Authorization: Bearer <token>`. Write and mount a tokens file, or
   pass `--insecure-no-auth` on a trusted network.
 - **workers 6:** `nthlayer-workers gate` exits 1 where it used to approve: no
-  reading, stale readings, an unknown or missing tier.
+  reading, stale readings, an unknown or missing tier
+  ([upgrading to 6.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-6.0.md)).
 - **generate 7:** `validate-spec`, `validate-slo`, `alerts evaluate`,
   `slo collect`, `slo list` and `lint` exit nonzero when they checked nothing
-  (no spec, no measurements, no Prometheus URL, no data, no rule files).
+  (no legacy spec, no measurements, no Prometheus URL, no data, no rule files).
   `alerts evaluate` drops `--prometheus-url`, `--dry-run` and `--no-notify`;
   `alerts test` drops `--prometheus-url` and `--no-notify`.
 - Not ready? Pin `nthlayer<4`, which keeps core 4.x, workers 5.x and
