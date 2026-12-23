@@ -45,8 +45,8 @@ Once a verdict is recorded only ``close`` and ``report-path`` run: r5_record
 refuses any round after the verdict, so a fold-in after it is a re-gate.
 
 Reports live in ``<eco>/.claude/r5-reports/<target>/<pass>-<n>.md`` (``-retry``
-after an UNAVAILABLE review, ``-retry-<k>`` after the k-th; a second
-UNAVAILABLE for one review means the pass is not clean). The reviewer writes its own report there: the
+after an UNAVAILABLE review; a second UNAVAILABLE for one review means the
+pass is not clean, and no third report is taken). The reviewer writes its own report there: the
 brief names the path ``report-path`` prints. Each parse is saved beside the
 report as ``.json`` and ``.open.json``.
 
@@ -131,9 +131,8 @@ class Gate:
 
     def report_path(self, pass_name: str) -> Path:
         n = self.iteration(pass_name)
-        misses = self.unavailable(pass_name, n)
-        suffix = "" if not misses else "-retry" if misses == 1 else f"-retry-{misses}"
-        return self.reports() / f"{pass_name}-{n}{suffix}.md"
+        retry = "-retry" if self.unavailable(pass_name, n) else ""
+        return self.reports() / f"{pass_name}-{n}{retry}.md"
 
     def unavailable(self, pass_name: str, n: int) -> int:
         """How many reviews of iteration ``n`` of this pass were UNAVAILABLE."""

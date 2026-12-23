@@ -39,11 +39,12 @@ def commit(cwd: Path, name: str, text: str, message: str) -> str:
 
 
 def finding(severity: str = "IMPORTANT", claim: str = "the branch never fires",
-            resolves: str | None = None, lens: str = "correctness") -> dict:
+            resolves: str | None = None, lens: str = "correctness",
+            level: str = "script") -> dict:
     """A reviewer's finding in the section 6 Finding shape."""
     return {"lens": lens, "severity": severity, "path": "a.py", "start_line": 1,
             "end_line": 2, "claim": claim, "evidence": "a.py:1 returns early",
-            "fix": "drop the early return", "verification_level": "script",
+            "fix": "drop the early return", "verification_level": level,
             "resolves": resolves, "regression": False}
 
 
@@ -165,6 +166,16 @@ def test_a_whole_gate_builds_a_record_that_checks_clean(gate, tmp_path, capsys):
     first = next(e for e in st["audit_trail"] if e["event"] == "findings_received")
     assert first["counts"] == {"critical": 0, "important": 1, "minor": 1}
     assert first["tokens_total"] == 900
+    fixes = next(e for e in st["audit_trail"] if e["event"] == "fixes_applied")
+    assert fixes["statuses"] == {fps[0]: "fixed", fps[1]: "fixed_in_passing"}
+    assert fixes["files_changed"] == ["a.py"]
+    made = next(e for e in st["audit_trail"] if e["event"] == "commit_made")
+    assert made["repo"] == REPO
+    checks = [e for e in st["audit_trail"] if e.get("suite") == "r5_provenance_checks"]
+    assert [(e["event"], e["hits"]) for e in checks] == [("tests_passed", 0)]
+    prov = next(e for e in st["audit_trail"]
+                if e["event"] == "findings_received" and e["pass"] == "provenance")
+    assert (prov["mutations_run"], prov["mutations_survived"]) == (4, 0)
     record = r5_record.build(st)
     assert r5_record.validate(record)["valid"]
     assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
@@ -184,12 +195,15 @@ def test_every_write_goes_through_the_lock(gate, tmp_path):
     assert state_of(root) == before
 
 
-def test_a_state_for_another_bead_is_refused(gate):
+@pytest.mark.parametrize("args", [("pass-start", "--pass", "correctness"),
+                                  ("report-path", "--pass", "correctness")])
+def test_a_state_for_another_bead_is_refused(gate, args):
+    """report-path writes nothing, so r5_state never sees it: the CLI's own check."""
     root, _ = gate
     path = root / ".claude" / f"r5-active-{REPO}.json"
     st = json.loads(path.read_text())
     path.write_text(json.dumps(dict(st, target_bead="opensrm-other")))
-    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert run(root, *args) == 2
 
 
 def test_an_archived_gate_is_refused(gate):
@@ -296,11 +310,25 @@ def test_fixes_refuses_a_fingerprint_not_open(gate, capsys):
     assert run(root, "fixes", "--pass", "correctness", "--status", "deadbeef=fixed") == 2
 
 
-@pytest.mark.parametrize("status", ["fixed=", "=fixed", "nope"])
-def test_fixes_refuses_a_malformed_status(gate, status):
+@pytest.mark.parametrize("status,actor", [
+    ("{fp}=", None), ("={fp}", None), ("{fp}", None), ("{fp}=nope", None),
+    ("{fp}=disputed", "{fp}=robot"), ("{fp}=disputed", "{fp}"),
+])
+def test_fixes_refuses_a_malformed_status_or_actor(gate, capsys, status, actor):
+    """Against a real open set, so the refusal is the value check, not an
+    unknown fingerprint."""
     root, _ = gate
     assert run(root, "pass-start", "--pass", "correctness") == 0
-    assert run(root, "fixes", "--pass", "correctness", "--status", status) == 2
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    fp = state_of(root)["audit_trail"][-1]["open_set"][0]["fingerprint"]
+    args = ["--status", status.format(fp=fp)]
+    if actor:
+        args += ["--actor", actor.format(fp=fp)]
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, "fixes", "--pass", "correctness", *args) == 2
+    assert len(state_of(root)["audit_trail"]) == n
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{fp}=fixed") == 0
 
 
 def test_a_disputed_finding_needs_its_actor(gate, capsys):
@@ -361,11 +389,30 @@ def test_provenance_pass_done_needs_good_counters(gate, tmp_path, capsys, counte
 
 
 def test_advisory_takes_only_an_advisory_pass_once(gate, tmp_path, capsys):
+    """A blocking pass is refused even with its report in place."""
     root, _ = gate
+    write_report(root, capsys, "correctness", [])
+    n = len(state_of(root)["audit_trail"])
     assert run(root, "advisory", "--pass", "correctness", "--verdict", "PASS") == 2
-    write_report(root, capsys, "clarity", [])
+    assert len(state_of(root)["audit_trail"]) == n
+    write_report(root, capsys, "clarity", [finding("MINOR", lens="clarity")])
     assert run(root, "advisory", "--pass", "clarity", "--verdict", "PASS") == 0
+    st = state_of(root)
+    counts = {"critical": 0, "important": 0, "minor": 1}
+    assert st["advisory_results"] == [{"pass": "clarity", "verdict": "PASS", "counts": counts}]
+    assert st["audit_trail"][-1]["counts"] == counts
     assert run(root, "advisory", "--pass", "clarity", "--verdict", "PASS") == 2
+
+
+def test_an_unparsable_advisory_report_is_logged_unavailable(gate, capsys):
+    root, _ = gate
+    write_report(root, capsys, "excellence", []).write_text("no findings line\n")
+    assert run(root, "advisory", "--pass", "excellence", "--verdict", "PASS", "--tokens",
+               "70") == 2
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["event"], last["pass"], last["tokens_total"]) == (
+        "reviewer_unavailable", "excellence", 70)
+    assert state_of(root)["advisory_results"] == []
 
 
 @pytest.mark.parametrize("verdict,findings,escalates", [
@@ -389,6 +436,11 @@ def test_verdict_refuses_a_dirty_tree_and_a_pass_in_flight(gate, tmp_path, capsy
     (repo / "a.py").write_text("dirty\n")
     assert run(root, "verdict", "--checkout", str(repo)) == 2
     git(repo, "checkout", "-q", "a.py")
+    path = root / ".claude" / f"r5-active-{REPO}.json"
+    st = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(st, current_pass="correctness")))  # set by hand
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    path.write_text(json.dumps(st))
     assert run(root, "verdict", "--checkout", str(repo)) == 0
 
 
@@ -560,3 +612,71 @@ def test_a_brief_that_is_not_utf8_is_refused(gate, tmp_path):
     bad = tmp_path / "bad.md"
     bad.write_bytes(b"\xff\xfe")
     assert run(root, "dispatched", "--pass", "correctness", "--brief", str(bad)) == 2
+
+
+@pytest.mark.parametrize("broken", ["build", "validate", "check"])
+def test_verdict_logs_nothing_when_the_trial_record_fails(gate, tmp_path, capsys,
+                                                          monkeypatch, broken):
+    """Every blocking pass is complete, so only the trial build, validation or
+    check stands between the trail and a verdict no record holds (lesson rj4p)."""
+    root, repo = gate
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=1")
+
+    def refuse(*_a, **_k):
+        raise r5_record.BuildRefused("round_after_verdict", "synthetic")
+    fake = {"build": refuse,
+            "validate": lambda record: {"valid": False, "errors": ["synthetic"]},
+            "check": lambda record, tree: {"ok": False, "reason": "not_clean", "detail": ""}}
+    monkeypatch.setattr(r5_gate.r5_record, broken, fake[broken])
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    assert len(state_of(root)["audit_trail"]) == n
+
+
+@pytest.mark.parametrize("cmd", ["findings", "fixes", "pass-done"])
+def test_a_transition_for_a_pass_not_in_flight_is_refused(gate, capsys, cmd):
+    """correctness is in flight; edge-cases has a report and an open set, so
+    only the current-pass guard refuses it."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "edge-cases", [finding("MINOR", lens="edge_cases")])
+    extra = {"findings": [], "fixes": ["--status", "abc=fixed"], "pass-done": []}[cmd]
+    n = len(state_of(root)["audit_trail"])
+    assert run(root, cmd, "--pass", "edge-cases", *extra) == 2
+    assert len(state_of(root)["audit_trail"]) == n
+
+
+def test_unavailable_is_keyed_to_the_review_in_flight(gate, tmp_path, capsys):
+    """A stall logged for review 1 sends its report to -retry; once review 1
+    is answered, review 2's path is plain again."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    assert run(root, "unavailable", "--pass", "correctness", "--reason", "stall") == 0
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["event"], last["iteration"], last["reason"]) == (
+        "reviewer_unavailable", 1, "stall")
+    path = write_report(root, capsys, "correctness", [finding()])
+    assert path.name == "correctness-1-retry.md"
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert state_of(root)["audit_trail"][-1]["iteration"] == 1
+    capsys.readouterr()
+    assert run(root, "report-path", "--pass", "correctness") == 0
+    assert Path(capsys.readouterr().out.strip()).name == "correctness-2.md"
+
+
+@pytest.mark.parametrize("floor,unproven", [(None, True), ("cited", False)])
+def test_findings_judge_proof_against_the_states_floor(gate, capsys, floor, unproven):
+    """A cited IMPORTANT is UNPROVEN under the default floor (script) and not
+    under a state whose floor is cited."""
+    root, _ = gate
+    if floor:
+        path = root / ".claude" / f"r5-active-{REPO}.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()),
+                                        verification_floor=floor)))
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [finding(level="cited")])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert bool(state_of(root)["audit_trail"][-1]["unproven"]) is unproven
