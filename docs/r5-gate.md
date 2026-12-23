@@ -244,6 +244,9 @@ gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only 
 (`.md`, `.rst`, `.txt`, and the static assets `.html`, `.svg`, `.png`, `.jpg`,
 `.gif`, `.webp`, `.woff2` under `docs-site/`, the MkDocs source GitHub Pages publishes;
 opensrm-73q8), which skip R5, and release-please and dependabot PRs are exempt.
+Exempt from the gate is not exempt from the cadence: a release-please PR merges
+on green CI, bound to its head, when `docs/release-runbook.md` "When to merge a
+release PR" says (nthlayer-common's on demand or at most daily; opensrm-nzs2).
 An asset outside `docs-site/`, or `mkdocs.yml`, is not a doc. A gate over several repos records no verdict: gate each repo on
 its own.
 

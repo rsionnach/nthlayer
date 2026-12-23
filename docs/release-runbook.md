@@ -17,6 +17,23 @@ Push Conventional Commits to main
 If anything breaks, the smoke gate fails loudly with a structured
 report and *blocks the publish*. No yanking required.
 
+## When to merge a release PR (opensrm-nzs2)
+
+release-please keeps one open release PR per repo, collecting every change
+merged since the last release. Merge it on green CI, bound to its head
+(`gh pr merge <n> --merge --match-head-commit <sha>`), on this cadence
+(`docs/superpowers/decisions/dependency-pinning-and-release-cadence.md`,
+rule 4):
+
+| Repo | Merge its release PR |
+|---|---|
+| `nthlayer-common` | On demand: when a consumer bead waits on the change. Otherwise at most once a day. |
+| every other member | On green, after the merge that caused it. |
+
+A consumer bumps its nthlayer-common floor only when it needs newer common
+(a cross-repo bead using new API, or a canary break a common fix solved),
+never because common released (rule 3). Confirm the release is on PyPI first.
+
 ## Repo map
 
 | Repo | PyPI package | Pyproject path | Tag pattern |
@@ -137,7 +154,10 @@ When a sibling release lands on PyPI:
 
 1. Dependabot opens an `nthlayer-ecosystem` PR in each consumer
    within ~24h (Monday 06:00 Europe/Dublin schedule).
-2. Reviewer checks the upstream changelog, then merges.
+2. For an nthlayer-common release, the PR is not merged by default: the
+   consumer bumps its floor only when it needs the newer common (see
+   "When to merge a release PR" above). Otherwise the reviewer checks the
+   upstream changelog, then merges.
 3. The consumer's release-please flow picks up `deps:` from the merge
    and includes the bump in the next release PR.
 
