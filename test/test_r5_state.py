@@ -4,9 +4,10 @@ Sources for every input and expected value, never the script:
 
 - the lock's shape, from the header of the workspace's
   ``.claude/hooks/r5-lock.sh``: ``{"supervisor", "target", "repo",
-  "session_id", "acquired_at", "refreshed_at"}``, stored at
-  ``<root>/.claude/r5-supervisor-<repo>.lock``, the state beside it at
-  ``<root>/.claude/r5-active-<repo>.json``;
+  "session_id", "acquired_at", "refreshed_at"}``, stored per gate at
+  ``<root>/.claude/r5-supervisor-<repo>--<target>.lock``, the state beside it
+  at ``<root>/.claude/r5-active-<repo>--<bead>.json`` (opensrm-d7ky.6,
+  decision ``docs/superpowers/decisions/per-gate-locks.md``);
 - the state file's schema, from r5-supervise's "State file schema":
   ``target_bead``, ``status`` and an append-only ``audit_trail`` of
   ``{ts, event, ...}``;
@@ -43,9 +44,15 @@ MINE = "opensrm-vmfh"
 OTHER = "opensrm-thm6.2"
 
 
-def _lock(root: Path, target: str = MINE, repo: str = REPO) -> None:
+def _lock_file(root: Path, target: str = MINE) -> Path:
+    return root / ".claude" / f"r5-supervisor-{REPO}--{target}.lock"
+
+
+def _lock(root: Path, target: str = MINE, repo: str = REPO, file_for: str | None = None) -> None:
+    """The lock r5-lock.sh writes for ``target``; ``file_for`` names the
+    gate whose file it is written as, when that differs (a corrupt lock)."""
     (root / ".claude").mkdir(exist_ok=True)
-    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(json.dumps({
+    _lock_file(root, file_for or target).write_text(json.dumps({
         "supervisor": "r5-supervise",
         "target": target,
         "repo": repo,
@@ -55,15 +62,18 @@ def _lock(root: Path, target: str = MINE, repo: str = REPO) -> None:
     }))
 
 
-def _state(target: str = MINE, events: int = 1) -> dict:
+def _state(target: str = MINE, events: int = 1, lock_target: str | None = None) -> dict:
     trail = [{"ts": f"2026-12-17T12:0{i}:00Z", "event": "pass_started", "pass": "correctness"}
              for i in range(events)]
-    return {"supervisor": "r5-supervise", "version": 2, "target_bead": target,
-            "status": "in_progress", "audit_trail": trail}
+    state = {"supervisor": "r5-supervise", "version": 2, "target_bead": target,
+             "status": "in_progress", "audit_trail": trail}
+    if lock_target is not None:
+        state["lock_target"] = lock_target
+    return state
 
 
-def _path(root: Path) -> Path:
-    return root / ".claude" / f"r5-active-{REPO}.json"
+def _path(root: Path, bead: str = MINE) -> Path:
+    return root / ".claude" / f"r5-active-{REPO}--{bead}.json"
 
 
 class _Result:
@@ -140,7 +150,7 @@ def test_init_never_overwrites_an_existing_state(root: Path) -> None:
 
 @pytest.mark.parametrize("lock_text", ["", "{not json", "[]"])
 def test_init_refuses_an_unreadable_lock(root: Path, lock_text: str) -> None:
-    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(lock_text)
+    _lock_file(root).write_text(lock_text)
     r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
     assert r.returncode == 2
     assert not _path(root).exists()
@@ -162,7 +172,7 @@ def test_write_leaves_no_temporary_file(root: Path) -> None:
     _path(root).write_text(json.dumps(_state()))
     _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(events=2)))
     assert sorted(p.name for p in (root / ".claude").iterdir()) == sorted(
-        [f"r5-supervisor-{REPO}.lock", f"r5-active-{REPO}.json"])
+        [_lock_file(root).name, _path(root).name])
 
 
 def test_write_refuses_the_incident_appending_to_another_gates_file(root: Path) -> None:
@@ -252,7 +262,7 @@ def test_write_refuses_when_the_file_changes_while_it_is_checked(root: Path, mon
         rs.write(root, REPO, MINE, json.dumps(_state(events=3)))
     assert _path(root).read_text() == racer
     assert sorted(p.name for p in (root / ".claude").iterdir()) == sorted(
-        [f"r5-supervisor-{REPO}.lock", f"r5-active-{REPO}.json"])
+        [_lock_file(root).name, _path(root).name])
 
 
 # ------------------------------------------------------------ lock target
@@ -266,40 +276,74 @@ def test_epic_executor_writes_a_tasks_state_under_the_epics_lock(root: Path, cmd
     # epic-executor acquires the lock for <epic-id>; target_bead is the task.
     _lock(root, target=EPIC)
     if cmd == "write":
-        _path(root).write_text(json.dumps(_state(TASK)))
-    new = _state(TASK, events=2)
+        _path(root, TASK).write_text(json.dumps(_state(TASK, lock_target=EPIC)))
+    new = _state(TASK, events=2, lock_target=EPIC)
     r = _run(root, cmd, "--repo", REPO, "--target", TASK, "--lock-target", EPIC, stdin=json.dumps(new))
     assert r.returncode == 0, r.stderr
-    assert json.loads(_path(root).read_text()) == new
+    assert json.loads(_path(root, TASK).read_text()) == new
+
+
+@pytest.mark.parametrize("cmd", ["init", "write"])
+@pytest.mark.parametrize("named", [None, "opensrm-zzzz", TASK], ids=["missing", "another-lock", "itself"])
+def test_a_task_state_must_name_the_epics_lock(root: Path, cmd: str, named) -> None:
+    # The dispatch hook finds an epic's task states by lock_target, since a
+    # task's id need not derive from the epic's (opensrm-d7ky.6 correctness).
+    _lock(root, target=EPIC)
+    before = json.dumps(_state(TASK, lock_target=EPIC))
+    if cmd == "write":
+        _path(root, TASK).write_text(before)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK, "--lock-target", EPIC,
+             stdin=json.dumps(_state(TASK, events=2, lock_target=named)))
+    assert r.returncode == 2
+    assert (_path(root, TASK).read_text() == before) if cmd == "write" else not _path(root, TASK).exists()
+
+
+@pytest.mark.parametrize("named", [MINE, OTHER], ids=["itself", "another-bead"])
+def test_a_state_under_its_own_lock_names_no_lock_target(root: Path, named: str) -> None:
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE,
+             stdin=json.dumps(_state(MINE, lock_target=named)))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_the_same_lock_target_as_the_target_is_its_own_lock(root: Path) -> None:
+    # --lock-target B for target B is the bead's own lock: no lock_target key.
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, "--lock-target", MINE,
+             stdin=json.dumps(_state()))
+    assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize("cmd", ["init", "write"])
 def test_without_lock_target_the_epics_lock_refuses_the_task(root: Path, cmd: str) -> None:
     _lock(root, target=EPIC)
-    before = json.dumps(_state(TASK))
+    before = json.dumps(_state(TASK, lock_target=EPIC))
     if cmd == "write":
-        _path(root).write_text(before)
-    r = _run(root, cmd, "--repo", REPO, "--target", TASK, stdin=json.dumps(_state(TASK, events=2)))
+        _path(root, TASK).write_text(before)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK,
+             stdin=json.dumps(_state(TASK, events=2, lock_target=EPIC)))
     assert r.returncode == 2
-    assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
+    assert (_path(root, TASK).read_text() == before) if cmd == "write" else not _path(root, TASK).exists()
 
 
 def test_lock_target_still_checks_the_states_bead(root: Path) -> None:
     _lock(root, target=EPIC)
-    before = json.dumps(_state(OTHER))
-    _path(root).write_text(before)
+    # the task's file on disk names another bead
+    before = json.dumps(_state(OTHER, lock_target=EPIC))
+    _path(root, TASK).write_text(before)
     r = _run(root, "write", "--repo", REPO, "--target", TASK, "--lock-target", EPIC,
-             stdin=json.dumps(_state(TASK, events=2)))
+             stdin=json.dumps(_state(TASK, events=2, lock_target=EPIC)))
     assert r.returncode == 2
-    assert _path(root).read_text() == before
+    assert _path(root, TASK).read_text() == before
 
 
 def test_a_wrong_lock_target_refuses(root: Path) -> None:
     _lock(root, target=EPIC)
     r = _run(root, "init", "--repo", REPO, "--target", TASK, "--lock-target", "opensrm-zzzz",
-             stdin=json.dumps(_state(TASK)))
+             stdin=json.dumps(_state(TASK, lock_target="opensrm-zzzz")))
     assert r.returncode == 2
-    assert not _path(root).exists()
+    assert not _path(root, TASK).exists()
 
 
 def test_write_refuses_when_the_file_is_removed_while_it_is_checked(root: Path, monkeypatch) -> None:
@@ -317,7 +361,7 @@ def test_write_refuses_when_the_file_is_removed_while_it_is_checked(root: Path, 
     code = rs.main(["--root", str(root), "write", "--repo", REPO, "--target", MINE])
     assert code == 2
     assert not _path(root).exists()
-    assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [_lock_file(root).name]
 
 
 def test_init_that_fails_mid_write_leaves_no_file(root: Path, monkeypatch) -> None:
@@ -367,15 +411,73 @@ def test_a_repo_that_is_not_a_name_exits_1(root: Path, cmd: str, repo: str) -> N
     _lock(root)
     r = _run(root, cmd, "--repo", repo, "--target", MINE, stdin=json.dumps(_state()))
     assert r.returncode == 1
-    assert sorted(p.name for p in (root / ".claude").iterdir()) == [f"r5-supervisor-{REPO}.lock"]
+    assert sorted(p.name for p in (root / ".claude").iterdir()) == [_lock_file(root).name]
 
 
 @pytest.mark.parametrize("repo", ["../etc", "a/b", "", ".hidden"])
 def test_path_with_a_repo_that_is_not_a_name_exits_1(root: Path, repo: str) -> None:
     # path's output is where a caller writes; it must never point outside .claude/.
-    r = _run(root, "path", "--repo", repo)
+    r = _run(root, "path", "--repo", repo, "--target", MINE)
     assert r.returncode == 1
     assert r.stdout == ""
+
+
+@pytest.mark.parametrize("bead", ["../etc", "a/b", "", ".hidden", "opensrm--x"])
+def test_path_with_a_target_that_is_not_a_bead_id_exits_1(root: Path, bead: str) -> None:
+    # "--" would make a name that splits back into another repo and bead.
+    r = _run(root, "path", "--repo", REPO, "--target", bead)
+    assert r.returncode == 1
+    assert r.stdout == ""
+
+
+def test_a_repo_name_holding_the_separator_exits_1(root: Path) -> None:
+    r = _run(root, "path", "--repo", "nthlayer--x", "--target", MINE)
+    assert r.returncode == 1
+
+
+# ------------------------------------------------- two gates in one repo
+# opensrm-d7ky.6: the lock and the state are per gate, so two gates in one
+# repo run at once, each writing only its own file under its own lock.
+
+def test_two_gates_in_one_repo_each_write_their_own_state(root: Path) -> None:
+    _lock(root, target=MINE)
+    _lock(root, target=OTHER)
+    for bead in (MINE, OTHER):
+        r = _run(root, "init", "--repo", REPO, "--target", bead, stdin=json.dumps(_state(bead)))
+        assert r.returncode == 0, r.stderr
+    r = _run(root, "write", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state(MINE, events=2)))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(_path(root, MINE).read_text()) == _state(MINE, events=2)
+    assert json.loads(_path(root, OTHER).read_text()) == _state(OTHER)
+
+
+def test_one_gates_lock_does_not_cover_another_gate_in_the_repo(root: Path) -> None:
+    _lock(root, target=MINE)
+    for cmd in ("init", "write"):
+        if cmd == "write":
+            _path(root, OTHER).write_text(json.dumps(_state(OTHER)))
+        r = _run(root, cmd, "--repo", REPO, "--target", OTHER,
+                 stdin=json.dumps(_state(OTHER, events=2)))
+        assert r.returncode == 2, cmd
+    assert json.loads(_path(root, OTHER).read_text()) == _state(OTHER)
+
+
+def test_a_lock_file_naming_another_target_refuses(root: Path) -> None:
+    # the file is MINE's, its content another gate's: a lock is read, not trusted by name
+    _lock(root, target=OTHER, file_for=MINE)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_the_legacy_per_repo_lock_does_not_count(root: Path) -> None:
+    # r5-supervisor-<repo>.lock, before opensrm-d7ky.6, names no gate
+    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(json.dumps({
+        "supervisor": "r5-supervise", "target": MINE, "repo": REPO, "session_id": "s-1",
+        "acquired_at": "2026-12-17T12:07:52Z", "refreshed_at": "2026-12-17T12:07:52Z"}))
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, stdin=json.dumps(_state()))
+    assert r.returncode == 2
+    assert not _path(root).exists()
 
 
 @pytest.mark.parametrize("stdin", ["[]", "3", '"s"', "null"])
@@ -396,7 +498,7 @@ def test_a_new_state_that_is_not_an_object_is_unusable_not_a_crash(
 
 def test_no_root_exits_1(monkeypatch) -> None:
     monkeypatch.delenv("NTHLAYER_ECOSYSTEM_ROOT", raising=False)
-    assert rs.main(["path", "--repo", REPO]) == 1
+    assert rs.main(["path", "--repo", REPO, "--target", MINE]) == 1
 
 
 def test_the_script_runs_as_a_command(root: Path) -> None:
@@ -434,9 +536,10 @@ def test_write_replaces_the_file_in_one_rename(root: Path, monkeypatch) -> None:
 
 
 def test_path_prints_the_state_file_beside_the_lock(root: Path) -> None:
-    r = _run(root, "path", "--repo", REPO)
+    r = _run(root, "path", "--repo", REPO, "--target", MINE)
     assert r.returncode == 0
     assert Path(r.stdout.strip()) == _path(root)
+    assert _path(root).name == f"r5-active-{REPO}--{MINE}.json"
 
 
 # ------------------------------------------------------------------ hook

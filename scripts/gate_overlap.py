@@ -15,8 +15,8 @@ In flight, for the member's repository:
 - every gate folder ``<eco>/.gates/*/inputs.json`` whose gated repo is the
   member and which is on a branch (a ``<batch>-merge`` folder, detached, is
   the merge queue's, not a batch in flight);
-- the member's gate state ``<eco>/.claude/r5-active-<member>.json``, by its
-  ``diff_range`` head, unless that head is a folder's tip or the new
+- each of the member's gate states ``<eco>/.claude/r5-active-<member>--<bead>.json``
+  (one per gate, opensrm-d7ky.6), by its ``diff_range`` head, unless that head is a folder's tip or the new
   branch's, or an ancestor of one (the state's head lags its branch once fix
   commits land).
 
@@ -90,12 +90,15 @@ def in_flight(root: Path, member: str) -> list:
             continue  # a merge folder (build --at): the queue's, not a batch
         out.append((f"gate folder {inputs.parent.name}", branch,
                     str(root / GATES_DIR / inputs.parent.name / member)))
-    state = root / ".claude" / f"r5-active-{member}.json"
-    try:
-        data = json.loads(state.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    if isinstance(data, dict):
+    # one state per gate [opensrm-d7ky.6]; "--" ends the repo name, so
+    # nthlayer's glob never matches nthlayer-common's states
+    for state in sorted((root / ".claude").glob(f"r5-active-{member}--*.json")):
+        try:
+            data = json.loads(state.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
         span = (data.get("diff_range") or {}).get(member) or {}
         head = span.get("head") if isinstance(span, dict) else None
         if isinstance(head, str) and head:
