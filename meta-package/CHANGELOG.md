@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v3.0.0...meta-v4.0.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer now installs nthlayer-core 5.x, whose serve refuses a non-loopback bind without a tokens file or --insecure-no-auth; nthlayer-workers 6.x, whose gate fails closed; and nthlayer-generate 7.x, whose check commands exit nonzero when they checked nothing. Pin nthlayer<4 to keep the previous majors.
+
+### Features
+
+* meta installs core 5, workers 6, generate 7 · opensrm-1yk3 ([675b8b1](https://github.com/rsionnach/nthlayer/commit/675b8b11faf471e594d480878ddc221e4394bc34))
+
+
+### Documentation
+
+* advisory fold-in for the meta ranges · opensrm-1yk3 ([7e44040](https://github.com/rsionnach/nthlayer/commit/7e440409dd3cba061d7c0c1e90b0e3939011efc9))
+
 ## [3.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v2.0.0...meta-v3.0.0) (2026-12-21)
 
 
