@@ -448,3 +448,98 @@ def test_pass_done_needs_tests_after_the_last_commit(gate, tmp_path, capsys):
     assert run(root, "pass-done", "--pass", "correctness") == 2
     assert run(root, "tests") == 0
     assert run(root, "pass-done", "--pass", "correctness") == 0
+
+
+def verdict_gate(root: Path, repo: Path, tmp_path: Path, capsys) -> None:
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=1")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+@pytest.mark.parametrize("args", [
+    ("commit", "--checkout", "{repo}"), ("tests",), ("pass-start", "--pass", "correctness"),
+    ("dispatched", "--pass", "clarity", "--brief", "{brief}"),
+    ("unavailable", "--pass", "clarity", "--reason", "stall"),
+    ("advisory", "--pass", "clarity", "--verdict", "PASS"),
+    ("verdict", "--checkout", "{repo}"),
+])
+def test_nothing_but_close_follows_the_verdict(gate, tmp_path, capsys, args):
+    """r5_record refuses any round after the verdict, so a fold-in commit
+    logged after it would leave a trail no record builds from (round_after_verdict)."""
+    root, repo = gate
+    verdict_gate(root, repo, tmp_path, capsys)
+    commit(repo, "a.py", "x = 9\n", f"fold-in · {BEAD}")
+    write_report(root, capsys, "clarity", [])
+    n = len(state_of(root)["audit_trail"])
+    argv = [a.format(repo=repo, brief=brief(tmp_path)) for a in args]
+    assert run(root, *argv) == 2
+    assert len(state_of(root)["audit_trail"]) == n
+    assert run(root, "close", "--reason", "clean") == 0
+    st = state_of(root)
+    assert r5_record.validate(r5_record.build(st))["valid"]
+
+
+def test_close_runs_once(gate, tmp_path, capsys):
+    root, repo = gate
+    verdict_gate(root, repo, tmp_path, capsys)
+    assert run(root, "close", "--reason", "clean") == 0
+    assert run(root, "close", "--reason", "again") == 2
+
+
+def test_close_refuses_a_trail_whose_record_would_not_build(gate, tmp_path, capsys):
+    """A round written after the verdict by hand: close trial-builds and refuses."""
+    root, repo = gate
+    verdict_gate(root, repo, tmp_path, capsys)
+    path = root / ".claude" / f"r5-active-{REPO}.json"
+    st = json.loads(path.read_text())
+    st["audit_trail"].append({"ts": "2026-12-22T11:00:00Z", "event": "commit_made",
+                              "sha": "d" * 40, "repo": REPO})
+    path.write_text(json.dumps(st))
+    assert run(root, "close", "--reason", "clean") == 2
+    assert state_of(root)["status"] == "in_progress"
+
+
+def test_each_retry_of_one_review_gets_its_own_report(gate, capsys):
+    """A second UNAVAILABLE for one review does not overwrite the first
+    retry's report, and says the pass is not clean."""
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    names = []
+    for _ in range(3):
+        path = write_report(root, capsys, "correctness", [])
+        path.write_text("no findings line\n")
+        names.append(path.name)
+        capsys.readouterr()
+        assert run(root, "findings", "--pass", "correctness") == 2
+    assert names == ["correctness-1.md", "correctness-1-retry.md", "correctness-1-retry-2.md"]
+    assert "NOT clean" in capsys.readouterr().err
+
+
+def test_pass_done_without_pass_started_is_refused(gate, tmp_path, capsys):
+    """A state whose current_pass was set by hand, with no pass_started."""
+    root, _ = gate
+    path = root / ".claude" / f"r5-active-{REPO}.json"
+    st = json.loads(path.read_text())
+    st["current_pass"] = "correctness"
+    path.write_text(json.dumps(st))
+    write_report(root, capsys, "correctness", [])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 2
+
+
+def test_a_report_that_is_not_utf8_is_unavailable(gate, capsys):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    path = write_report(root, capsys, "correctness", [])
+    path.write_bytes(b"\xff\xfe bad\nR5-FINDINGS: []\n")
+    assert run(root, "findings", "--pass", "correctness") == 2
+    assert state_of(root)["audit_trail"][-1]["event"] == "reviewer_unavailable"
+
+
+def test_a_brief_that_is_not_utf8_is_refused(gate, tmp_path):
+    root, _ = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"\xff\xfe")
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", str(bad)) == 2

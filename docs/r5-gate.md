@@ -462,7 +462,9 @@ that is the provenance pass's kill check.
   recorded for that pass. `pass-done` refuses while the open set holds a
   CRITICAL or IMPORTANT. `verdict` refuses a dirty checkout, and writes
   `verdict_recorded` only after the record it would complete builds,
-  validates and checks against that tree. A gate run used to hand-write the
+  validates and checks against that tree. After it only `close` runs (it
+  trial-builds the record too): any other transition is refused, because the
+  record refuses a round after the verdict. A gate run used to hand-write the
   state with jq about fifteen times, and every lesson about a clobbered
   state, a wrong target or a missing field came from that. Pre-flight and
   round 0 (`init`, `round0_completed`) are still written as before.

@@ -38,10 +38,15 @@ from the trail, never from the caller.
                                   verdict_recorded CLEAN for DIR's HEAD and tree, written
                                   only after the record it completes builds, validates and
                                   checks against that tree
-    close       --reason TEXT     bead_closed, status completed
+    close       --reason TEXT     bead_closed, status completed, written only after the
+                                  record it completes builds and validates
+
+Once a verdict is recorded only ``close`` and ``report-path`` run: r5_record
+refuses any round after the verdict, so a fold-in after it is a re-gate.
 
 Reports live in ``<eco>/.claude/r5-reports/<target>/<pass>-<n>.md`` (``-retry``
-after an UNAVAILABLE review). The reviewer writes its own report there: the
+after an UNAVAILABLE review, ``-retry-<k>`` after the k-th; a second
+UNAVAILABLE for one review means the pass is not clean). The reviewer writes its own report there: the
 brief names the path ``report-path`` prints. Each parse is saved beside the
 report as ``.json`` and ``.open.json``.
 
@@ -126,9 +131,14 @@ class Gate:
 
     def report_path(self, pass_name: str) -> Path:
         n = self.iteration(pass_name)
-        retry = any(e.get("iteration", 1) == n for e in self.events("reviewer_unavailable",
-                                                                     pass_name))
-        return self.reports() / f"{pass_name}-{n}{'-retry' if retry else ''}.md"
+        misses = self.unavailable(pass_name, n)
+        suffix = "" if not misses else "-retry" if misses == 1 else f"-retry-{misses}"
+        return self.reports() / f"{pass_name}-{n}{suffix}.md"
+
+    def unavailable(self, pass_name: str, n: int) -> int:
+        """How many reviews of iteration ``n`` of this pass were UNAVAILABLE."""
+        return sum(1 for e in self.events("reviewer_unavailable", pass_name)
+                   if e.get("iteration", 1) == n)
 
     def prior_open(self, pass_name: str) -> list:
         seen = self.events("findings_received", pass_name)
@@ -155,6 +165,8 @@ def _require_pass(g: Gate, pass_name: str, advisory: bool = False) -> None:
 def _parse(g: Gate, pass_name: str, path: Path, prior: list) -> dict:
     try:
         text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise r5_findings.ReportError(f"the report is not UTF-8: {exc}") from None
     except OSError as exc:
         raise Refused(f"no report at {path}: {exc}") from None
     floor = g.state.get("verification_floor") or r5_findings.DEFAULT_FLOOR
@@ -186,7 +198,7 @@ def cmd_dispatched(g: Gate, a) -> str:
                       f"({g.state.get('current_pass')!r}): pass-start it first")
     try:
         chars = len(Path(a.brief).read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise Refused(f"cannot read the brief {a.brief}: {exc}") from None
     n = g.iteration(a.pass_name)
     event = {"event": "reviewer_dispatched", "pass": a.pass_name, "brief_chars": chars}
@@ -211,6 +223,9 @@ def cmd_findings(g: Gate, a) -> str:
     except r5_findings.ReportError as exc:
         g.save({"event": "reviewer_unavailable", "pass": a.pass_name, "iteration": n,
                 "reason": str(exc), "tokens_total": a.tokens})
+        if g.unavailable(a.pass_name, n) > 1:
+            raise Refused(f"{a.pass_name} review {n} is UNAVAILABLE again: {exc}; the pass "
+                          "is NOT clean: stop and surface it") from None
         raise Refused(f"{a.pass_name} review {n} is UNAVAILABLE: {exc}; re-dispatch it "
                       f"once, its report to {g.report_path(a.pass_name)}") from None
     keys = ("counts", "findings", "open_set", "unproven", "closures", "closure_rejected",
@@ -283,8 +298,11 @@ def cmd_pass_done(g: Gate, a) -> str:
                 if f["severity"] in r5_findings.BLOCKING]
     if blocking:
         raise Refused(f"{a.pass_name}'s open set still blocks: {', '.join(blocking)}")
-    started = max(i for i, e in enumerate(g.trail)
-                  if e.get("event") == "pass_started" and e.get("pass") == a.pass_name)
+    started = max((i for i, e in enumerate(g.trail)
+                   if e.get("event") == "pass_started" and e.get("pass") == a.pass_name),
+                  default=None)
+    if started is None:
+        raise Refused(f"no pass_started for {a.pass_name!r} in the trail")
     since = g.trail[started:]
     shas = [e["sha"] for e in since if e.get("event") == "commit_made"]
     if shas:
@@ -374,6 +392,16 @@ def cmd_verdict(g: Gate, a) -> str:
 def cmd_close(g: Gate, a) -> str:
     if not g.events("verdict_recorded"):
         raise Refused("no verdict recorded")
+    if g.events("bead_closed"):
+        raise Refused("the bead is already closed")
+    event = {"event": "bead_closed", "reason": a.reason}
+    trial = dict(g.state, status="completed", audit_trail=g.trail + [dict({"ts": now()}, **event)])
+    try:
+        report = r5_record.validate(r5_record.build(trial))
+    except r5_record.BuildRefused as exc:
+        raise Refused(f"the record would not build: {exc}") from None
+    if not report["valid"]:
+        raise Refused("the record would not validate: " + "; ".join(report["errors"]))
     g.save({"event": "bead_closed", "reason": a.reason}, status="completed")
     return "bead_closed; status completed (archive next)"
 
@@ -384,6 +412,10 @@ COMMANDS = {
     "tests": cmd_tests, "commit": cmd_commit, "pass-done": cmd_pass_done,
     "advisory": cmd_advisory, "verdict": cmd_verdict, "close": cmd_close,
 }
+
+
+# The only commands a recorded verdict lets run: r5_record refuses any round after it.
+AFTER_VERDICT_OK = ("report-path", "close")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -425,7 +457,11 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list) -> int:
     a = parser().parse_args(argv)
     try:
-        print(COMMANDS[a.cmd](Gate(a.root, a.repo, a.target), a))
+        g = Gate(a.root, a.repo, a.target)
+        if a.cmd not in AFTER_VERDICT_OK and g.events("verdict_recorded"):
+            raise Refused(f"{a.cmd}: the verdict is recorded, and nothing but close may "
+                          "follow it; a change after it needs the bead gated again")
+        print(COMMANDS[a.cmd](g, a))
         return 0
     except (Refused, r5_state.Refused) as exc:
         print(f"r5_gate: refused: {exc}", file=sys.stderr)

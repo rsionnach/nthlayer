@@ -376,7 +376,8 @@ examples, generator-specific scripts.
     and the trail, never typed. The reviewer writes its report to the path
     `report-path` prints; `pass-done` refuses a blocking open set; `verdict`
     refuses a dirty checkout and trial-builds, validates and checks the
-    record before logging. Exit 2 refused (an UNAVAILABLE review included),
+    record before logging; after the verdict only `close` runs, and it
+    trial-builds the record too. Exit 2 refused (an UNAVAILABLE review included),
     1 could not run. Standard library and git only. The workspace shim is
     `.claude/bin/r5-gate.sh`. Tests: `test/test_r5_gate.py`, a whole
     synthetic gate over a real git repo, on the runner's Python and on 3.9.
