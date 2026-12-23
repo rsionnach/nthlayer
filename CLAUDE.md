@@ -170,13 +170,19 @@ examples, generator-specific scripts.
     `--workspace <dir>` checks the members in another directory than the
     current one: a gate folder, where each path source resolves to the
     pinned sibling, which `SIBLING<FLOOR` holds to the declared floor
-    (opensrm-d7ky.2).
-    Public surface, all 21 module-level functions:
+    (opensrm-d7ky.2). It also checks each skill the front door ships
+    (`skills/<name>/`) against the ecosystem root's `.claude/skills/<name>`:
+    a symlink to the front door's copy, or an identical copy, is current;
+    absent is `SKILL-MISSING`, different `SKILL-DRIFT` (opensrm-pcb2.2). The
+    reference is `$NTHLAYER_FRONT_DOOR` when set, else `<root>/nthlayer`;
+    `--skills-root` names the root (default: the current directory, which the
+    shim makes the root), and a directory with no `.claude/` is skipped.
+    Public surface, all 22 module-level functions:
     - entry point — `main`
     - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)
     - discovery / reporting — `discover_repos`, `check_repo`,
       `check_currency`, `duplicate_name_findings`,
-      `duplicate_script_findings`
+      `duplicate_script_findings`, `skill_findings`
     - repository identity — `repo_identity`, `recorded_common_dir`,
       `unidentified`, `is_main_checkout`
     - manifest and lock reading — `path_sources`, `locked_versions`,
@@ -198,9 +204,16 @@ examples, generator-specific scripts.
     findings says what is true of each class present, opensrm-ttcr):
     - range, aborts a gate — `STALE`, `LOCK<FLOOR`, `SIBLING<FLOOR`, `SIBLING>CEILING`,
       `NO-CEILING`, `DUPLICATE-NAME`, `DUPLICATE-SCRIPT`,
-      `SIBLING-MISSING`, `PARSE-ERROR`
+      `SIBLING-MISSING`, `PARSE-ERROR`, `SKILL-MISSING`, `SKILL-DRIFT`
     - currency, logged only (`--fetch`) — `BEHIND`, `FETCH-FAILED`,
       `NO-UPSTREAM`
+  - `install-skills.sh` — links each skill under `skills/` into the
+    ecosystem root's `.claude/skills/` (opensrm-pcb2.1): absent is linked, a
+    current link is left, another or broken link is replaced, a real
+    directory or file is refused (exit 1) and kept. The link targets the
+    front door's main checkout (`<root>/nthlayer`, `--front-door` to
+    override), so pulling main updates the procedure. Tests:
+    `test/test_install_skills.sh`, run by `ci.yml`.
   - `r5_baseline.py` — the baseline of the sequential R5 gate from the
     archived `.claude/r5-state-*-completed.json` records (R5 Gate v2
     Phase A, opensrm-6kqs.1): per bead and lens, reviews, findings by
@@ -433,6 +446,11 @@ examples, generator-specific scripts.
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
     than one major [opensrm-jz03].
+- `skills/` — the procedure skills every session in the workspace runs,
+  versioned and reviewed here because the ecosystem root, where Claude Code
+  loads them, is in no repo (opensrm-pcb2). `skills/lane/SKILL.md` is
+  `/lane <repo>`: a lane's kickoff, work, gate, merge, release cadence and
+  loop. Installed by `scripts/install-skills.sh`; eco-doctor reports drift.
 - `eval/` — the respond eval (opensrm-pf17): incident cases from public
   postmortems (`cases/`, two synthetic `sample-*` cases that never count),
   `harness.py` (one case once through real core and workers in one
@@ -451,6 +469,7 @@ examples, generator-specific scripts.
     (opensrm-0buj); `ruff check` over the same three directories
     (opensrm-u5dw.1) and `eval/` (opensrm-pf17.2); the `test_eco_doctor.sh` regression suite
     (opensrm-8hn3); `test/test_eco_doctor_classes.py` (opensrm-ttcr);
+    `test/test_install_skills.sh` (opensrm-pcb2.1);
     `test/test_r5_baseline.py` (opensrm-6kqs.1);
     `test/test_r5_corpus.py` (opensrm-6kqs.2);
     `test/test_r5_findings.py` (opensrm-6kqs.3);

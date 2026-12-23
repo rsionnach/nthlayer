@@ -1,0 +1,164 @@
+---
+name: lane
+description: The procedure one lane session follows to work one NthLayer member repo's beads in batches, from kickoff through gate, merge and release, then on to the next batch. Activate when the user invokes /lane <repo>, asks to "run the <repo> lane", "take the next batch", or starts a session meant to work a member repo's ready beads.
+---
+
+# /lane <repo>: one member repo's beads, batch by batch
+
+`<repo>` is a member directory (`nthlayer-common`, `nthlayer-core`, `nthlayer`, ...).
+This skill is the lane procedure; the root CLAUDE.md holds the hard rules it
+follows. It is versioned in the front door (`nthlayer/skills/lane/`) and linked
+into the ecosystem root by `nthlayer/scripts/install-skills.sh`; eco-doctor
+reports a copy that has drifted (`SKILL-DRIFT`), and a gate refuses on it. To
+change the procedure, change it there, through a gated PR [opensrm-pcb2].
+
+`<ROOT>` is the ecosystem root. Start the session there (`cd <ROOT> && claude`):
+the hooks, supervisor skills and memory load only from it. Run `bd` from
+`<ROOT>/opensrm`.
+
+## 0. Is this lane free?
+
+One session per repo. Before anything else:
+
+```bash
+cd <ROOT>/opensrm && bd list --status in_progress --label repo:<repo> --json
+ls <ROOT>/.claude/r5-active-<repo>.json <ROOT>/.claude/r5-supervisor-<repo>.lock 2>/dev/null
+```
+
+An in-progress batch you did not claim in this session is another lane's, or
+an earlier session's. Resume it only if the user says this session is that
+lane; otherwise stop and say whose it looks like. Never edit or remove another
+gate's state or lock: the hooks refuse it, and the owner removes it by hand.
+
+## 1. Start checks, every session and before every batch
+
+1. **Workspace drift.** `bash <ROOT>/.claude/bin/eco-doctor.sh --fetch <repo> nthlayer-common`.
+   Classify each line by its prefix, never by the exit code (it is 1 for any
+   finding):
+   - **Range** (`STALE` `LOCK<FLOOR` `SIBLING<FLOOR` `SIBLING>CEILING`
+     `NO-CEILING` `DUPLICATE-NAME` `DUPLICATE-SCRIPT` `SIBLING-MISSING`
+     `PARSE-ERROR` `SKILL-MISSING` `SKILL-DRIFT`): stop before building
+     anything; the gate would refuse later anyway. `SKILL-*`: pull the front
+     door's main checkout (between gates, section 7), then run
+     `nthlayer/scripts/install-skills.sh`. A range finding in `<repo>`'s own
+     floor or lock is a bead for this lane.
+   - **Currency** (`BEHIND` `FETCH-FAILED` `NO-UPSTREAM`): note it and go on.
+2. **What changed since this procedure was written.** Read every decision
+   merged after this skill's last commit:
+   ```bash
+   since="$(git -C <ROOT>/nthlayer log -1 --format=%cI -- skills/lane)"
+   git -C <ROOT>/nthlayer log --since="$since" --format='%h %s' -- docs/superpowers/decisions docs/r5-gate.md
+   ```
+   Where one contradicts this skill, follow the decision, and file a
+   `repo:nthlayer` bead to bring the skill in line (if none is open for it).
+3. **Release work owed** (section 6) comes before a new batch.
+
+## 2. Kickoff: form the batch
+
+A lane works in batches [opensrm-thm6]. From the ready beads labelled
+`repo:<repo>` (never `repo:cross`: those run in the nthlayer-common lane, the
+shared repo gated and released first), pick the highest-priority theme and every
+ready bead sharing it, under the soft cap: 5 members, ~400 changed lines with
+goldens and lockfiles excluded. Over it is a note, not a refusal. A single bead
+is right only when nothing ready shares its theme, or it is urgent.
+
+```bash
+cd <ROOT>/opensrm && bd ready --label repo:<repo> --json
+bd create "<theme> (<repo>)" -t epic -l repo:<repo> --json      # the batch bead
+bd update <member> --parent <batch> --claim                     # each member
+bd update <batch> --claim
+cd <ROOT> && git -C <repo> fetch && .claude/bin/eco-worktree.sh <repo> <batch-slug>
+git -C <ROOT>/<repo>-<batch-slug> merge --ff-only <remote>/main  # if the cut is behind
+.claude/bin/gate-overlap.sh --repo <repo> --branch <batch-slug>  # advisory
+```
+
+The overlap check lists files the branch shares with other branches in flight:
+re-form the batch to avoid one if you can; the merge queue (section 5) is the
+guarantee. Never `claude --worktree` or agent `isolation: worktree` on a Python
+member: siblings must be siblings. Gate folders (`/r5-supervise --folder`) are
+opt-in until per-gate locks land (opensrm-d7ky.6; opensrm-uyqr updates this
+section then).
+
+## 3. Work
+
+- Plan first (`rule-of-five-planning`), planning files in the scratchpad, not
+  the repo. Test-first. Derive negative fixtures from what the parser or spec
+  requires, never from what the code accepts.
+- Every commit subject names a member or the batch as a whole word, under 72
+  characters (GitHub cuts longer subjects, and the bead id with them).
+  `feat:`/`fix:` where a release should follow; front-door `scripts/` and
+  `test/` take `chore`/`test`/`ci`.
+- `git status` before each commit; no secrets, scratch paths or private gate
+  notes in the repo.
+- A decision you take ("Decide, don't block") goes in the member bead
+  (`--append-notes`) and the PR body; a substantial one in a decision doc under
+  `nthlayer/docs/superpowers/decisions/`.
+- Before the gate: the repo's full CI suites on every Python its CI runs, in the
+  layout CI checks out; `python3 <ROOT>/nthlayer/scripts/r5_provenance_checks.py
+  check --repo <worktree> --base <merge-base> --head HEAD --pytest "<the repo's
+  pytest>"` clean; push the branch.
+
+## 4. Gate
+
+`/r5-supervise --batch <batch>`. Never merge before it. If the repo's lock or
+state file is held: wait (a background watcher, not a sleep loop), and if it
+looks abandoned, report it to the user with the evidence (last audit event,
+lock age) instead of touching it. A gate that escalates (a design question it
+cannot record as a decision, an unrunnable kill check, a non-converging pass)
+stops the lane: report and wait.
+
+## 5. PR and merge
+
+- One PR from the branch. Title: plain words summarising the batch, not a
+  conventional-commit prefix. Body: the members, the decisions taken, any
+  dropped member with its reason, ending with the attribution line.
+- The lane merges its own PR without asking when all three hold: the gate is
+  CLEAN, every required check is green, and the PR head is the verdict's head:
+  `gh pr merge <n> -R rsionnach/<repo> --merge --match-head-commit <sha>`, never
+  `--auto`. A hook refusal, a red or pending check, or a moved head means
+  re-gate or ask; never override.
+- `main` moved since the gate (the PR is behind): the merge queue, exactly as
+  `nthlayer/docs/r5-gate.md` "Merging after main moved" says (merge lock,
+  merge `main` in, round 0 in a `<batch>-merge` folder, `r5-merge-queue.sh
+  verify`, merge bound to the updated head, teardown, release the lock).
+  A stale merge ref on GitHub: close and reopen the PR.
+
+## 6. Release, by repo [opensrm-nzs2, 2026-12-22]
+
+release-please keeps one open release PR per repo, collecting merged changes.
+Merge release PRs on green CI, bound to their head (`--match-head-commit`), on
+this cadence:
+
+| Repo | Release PR merges |
+|---|---|
+| `nthlayer-common` | **On demand**: when a consumer bead waits on the change; otherwise at most once a day. |
+| every other member | On green, after the lane's merge. |
+
+A consumer **bumps its nthlayer-common floor only when it needs newer
+common**: a cross-repo bead using new API, or a canary break that a common fix
+solved. Never merely because common released. Confirm the release is on PyPI
+first (`docs/release-runbook.md`), then bump floor, lock and `EXPECTED_MAJORS`
+where a major moved, in a gated batch. Consumer CI tests common at the tag
+`v<floor>`; the common-main canary is advisory and a red canary is a bead or a
+floor-bump PR, not a red `main`.
+
+## 7. Loop
+
+1. Pull `<repo>`'s main checkout, and the front door's if the batch was there,
+   only between gates: the pull guard refuses while another session's live
+   gate reads it. Wait; never remove another session's lock.
+2. If the batch changed `skills/`, re-run `nthlayer/scripts/install-skills.sh`.
+3. Record the batch in `<ROOT>/plans/thm6-pilot/checkpoints.md` while the
+   grouped-gate pilot is open.
+4. Remove the batch worktree once merged (check `git status --short` and any
+   untracked `.claude/` inside it first).
+5. Back to section 1 for the next batch. Stop and report when no ready
+   `repo:<repo>` bead is left, or a gate escalates.
+
+## Stop and ask, only for
+
+Destructive or outward actions: force-pushing or rewriting `main`; deleting
+tags, releases, or other people's branches or data (another gate's state
+included); changing access, secrets or security settings; spending money
+(paid eval runs are Rob's, on his key); anything prohibited outright. Every
+other decision is taken, recorded, and the lane goes on.

@@ -81,6 +81,11 @@ jobs:
       - name: eco-doctor regression test
         run: bash test/test_eco_doctor.sh
 
+      # install-skills.sh links the front door's skills/ into an ecosystem root
+      # (opensrm-pcb2.1). Throwaway roots in a temp dir; no network.
+      - name: install-skills regression test
+        run: bash test/test_install_skills.sh
+
       # eco-doctor's finding classes and summary footer (opensrm-ttcr). No 3.9
       # leg: eco_doctor.py reads TOML with tomllib, so it needs 3.11.
       - name: eco-doctor class tests
