@@ -44,10 +44,12 @@ gate's state or lock: the hooks refuse it, and the owner removes it by hand.
      floor or lock is a bead for this lane.
    - **Currency** (`BEHIND` `FETCH-FAILED` `NO-UPSTREAM`): note it and go on.
 2. **What changed since this procedure was written.** Read every decision
-   merged after this skill's last commit:
+   merged after this skill's last commit. Select by ancestry, never by date:
+   a branch merged late keeps its commits' earlier dates, and `--since` would
+   miss its decision.
    ```bash
-   since="$(git -C <ROOT>/nthlayer log -1 --format=%cI -- skills/lane)"
-   git -C <ROOT>/nthlayer log --since="$since" --format='%h %s' -- docs/superpowers/decisions docs/r5-gate.md
+   skill="$(git -C <ROOT>/nthlayer log -1 --format=%H -- skills/lane)"
+   git -C <ROOT>/nthlayer log "$skill"..HEAD --format='%h %s' -- docs/superpowers/decisions docs/r5-gate.md
    ```
    Where one contradicts this skill, follow the decision, and file a
    `repo:nthlayer` bead to bring the skill in line (if none is open for it).

@@ -91,6 +91,23 @@ else
 fi
 rm "$link"
 
+echo "=== Test: a link that cannot be made is a failure, not success ==="
+chmod 555 "$R/.claude/skills"
+rc=0; out="$(run --root "$R")" || rc=$?
+chmod 755 "$R/.claude/skills"
+if (( rc == 1 )) && grep -q "^failed     lane: could not link" <<<"$out" && ! grep -q "^installed" <<<"$out"; then
+    pass "an unwritable skills dir fails (exit 1), never reports installed"
+else
+    fail "expected exit 1 and a failed line, got exit $rc: $out"
+fi
+FR="$WORK/file-root"; mkdir -p "$FR/.claude" && printf 'a file\n' > "$FR/.claude/skills"
+rc=0; out="$(run --root "$FR" --front-door "$R/nthlayer")" || rc=$?
+if (( rc == 2 )) && grep -q "cannot create" <<<"$out"; then
+    pass "a .claude/skills that is a file is exit 2"
+else
+    fail "expected exit 2 when .claude/skills is a file, got $rc: $out"
+fi
+
 echo "=== Test: usage errors ==="
 mkdir -p "$WORK/bare"
 rc=0; out="$(run --root "$WORK/bare")" || rc=$?

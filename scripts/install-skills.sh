@@ -27,7 +27,8 @@
 # refused and left as it is (it may be someone's unreviewed edit: move it aside
 # and re-run).
 #
-# Exit codes: 0 every skill installed · 1 one or more refused · 2 usage error.
+# Exit codes: 0 every skill installed · 1 one or more refused or failed to
+# link · 2 usage error, or .claude/skills cannot be created.
 
 set -uo pipefail
 
@@ -58,7 +59,7 @@ if [[ ! -d "$FRONT_DOOR/skills" ]]; then
 fi
 FRONT_DOOR="$(cd "$FRONT_DOOR" && pwd)"
 
-mkdir -p "$ROOT/.claude/skills"
+mkdir -p "$ROOT/.claude/skills" || { echo "install-skills: cannot create $ROOT/.claude/skills" >&2; exit 2; }
 refused=0
 shopt -s nullglob
 for source in "$FRONT_DOOR"/skills/*/; do
@@ -72,15 +73,20 @@ for source in "$FRONT_DOOR"/skills/*/; do
             echo "current    $name"
             continue
         fi
-        rm "$target"
-        ln -s "$source" "$target"
+        if ! { rm "$target" && ln -s "$source" "$target"; }; then
+            echo "failed     $name: could not relink $target (was -> $current)" >&2
+            refused=1
+            continue
+        fi
         echo "relinked   $name (was -> $current)"
     elif [[ -e "$target" ]]; then
         echo "refused    $name: $target is not a link; move it aside and re-run" >&2
         refused=1
-    else
-        ln -s "$source" "$target"
+    elif ln -s "$source" "$target"; then
         echo "installed  $name"
+    else
+        echo "failed     $name: could not link $target" >&2
+        refused=1
     fi
 done
 
