@@ -205,6 +205,15 @@ jobs:
       - name: merge-queue tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_queue.py
 
+      # r5_gate's tests (opensrm-d7ky.5): the gate bookkeeping CLI, a whole
+      # synthetic gate through the real r5_state, finding parser and round
+      # record, over a real git repo in tmp_path. Standard library plus
+      # pytest; on 3.9 too.
+      - name: r5-gate tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_gate.py
+      - name: r5-gate tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_gate.py
+
       # gate_overlap's tests (opensrm-d7ky.9): the advisory kickoff overlap
       # check, over real git branches and worktrees in tmp_path; no network.
       - name: gate-overlap tests

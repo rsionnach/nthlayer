@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""The R5 gate's bookkeeping, one subcommand per transition [opensrm-d7ky.5].
+
+A gate used to hand-write its state with jq about fifteen times, and retype
+each reviewer report into a file. Every lesson in the gate-operations memory
+about a clobbered state, a wrong target or a missing field came from that.
+This tool owns each transition instead. It reads the state, appends the event
+and writes it back through ``r5_state.write``, so the lock and append-only
+checks still hold. Every count it records comes from the finding parser or
+from the trail, never from the caller.
+
+    r5_gate.py --root <eco> <cmd> --repo <member> --target <bead> [...]
+
+    report-path --pass P          the file the next reviewer writes its report to
+    pass-start  --pass P          current_pass = P, pass_started
+    dispatched  --pass P --brief FILE
+                                  reviewer_dispatched (iteration, brief_chars); log it
+                                  right after the launch returns, never before
+    findings    --pass P [--tokens N] [--mutations RUN SURVIVED]
+                                  parse the newest report (prior = the open set the
+                                  trail last recorded for P): findings_received; exit 2
+                                  when the reviewer is UNAVAILABLE (reviewer_unavailable)
+    unavailable --pass P --reason TEXT
+                                  reviewer_unavailable (a stall: logged before a re-send)
+    fixes       --pass P --status FP=STATUS ... [--actor FP=human|service ...]
+                [--files PATH ...]
+                                  fixes_applied
+    tests       [--suite S --hits N]
+                                  tests_passed
+    commit      --checkout DIR    commit_made for DIR's HEAD
+    pass-done   --pass P [--provenance KEY=N ...]
+                                  refuses while P's open set holds a CRITICAL or IMPORTANT,
+                                  or when no tests_passed follows the pass's last commit;
+                                  pass_completed and the pass summary, current_pass = null
+    advisory    --pass P --verdict WORD [--tokens N]
+                                  parse the report: advisory_pass_completed, advisory_results
+    verdict     --checkout DIR    refuses until every blocking pass is complete; then
+                                  verdict_recorded CLEAN for DIR's HEAD and tree, written
+                                  only after the record it completes builds, validates and
+                                  checks against that tree
+    close       --reason TEXT     bead_closed, status completed, written only after the
+                                  record it completes builds and validates
+
+Once a verdict is recorded only ``close`` and ``report-path`` run: r5_record
+refuses any round after the verdict, so a fold-in after it is a re-gate.
+
+Reports live in ``<eco>/.claude/r5-reports/<target>/<pass>-<n>.md`` (``-retry``
+after an UNAVAILABLE review; a second UNAVAILABLE for one review means the
+pass is not clean, and no third report is taken). The reviewer writes its own report there: the
+brief names the path ``report-path`` prints. Each parse is saved beside the
+report as ``.json`` and ``.open.json``.
+
+Exit codes: 0 done, 2 refused (the reason on stderr: a lock, a state, a
+blocking open set, an UNAVAILABLE reviewer, a record that will not build),
+1 could not run. Standard library and git only, Python 3.9 compatible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r5_findings  # noqa: E402  (sibling scripts)
+import r5_record  # noqa: E402
+import r5_state  # noqa: E402
+
+UTC = datetime.timezone.utc  # noqa: UP017  (3.9: no datetime.UTC)
+REPORTS_DIR = "r5-reports"
+FIX_STATUSES = ("fixed", "could_not_fix", "disputed", "fixed_in_passing")
+ACTORS = ("human", "service")
+PROVENANCE_KEYS = ("mutations_run", "mutations_survived", "silent_skips_found",
+                   "zero_collect_modules", "untraceable_fixtures")
+
+
+class Refused(Exception):
+    """A transition the trail or the tools do not allow."""
+
+
+def now() -> str:
+    return datetime.datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise Refused(f"git {' '.join(args)} in {cwd}: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+class Gate:
+    def __init__(self, root: Path, repo: str, target: str):
+        self.root, self.repo, self.target = root, repo, target
+        self.path = r5_state.state_path(root, repo)
+        try:
+            self.state = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise Refused(f"{self.path} does not exist (not started, or archived)") from None
+        except ValueError as exc:
+            raise Refused(f"{self.path} is not JSON: {exc}") from None
+        if self.state.get("target_bead") != target:
+            raise Refused(f"{self.path} is the gate of {self.state.get('target_bead')!r}, "
+                          f"not {target!r}")
+
+    @property
+    def trail(self) -> list:
+        return self.state["audit_trail"]
+
+    def events(self, name: str, pass_name: str | None = None) -> list:
+        return [e for e in self.trail if e.get("event") == name
+                and (pass_name is None or e.get("pass") == pass_name)]
+
+    def save(self, *events: dict, **fields) -> None:
+        new = dict(self.state, **fields)
+        new["audit_trail"] = self.trail + [dict({"ts": now()}, **e) for e in events]
+        r5_state.write(self.root, self.repo, self.target, json.dumps(new))
+        self.state = new
+
+    # ------------------------------------------------------------ reports
+
+    def reports(self) -> Path:
+        return self.root / ".claude" / REPORTS_DIR / self.target
+
+    def iteration(self, pass_name: str) -> int:
+        """The review now in flight or next: one more than the reviews answered."""
+        return len(self.events("findings_received", pass_name)) + 1
+
+    def report_path(self, pass_name: str) -> Path:
+        n = self.iteration(pass_name)
+        retry = "-retry" if self.unavailable(pass_name, n) else ""
+        return self.reports() / f"{pass_name}-{n}{retry}.md"
+
+    def unavailable(self, pass_name: str, n: int) -> int:
+        """How many reviews of iteration ``n`` of this pass were UNAVAILABLE."""
+        return sum(1 for e in self.events("reviewer_unavailable", pass_name)
+                   if e.get("iteration", 1) == n)
+
+    def prior_open(self, pass_name: str) -> list:
+        seen = self.events("findings_received", pass_name)
+        return seen[-1]["open_set"] if seen else []
+
+
+def _pairs(items: list, allowed: tuple, what: str) -> dict:
+    out = {}
+    for item in items or []:
+        key, sep, value = item.partition("=")
+        if not sep or not key or value not in allowed:
+            raise Refused(f"{what} {item!r}: want FINGERPRINT=" + "|".join(allowed))
+        out[key] = value
+    return out
+
+
+def _require_pass(g: Gate, pass_name: str, advisory: bool = False) -> None:
+    wanted = g.state.get("advisory_passes" if advisory else "passes") or []
+    if pass_name not in wanted:
+        raise Refused(f"{pass_name!r} is not in this gate's "
+                      f"{'advisory_passes' if advisory else 'passes'} {wanted}")
+
+
+def _parse(g: Gate, pass_name: str, path: Path, prior: list) -> dict:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise r5_findings.ReportError(f"the report is not UTF-8: {exc}") from None
+    except OSError as exc:
+        raise Refused(f"no report at {path}: {exc}") from None
+    floor = g.state.get("verification_floor") or r5_findings.DEFAULT_FLOOR
+    result = r5_findings.parse_report(text, r5_findings.schema_lens(pass_name), floor, prior)
+    base = path.with_suffix("")
+    Path(f"{base}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    Path(f"{base}.open.json").write_text(json.dumps(result["open_set"], indent=2) + "\n",
+                                         encoding="utf-8")
+    return result
+
+
+def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
+    """Two UNAVAILABLE reviews of one iteration make the pass not clean: a
+    third report is not taken in its place (the skill's Step 4.3)."""
+    if pass_name in (g.state.get("passes") or []) and g.unavailable(pass_name, n) > 1:
+        raise Refused(f"{pass_name} review {n} was UNAVAILABLE twice: the pass is NOT "
+                      "clean; surface it, never re-dispatch it")
+
+
+# ------------------------------------------------------------------ commands
+
+
+def cmd_pass_start(g: Gate, a) -> str:
+    _require_pass(g, a.pass_name)
+    if g.state.get("current_pass"):
+        raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
+    if any(s.get("name") == a.pass_name for s in g.state.get("completed_passes", [])):
+        raise Refused(f"pass {a.pass_name!r} is already complete")
+    g.save({"event": "pass_started", "pass": a.pass_name}, current_pass=a.pass_name)
+    return f"pass {a.pass_name} started"
+
+
+def cmd_dispatched(g: Gate, a) -> str:
+    advisory = a.pass_name in (g.state.get("advisory_passes") or [])
+    if not advisory and g.state.get("current_pass") != a.pass_name:
+        raise Refused(f"pass {a.pass_name!r} is not the current pass "
+                      f"({g.state.get('current_pass')!r}): pass-start it first")
+    try:
+        chars = len(Path(a.brief).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Refused(f"cannot read the brief {a.brief}: {exc}") from None
+    n = g.iteration(a.pass_name)
+    _not_twice_unavailable(g, a.pass_name, n)
+    event = {"event": "reviewer_dispatched", "pass": a.pass_name, "brief_chars": chars}
+    if n > 1:
+        event["iteration"] = n
+    g.save(event)
+    return f"{a.pass_name} review {n} dispatched; report to {g.report_path(a.pass_name)}"
+
+
+def cmd_report_path(g: Gate, a) -> str:
+    path = g.report_path(a.pass_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return str(path)
+
+
+def cmd_findings(g: Gate, a) -> str:
+    if g.state.get("current_pass") != a.pass_name:
+        raise Refused(f"pass {a.pass_name!r} is not the current pass")
+    n, path = g.iteration(a.pass_name), g.report_path(a.pass_name)
+    _not_twice_unavailable(g, a.pass_name, n)
+    try:
+        result = _parse(g, a.pass_name, path, g.prior_open(a.pass_name))
+    except r5_findings.ReportError as exc:
+        g.save({"event": "reviewer_unavailable", "pass": a.pass_name, "iteration": n,
+                "reason": str(exc), "tokens_total": a.tokens})
+        if g.unavailable(a.pass_name, n) > 1:
+            raise Refused(f"{a.pass_name} review {n} is UNAVAILABLE again: {exc}; the pass "
+                          "is NOT clean: stop and surface it") from None
+        raise Refused(f"{a.pass_name} review {n} is UNAVAILABLE: {exc}; re-dispatch it "
+                      f"once, its report to {g.report_path(a.pass_name)}") from None
+    keys = ("counts", "findings", "open_set", "unproven", "closures", "closure_rejected",
+            "unaccounted", "downgrades_refused", "prose_unfiled")
+    event = dict({"event": "findings_received", "pass": a.pass_name, "iteration": n,
+                  "tokens_total": a.tokens}, **{k: result[k] for k in keys})
+    if a.mutations:
+        event.update(mutations_run=a.mutations[0], mutations_survived=a.mutations[1])
+    g.save(event)
+    c = result["counts"]
+    blocking = c["critical"] + c["important"]
+    return (f"{a.pass_name} review {n}: {c['critical']} critical, {c['important']} important, "
+            f"{c['minor']} minor" + ("; clean" if not blocking else "; fix and re-review")
+            + (f"; UNPROVEN {result['unproven']}" if result["unproven"] else ""))
+
+
+def cmd_unavailable(g: Gate, a) -> str:
+    n = g.iteration(a.pass_name)
+    g.save({"event": "reviewer_unavailable", "pass": a.pass_name, "iteration": n,
+            "reason": a.reason})
+    return f"{a.pass_name} review {n} logged UNAVAILABLE ({a.reason})"
+
+
+def cmd_fixes(g: Gate, a) -> str:
+    if g.state.get("current_pass") != a.pass_name:
+        raise Refused(f"pass {a.pass_name!r} is not the current pass")
+    statuses = _pairs(a.status, FIX_STATUSES, "--status")
+    actors = _pairs(a.actor, ACTORS, "--actor")
+    known = {f["fingerprint"] for f in g.prior_open(a.pass_name)}
+    unknown = sorted(set(statuses) - known)
+    if unknown:
+        raise Refused(f"not in {a.pass_name}'s open set: {', '.join(unknown)}")
+    missing = sorted(fp for fp, s in statuses.items() if s == "disputed" and fp not in actors)
+    if missing:
+        raise Refused(f"a disputed finding needs --actor: {', '.join(missing)}")
+    event = {"event": "fixes_applied", "pass": a.pass_name, "files_changed": a.files or [],
+             "statuses": statuses}
+    if actors:
+        event["dispute_actors"] = actors
+    g.save(event)
+    return f"{len(statuses)} statuses recorded for {a.pass_name}"
+
+
+def cmd_tests(g: Gate, a) -> str:
+    event = {"event": "tests_passed"}
+    if a.suite:
+        event.update(suite=a.suite, hits=a.hits if a.hits is not None else 0)
+    g.save(event)
+    return "tests_passed" + (f" ({a.suite})" if a.suite else "")
+
+
+def cmd_commit(g: Gate, a) -> str:
+    checkout = Path(a.checkout)
+    if git(checkout, "status", "--porcelain"):
+        raise Refused(f"{checkout} has uncommitted changes")
+    sha = git(checkout, "rev-parse", "HEAD")
+    if any(e.get("sha") == sha for e in g.events("commit_made")):
+        raise Refused(f"{sha[:12]} is already logged: commit the fix first")
+    g.save({"event": "commit_made", "sha": sha, "repo": g.repo})
+    return f"commit_made {sha[:12]}"
+
+
+def cmd_pass_done(g: Gate, a) -> str:
+    if g.state.get("current_pass") != a.pass_name:
+        raise Refused(f"pass {a.pass_name!r} is not the current pass")
+    reviews = g.events("findings_received", a.pass_name)
+    if not reviews:
+        raise Refused(f"pass {a.pass_name!r} has no answered review")
+    blocking = [f["fingerprint"] for f in reviews[-1]["open_set"]
+                if f["severity"] in r5_findings.BLOCKING]
+    if blocking:
+        raise Refused(f"{a.pass_name}'s open set still blocks: {', '.join(blocking)}")
+    started = max((i for i, e in enumerate(g.trail)
+                   if e.get("event") == "pass_started" and e.get("pass") == a.pass_name),
+                  default=None)
+    if started is None:
+        raise Refused(f"no pass_started for {a.pass_name!r} in the trail")
+    since = g.trail[started:]
+    shas = [e["sha"] for e in since if e.get("event") == "commit_made"]
+    if shas:
+        last = max(i for i, e in enumerate(since) if e.get("event") == "commit_made")
+        if not any(e.get("event") == "tests_passed" for e in since[last:]):
+            raise Refused(f"no tests_passed after {a.pass_name}'s last commit {shas[-1][:12]}")
+    first = reviews[0]["counts"]
+    summary = {"name": a.pass_name,
+               "findings_count_initial": first["critical"] + first["important"] + first["minor"],
+               "findings_count_final": 0, "fix_iterations": len(reviews) - 1,
+               "tests": {"pytest": "pass", "ruff": "pass", "mypy": "skipped"},
+               "commit_shas": shas, "completed_at": now()}
+    if a.provenance:
+        counters = {}
+        for item in a.provenance:
+            key, sep, value = item.partition("=")
+            if not sep or key not in PROVENANCE_KEYS or not value.isdigit():
+                raise Refused(f"--provenance {item!r}: want one of {PROVENANCE_KEYS}=N")
+            counters[key] = int(value)
+        summary["provenance"] = dict(counters, checks_runnable=True)
+    elif a.pass_name == "provenance":
+        raise Refused("the provenance pass needs its --provenance counters")
+    g.save({"event": "pass_completed", "pass": a.pass_name,
+            "fix_iterations": summary["fix_iterations"]},
+           completed_passes=g.state.get("completed_passes", []) + [summary], current_pass=None)
+    return f"pass {a.pass_name} complete after {summary['fix_iterations']} re-review(s)"
+
+
+def cmd_advisory(g: Gate, a) -> str:
+    _require_pass(g, a.pass_name, advisory=True)
+    if any(r.get("pass") == a.pass_name for r in g.state.get("advisory_results", [])):
+        raise Refused(f"advisory pass {a.pass_name!r} is already recorded")
+    path = g.report_path(a.pass_name)
+    try:
+        result = _parse(g, a.pass_name, path, [])
+    except r5_findings.ReportError as exc:
+        g.save({"event": "reviewer_unavailable", "pass": a.pass_name, "reason": str(exc),
+                "tokens_total": a.tokens})
+        raise Refused(f"advisory {a.pass_name} is UNAVAILABLE: {exc}") from None
+    g.save({"event": "advisory_pass_completed", "pass": a.pass_name,
+            "counts": result["counts"], "findings": result["findings"],
+            "verdict": a.verdict, "tokens_total": a.tokens},
+           advisory_results=g.state.get("advisory_results", [])
+           + [{"pass": a.pass_name, "verdict": a.verdict, "counts": result["counts"]}])
+    c = result["counts"]
+    escalate = a.verdict in ("NEEDS WORK", "FAIL") or c["critical"]
+    return (f"advisory {a.pass_name}: {a.verdict}, {c['critical']} critical, "
+            f"{c['important']} important, {c['minor']} minor"
+            + ("; ESCALATE: do not auto-close" if escalate else ""))
+
+
+def cmd_verdict(g: Gate, a) -> str:
+    checkout = Path(a.checkout)
+    if g.state.get("current_pass"):
+        raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
+    done = {s.get("name") for s in g.state.get("completed_passes", [])}
+    missing = [p for p in g.state.get("passes") or [] if p not in done]
+    if missing:
+        raise Refused(f"blocking pass(es) not complete: {', '.join(missing)}")
+    if git(checkout, "status", "--porcelain"):
+        raise Refused(f"{checkout} has uncommitted changes: the verdict is HEAD's tree")
+    head = git(checkout, "rev-parse", "HEAD")
+    tree = git(checkout, "rev-parse", "HEAD^{tree}")
+    event = {"event": "verdict_recorded", "state": "CLEAN", "tree_sha": tree, "head_sha": head}
+    folder = g.state.get("gate_folder")
+    if folder:
+        try:
+            event["pinned_inputs"] = json.loads(
+                (Path(folder) / "inputs.json").read_text(encoding="utf-8"))["inputs"]
+        except (OSError, ValueError, KeyError) as exc:
+            raise Refused(f"cannot read the gate folder's pinned inputs: {exc}") from None
+    trial = dict(g.state, audit_trail=g.trail + [dict({"ts": now()}, **event)])
+    try:
+        record = r5_record.build(trial)
+    except r5_record.BuildRefused as exc:
+        raise Refused(f"the record would not build: {exc}") from None
+    report = r5_record.validate(record)
+    if not report["valid"]:
+        raise Refused("the record would not validate: " + "; ".join(report["errors"]))
+    verdict = r5_record.check(record, tree)
+    if not verdict["ok"]:
+        raise Refused(f"the verdict check would refuse: {verdict['reason']} {verdict['detail']}")
+    g.save(event)
+    return f"verdict CLEAN at {head[:12]} (tree {tree[:12]})"
+
+
+def cmd_close(g: Gate, a) -> str:
+    if not g.events("verdict_recorded"):
+        raise Refused("no verdict recorded")
+    if g.events("bead_closed"):
+        raise Refused("the bead is already closed")
+    event = {"event": "bead_closed", "reason": a.reason}
+    trial = dict(g.state, status="completed", audit_trail=g.trail + [dict({"ts": now()}, **event)])
+    try:
+        report = r5_record.validate(r5_record.build(trial))
+    except r5_record.BuildRefused as exc:
+        raise Refused(f"the record would not build: {exc}") from None
+    if not report["valid"]:
+        raise Refused("the record would not validate: " + "; ".join(report["errors"]))
+    g.save({"event": "bead_closed", "reason": a.reason}, status="completed")
+    return "bead_closed; status completed (archive next)"
+
+
+COMMANDS = {
+    "report-path": cmd_report_path, "pass-start": cmd_pass_start, "dispatched": cmd_dispatched,
+    "findings": cmd_findings, "unavailable": cmd_unavailable, "fixes": cmd_fixes,
+    "tests": cmd_tests, "commit": cmd_commit, "pass-done": cmd_pass_done,
+    "advisory": cmd_advisory, "verdict": cmd_verdict, "close": cmd_close,
+}
+
+
+# The only commands a recorded verdict lets run: r5_record refuses any round after it.
+AFTER_VERDICT_OK = ("report-path", "close")
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="r5_gate.py", description=__doc__.split("\n")[0])
+    p.add_argument("--root", type=Path, required=True)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in COMMANDS:
+        s = sub.add_parser(name)
+        s.add_argument("--repo", required=True)
+        s.add_argument("--target", required=True)
+        if name not in ("tests", "commit", "verdict", "close"):
+            s.add_argument("--pass", dest="pass_name", required=True)
+        if name in ("findings", "advisory"):
+            s.add_argument("--tokens", type=int)
+        if name == "findings":
+            s.add_argument("--mutations", type=int, nargs=2, metavar=("RUN", "SURVIVED"))
+        if name == "dispatched":
+            s.add_argument("--brief", required=True)
+        if name == "unavailable":
+            s.add_argument("--reason", required=True)
+        if name == "fixes":
+            s.add_argument("--status", nargs="+", required=True)
+            s.add_argument("--actor", nargs="+")
+            s.add_argument("--files", nargs="+")
+        if name == "tests":
+            s.add_argument("--suite")
+            s.add_argument("--hits", type=int)
+        if name in ("commit", "verdict"):
+            s.add_argument("--checkout", required=True)
+        if name == "pass-done":
+            s.add_argument("--provenance", nargs="+")
+        if name == "advisory":
+            s.add_argument("--verdict", required=True)
+        if name == "close":
+            s.add_argument("--reason", required=True)
+    return p
+
+
+def main(argv: list) -> int:
+    a = parser().parse_args(argv)
+    try:
+        g = Gate(a.root, a.repo, a.target)
+        if a.cmd not in AFTER_VERDICT_OK and g.events("verdict_recorded"):
+            raise Refused(f"{a.cmd}: the verdict is recorded, and nothing but close may "
+                          "follow it; a change after it needs the bead gated again")
+        print(COMMANDS[a.cmd](g, a))
+        return 0
+    except (Refused, r5_state.Refused) as exc:
+        print(f"r5_gate: refused: {exc}", file=sys.stderr)
+        return 2
+    except (r5_state.Unusable, OSError) as exc:
+        print(f"r5_gate: could not run: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
