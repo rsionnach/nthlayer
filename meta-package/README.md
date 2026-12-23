@@ -18,8 +18,36 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 4.x, workers 5.x, bench 1.x, generate 6.x). A new
+current major version (core 5.x, workers 6.x, bench 1.x, generate 7.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 4.0.0: core requires auth off loopback, checks fail closed
+
+`pip install nthlayer` now installs nthlayer-core 5.x, nthlayer-workers 6.x
+and nthlayer-generate 7.x. Each is a new major because something that used to
+pass quietly now stops:
+
+- **core 5:** `nthlayer-core serve` binds 127.0.0.1 by default. A non-loopback
+  bind (the container image's `--host 0.0.0.0` included) refuses to start,
+  exit 2, unless `NTHLAYER_CORE_TOKENS_FILE` names a tokens file or
+  `--insecure-no-auth` is passed. With a tokens file every route but `/health`
+  needs `Authorization: Bearer <token>`. Write and mount a tokens file, or
+  pass `--insecure-no-auth` on a trusted network.
+- **workers 6:** `nthlayer-workers gate` exits 1 where it used to approve: no
+  reading, stale readings, an unknown or missing tier.
+- **generate 7:** `validate-spec`, `validate-slo`, `alerts evaluate`,
+  `slo collect`, `slo list` and `lint` exit nonzero when they checked nothing
+  (no spec, no measurements, no Prometheus URL, no data, no rule files).
+  `alerts evaluate` drops `--prometheus-url`, `--dry-run` and `--no-notify`;
+  `alerts test` drops `--prometheus-url` and `--no-notify`.
+- Not ready? Pin `nthlayer<4`, which keeps core 4.x, workers 5.x and
+  generate 6.x.
+
+Details: the release notes for
+[nthlayer-core 5.0.0](https://github.com/rsionnach/nthlayer-core/releases/tag/v5.0.0),
+[nthlayer-workers 6.0.0](https://github.com/rsionnach/nthlayer-workers/releases/tag/v6.0.0)
+and
+[nthlayer-generate 7.0.0](https://github.com/rsionnach/nthlayer-generate/releases/tag/v7.0.0).
 
 ## ⚠️ Upgrading to 3.0.0: `nthlayer apply` fails when requested work did not happen
 
