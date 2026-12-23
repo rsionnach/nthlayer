@@ -1719,25 +1719,30 @@ else
 fi
 rm "$SK/.claude/skills/lane"
 
-# NTHLAYER_FRONT_DOOR (a gate folder's pinned front door) is the reference.
+# NTHLAYER_FRONT_DOOR is never the reference: a gate that changes skills/
+# points it at the change under review, and the installed link targets the
+# root's main checkout. Reading the variable would fail every such gate's
+# pre-flight with drift no install can clear (correctness pass, opensrm-pcb2).
 PIN="$WORK/skills-pinned-fd"
 mkdir -p "$PIN/skills/lane"
-printf 'lane procedure v1\n' > "$PIN/skills/lane/SKILL.md"
-cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"   # current for the root's front door
+printf 'lane procedure v2, under review\n' > "$PIN/skills/lane/SKILL.md"
+ln -s "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
 rc=0; out="$(cd "$SK" && NTHLAYER_FRONT_DOOR="$PIN" run_doctor)" || rc=$?
-if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*in refs/kickoff.md" <<<"$out"; then
-    pass "under NTHLAYER_FRONT_DOOR the root's front door is not the reference"
+if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
+    pass "NTHLAYER_FRONT_DOOR naming a changed skill is not drift of the installed link"
 else
-    fail "expected drift against the pinned front door's copy, got exit $rc: $out"
+    fail "NTHLAYER_FRONT_DOOR must not be the reference, got exit $rc: $out"
+fi
+rm "$SK/.claude/skills/lane"
+cp -R "$SK/nthlayer/skills/lane" "$SK/.claude/skills/lane"
+printf 'edited\n' > "$SK/.claude/skills/lane/SKILL.md"
+rc=0; out="$(cd "$WORK" && run_doctor --workspace "$SK" --skills-root "$SK")" || rc=$?
+if (( rc == FINDINGS_RC )) && grep -q "^SKILL-DRIFT .*in SKILL.md;" <<<"$out"; then
+    pass "--skills-root names the root from any cwd"
+else
+    fail "--skills-root should find the edited copy from another cwd, got exit $rc: $out"
 fi
 rm -rf "$SK/.claude/skills/lane"
-cp -R "$PIN/skills/lane" "$SK/.claude/skills/lane"
-rc=0; out="$(cd "$WORK" && NTHLAYER_FRONT_DOOR="$PIN" run_doctor --workspace "$SK" --skills-root "$SK")" || rc=$?
-if (( rc == 0 )) && ! grep -q "^SKILL-" <<<"$out"; then
-    pass "--skills-root names the root from any cwd; a copy of the pinned skill is current"
-else
-    fail "a copy of the pinned skill should be clean via --skills-root, got exit $rc: $out"
-fi
 
 # Where there is nothing installed to compare, there is no finding.
 rm -rf "$SK/.claude"

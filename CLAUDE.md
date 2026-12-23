@@ -174,9 +174,11 @@ examples, generator-specific scripts.
     (`skills/<name>/`) against the ecosystem root's `.claude/skills/<name>`:
     a symlink to the front door's copy, or an identical copy, is current;
     absent is `SKILL-MISSING`, different `SKILL-DRIFT` (opensrm-pcb2.2). The
-    reference is `$NTHLAYER_FRONT_DOOR` when set, else `<root>/nthlayer`;
-    `--skills-root` names the root (default: the current directory, which the
-    shim makes the root), and a directory with no `.claude/` is skipped.
+    reference is always `<root>/nthlayer`, the main checkout the links
+    target, never `$NTHLAYER_FRONT_DOOR` (a gate changing `skills/` points
+    that at the change under review); `--skills-root` names the root
+    (default: the current directory, which the shim makes the root), and a
+    directory with no `.claude/` is skipped.
     Public surface, all 22 module-level functions:
     - entry point — `main`
     - summary — `finding_class`, `class_counts`, `footer_lines` (opensrm-ttcr)

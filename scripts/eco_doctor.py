@@ -790,6 +790,11 @@ def skill_findings(skills_root: Path, front_door: Path) -> list[str]:
     skill that is not the front door's runs a procedure nobody reviewed, so both
     findings are range findings: a gate refuses to start on a stale procedure.
 
+    ``front_door`` is the root's main checkout, ``<skills_root>/nthlayer``,
+    never ``$NTHLAYER_FRONT_DOOR``: the installed links target the main
+    checkout, and a gate that changes ``skills/`` sets that variable to the
+    change under review, which must not read as drift of the installed copy.
+
     Only a directory with a ``.claude/`` is an ecosystem root to check; anywhere
     else (a fixture workspace, a CI checkout) there is nothing installed to
     compare, and no finding. A front door with no ``skills/`` ships none.
@@ -842,7 +847,8 @@ def main(argv: list[str] | None = None) -> int:
         "--skills-root", type=Path, default=None,
         help="the ecosystem root whose .claude/skills/ is checked against the front "
              "door's skills/ (default: the current directory, which the shim makes "
-             "the root); the front door is $NTHLAYER_FRONT_DOOR, else <root>/nthlayer",
+             "the root); the reference is <root>/nthlayer, the main checkout the "
+             "links target, never $NTHLAYER_FRONT_DOOR",
     )
     parser.add_argument("repos", nargs="*", help="limit to these member dirs")
     args = parser.parse_args(argv)
@@ -872,8 +878,7 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[str] = duplicate_name_findings(repos)
     findings.extend(duplicate_script_findings(repos))
     skills_root = args.skills_root if args.skills_root is not None else Path.cwd()
-    front_door = Path(os.environ.get("NTHLAYER_FRONT_DOOR") or skills_root / "nthlayer")
-    findings.extend(skill_findings(skills_root, front_door))
+    findings.extend(skill_findings(skills_root, skills_root / "nthlayer"))
     for repo in repos:
         findings.extend(check_repo(repo))
         if args.fetch:
