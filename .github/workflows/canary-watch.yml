@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - name: canary-watch tests
-        run: uv run --no-project --with pytest pytest -q test/test_canary_watch.py
+        run: uv run --no-project --with pytest --with pyyaml pytest -q test/test_canary_watch.py
 
   watch:
     if: github.event_name != 'pull_request'

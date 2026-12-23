@@ -24,7 +24,7 @@ Sources for every input and expected value, never the script:
   success, failure, neutral, cancelled, skipped, timed_out, action_required,
   startup_failure, stale; only ``success`` is green here.
 
-Run: uv run --no-project --with pytest pytest -q test/test_canary_watch.py
+Run: uv run --no-project --with pytest --with pyyaml pytest -q test/test_canary_watch.py
 """
 
 from __future__ import annotations
@@ -233,6 +233,24 @@ def test_a_failed_runs_read_is_red(fake):
     assert row[2] is True
 
 
+def _floor_only_red(fake, **kw):
+    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees["nthlayer-bench"] = _tree({CANARY: "c" * 40, FLOOR: "f" * 40})
+    return fake(trees=trees, **kw)
+
+
+def test_a_floor_only_red_is_named_in_the_report(fake):
+    _floor_only_red(fake)
+    assert "**Red:** nthlayer-bench." in cw.report(cw.watch(NOW), NOW)
+
+
+def test_a_floor_only_red_fails_the_run_and_keeps_the_issue_open(fake):
+    g = _floor_only_red(fake, issues=[_issue(9)])
+    assert cw.main(["--issue", "--now", _stamp(NOW)]) == 2
+    assert g.writes == [("PATCH", "repos/rsionnach/nthlayer/issues/9", g.writes[0][2])]
+    assert "state" not in g.writes[0][2] and "nthlayer-bench" in g.writes[0][2]["body"]
+
+
 def test_report_lists_every_consumer_and_the_red_ones(fake):
     runs = {r: _runs(_run()) for r in CONSUMERS}
     runs["nthlayer-core"] = _runs(_run("failure"))
@@ -392,11 +410,36 @@ def test_the_report_stamps_now_in_utc():
     assert "(2026-12-23T20:00Z)" in cw.report([], later)
 
 
-def test_the_watch_job_is_serialised():
-    text = (HERE.parent / ".github/workflows/canary-watch.yml").read_text()
-    watch = text[text.index("  watch:"):]
-    assert "concurrency:" in watch and "group: canary-watch" in watch
-    assert "cancel-in-progress: false" in watch
+def _workflow() -> dict:
+    """canary-watch.yml, parsed (PyYAML reads the ``on:`` key as True)."""
+    import yaml
+
+    return yaml.safe_load((HERE.parent / ".github/workflows/canary-watch.yml").read_text())
+
+
+def test_the_watch_job_runs_nightly_with_issue_writes_and_one_at_a_time():
+    wf = _workflow()
+    triggers = wf[True]
+    assert triggers["schedule"] and triggers["schedule"][0]["cron"], triggers
+    assert "workflow_dispatch" in triggers
+    watch = wf["jobs"]["watch"]
+    assert watch["if"] == "github.event_name != 'pull_request'"
+    assert watch["permissions"]["issues"] == "write"
+    assert watch["concurrency"] == {"group": "canary-watch", "cancel-in-progress": False}
+    runs = [step["run"] for step in watch["steps"] if "run" in step]
+    assert runs == ["python3 scripts/canary_watch.py --issue"], runs
+
+
+def test_a_pull_request_runs_only_the_tests_and_writes_no_issue():
+    wf = _workflow()
+    assert set(wf[True]["pull_request"]["paths"]) == {
+        "scripts/canary_watch.py", "test/test_canary_watch.py", ".github/workflows/canary-watch.yml"}
+    assert set(wf["jobs"]) == {"tests", "watch"}
+    tests = wf["jobs"]["tests"]
+    assert tests["if"] == "github.event_name == 'pull_request'"
+    assert "permissions" not in tests and wf["permissions"] == {"contents": "read"}
+    assert not any("canary_watch.py" in step.get("run", "") and "pytest" not in step["run"]
+                   for step in tests["steps"])
 
 
 def test_gh_missing_from_path_raises_read_failed(tmp_path, monkeypatch):
