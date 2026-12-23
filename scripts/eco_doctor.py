@@ -815,7 +815,8 @@ def skill_findings(skills_root: Path, front_door: Path) -> list[str]:
         if installed.resolve() == source.resolve():
             continue
         if not installed.is_dir():
-            findings.append(f"SKILL-DRIFT      {name:28} {where} is not a directory")
+            findings.append(f"SKILL-DRIFT      {name:28} {where} is not a directory; "
+                            "move it aside and run nthlayer/scripts/install-skills.sh")
             continue
         try:
             want, have = _skill_files(source), _skill_files(installed)

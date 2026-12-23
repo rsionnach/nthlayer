@@ -37,11 +37,13 @@ gate's state or lock: the hooks refuse it, and the owner removes it by hand.
    finding):
    - **Range** (`STALE` `LOCK<FLOOR` `SIBLING<FLOOR` `SIBLING>CEILING`
      `NO-CEILING` `DUPLICATE-NAME` `DUPLICATE-SCRIPT` `SIBLING-MISSING`
-     `PARSE-ERROR` `SKILL-MISSING` `SKILL-DRIFT`): stop before building
-     anything; the gate would refuse later anyway. `SKILL-*`: pull the front
-     door's main checkout (between gates, section 7), then run
-     `nthlayer/scripts/install-skills.sh`. A range finding in `<repo>`'s own
-     floor or lock is a bead for this lane.
+     `PARSE-ERROR` `SKILL-MISSING` `SKILL-DRIFT`): stop: start no batch
+     while one stands (the gate would refuse later anyway). Then clear it:
+     `SKILL-*`: pull the front door's main checkout (between gates, section
+     7), then run `<ROOT>/nthlayer/scripts/install-skills.sh`. A finding in
+     `<repo>`'s own floor or lock: that fix is this lane's next batch, so
+     file or take its bead and start section 2 with it. Anything else: report
+     it and wait.
    - **Currency** (`BEHIND` `FETCH-FAILED` `NO-UPSTREAM`): note it and go on.
 2. **What changed since this procedure was written.** Read every decision
    merged after this skill's last commit. Select by ancestry, never by date:
@@ -74,9 +76,16 @@ bd create "<theme> (<repo>)" -t epic -l repo:<repo> --json      # the batch bead
 bd update <member> --parent <batch> --claim                     # each member
 bd update <batch> --claim
 cd <ROOT> && git -C <repo> fetch && .claude/bin/eco-worktree.sh <repo> <batch-slug>
-git -C <ROOT>/<repo>-<batch-slug> merge --ff-only <remote>/main  # if the cut is behind
+U="$(git -C <ROOT>/<repo> rev-parse --abbrev-ref main@{upstream})"  # e.g. origin/main
+git -C <ROOT>/<repo>-<batch-slug> merge --ff-only "$U"   # catch the cut up to main; no-op if current
 .claude/bin/gate-overlap.sh --repo <repo> --branch <batch-slug>  # advisory
 ```
+
+`<batch-slug>` is bare (no `/`): eco-worktree names the directory
+`<repo>-<basename of the slug>` and the branch the slug itself, and the lines
+above assume they match. The member's remote is whatever `main` tracks
+(`nthlayer-remote` in the front door, `origin` elsewhere), hence
+`main@{upstream}`.
 
 The overlap check lists files the branch shares with other branches in flight:
 re-form the batch to avoid one if you can; the merge queue (section 5) is the
@@ -143,7 +152,7 @@ this cadence:
 A consumer **bumps its nthlayer-common floor only when it needs newer
 common**: a cross-repo bead using new API, or a canary break that a common fix
 solved. Never merely because common released. Confirm the release is on PyPI
-first (`docs/release-runbook.md`), then bump floor, lock and `EXPECTED_MAJORS`
+first (`<ROOT>/nthlayer/docs/release-runbook.md`), then bump floor, lock and `EXPECTED_MAJORS`
 where a major moved, in a gated batch. Consumer CI tests common at the tag
 `v<floor>`; the common-main canary is advisory and a red canary is a bead or a
 floor-bump PR, not a red `main`.
@@ -153,7 +162,9 @@ floor-bump PR, not a red `main`.
 1. Pull `<repo>`'s main checkout, and the front door's if the batch was there,
    only between gates: the pull guard refuses while another session's live
    gate reads it. Wait; never remove another session's lock.
-2. If the batch changed `skills/`, re-run `nthlayer/scripts/install-skills.sh`.
+2. If the batch added or renamed a skill under the front door's `skills/`, run
+   `<ROOT>/nthlayer/scripts/install-skills.sh` (an existing skill's link
+   follows main by itself).
 3. Record the batch in `<ROOT>/plans/thm6-pilot/checkpoints.md` while the
    grouped-gate pilot is open.
 4. Remove the batch worktree once merged (check `git status --short` and any
