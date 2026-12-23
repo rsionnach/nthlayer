@@ -636,15 +636,21 @@ def test_verdict_logs_nothing_when_the_trial_record_fails(gate, tmp_path, capsys
 
 
 @pytest.mark.parametrize("cmd", ["findings", "fixes", "pass-done"])
-def test_a_transition_for_a_pass_not_in_flight_is_refused(gate, capsys, cmd):
-    """correctness is in flight; edge-cases has a report and an open set, so
-    only the current-pass guard refuses it."""
+def test_a_transition_for_a_pass_not_in_flight_is_refused(gate, tmp_path, capsys, cmd):
+    """correctness completed with a MINOR still open, and edge-cases is in
+    flight: correctness has a report, an open set and a pass_started, so only
+    the current-pass guard refuses a late transition for it."""
     root, _ = gate
     assert run(root, "pass-start", "--pass", "correctness") == 0
-    write_report(root, capsys, "edge-cases", [finding("MINOR", lens="edge_cases")])
-    extra = {"findings": [], "fixes": ["--status", "abc=fixed"], "pass-done": []}[cmd]
+    write_report(root, capsys, "correctness", [finding("MINOR")])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    fp = state_of(root)["audit_trail"][-1]["open_set"][0]["fingerprint"]
+    assert run(root, "pass-done", "--pass", "correctness") == 0
+    assert run(root, "pass-start", "--pass", "edge-cases") == 0
+    write_report(root, capsys, "correctness", [finding("MINOR", resolves=fp)])
+    extra = {"findings": [], "fixes": ["--status", f"{fp}=fixed"], "pass-done": []}[cmd]
     n = len(state_of(root)["audit_trail"])
-    assert run(root, cmd, "--pass", "edge-cases", *extra) == 2
+    assert run(root, cmd, "--pass", "correctness", *extra) == 2
     assert len(state_of(root)["audit_trail"]) == n
 
 
