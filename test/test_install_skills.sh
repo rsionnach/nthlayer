@@ -133,8 +133,18 @@ if (( rc == 2 )); then
 else
     fail "expected exit 2 for a front door without skills/, got $rc: $out"
 fi
-rc=0; out="$(run --bogus)" || rc=$?
-if (( rc == 2 )); then pass "an unknown argument is a usage error"; else fail "expected exit 2, got $rc"; fi
+rc=0; out="$(run --root "$R" --bogus)" || rc=$?
+if (( rc == 2 )) && grep -q "unknown argument: --bogus" <<<"$out"; then
+    pass "an unknown argument is a usage error, named"
+else
+    fail "expected exit 2 naming --bogus, got $rc: $out"
+fi
+rc=0; out="$(run --help)" || rc=$?
+if (( rc == 0 )) && grep -q "^install-skills.sh" <<<"$out" && grep -q "Exit codes" <<<"$out"; then
+    pass "--help prints the usage header (exit 0)"
+else
+    fail "expected --help to print usage, got $rc: $out"
+fi
 rc=0; out="$(run --root)" || rc=$?
 if (( rc == 2 )); then pass "--root without a value is a usage error"; else fail "expected exit 2, got $rc"; fi
 rc=0; out="$(run --root "$R" --front-door)" || rc=$?
@@ -151,6 +161,19 @@ if (( rc == 0 )) && [[ "$(readlink "$link")" == "$WORK/fd2/skills/lane" ]]; then
     pass "--front-door is the link's target"
 else
     fail "expected a link to $WORK/fd2/skills/lane, got exit $rc: $out"
+fi
+
+echo "=== Test: with no --root, the root is two levels above the script ==="
+# As installed: <root>/nthlayer/scripts/install-skills.sh, front door <root>/nthlayer.
+D="$WORK/default-root"
+mkdir -p "$D/.claude" "$D/nthlayer/scripts" "$D/nthlayer/skills/lane"
+printf 'lane\n' > "$D/nthlayer/skills/lane/SKILL.md"
+cp "$INSTALL" "$D/nthlayer/scripts/install-skills.sh"
+rc=0; out="$(cd "$WORK" && bash "$D/nthlayer/scripts/install-skills.sh" 2>&1)" || rc=$?
+if (( rc == 0 )) && [[ "$(readlink "$D/.claude/skills/lane")" == "$D/nthlayer/skills/lane" ]]; then
+    pass "the default root and front door come from the script's own place, not the cwd"
+else
+    fail "expected $D/.claude/skills/lane -> $D/nthlayer/skills/lane, got exit $rc: $out"
 fi
 
 echo "=== Test: eco-doctor agrees the installed root is current ==="
