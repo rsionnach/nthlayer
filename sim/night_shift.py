@@ -17,6 +17,7 @@ from pathlib import Path
 # Run as a script from anywhere: the repo root holds eval/ and sim/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from eval.cases import signal_lead  # noqa: E402
 from sim.fleet import DEFAULT_CLUSTERS, build_fleet  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES, make_incident, night_mix  # noqa: E402
 from sim.schedule import COOLDOWN_SECONDS, Scheduler  # noqa: E402
@@ -47,8 +48,9 @@ def _plan(args: argparse.Namespace) -> int:
     # The first incidents back to back (zero duration): which cluster each takes.
     now = 0.0
     for n, (shape, clarity) in enumerate(mix[:PLAN_PREVIEW]):
-        name, now = scheduler.next_start(now)
+        name = scheduler.next_cluster()
         incident = make_incident(n, args.seed, by_name[name], shape, clarity)
+        now = scheduler.start_time(name, now, lead=signal_lead(incident.case))
         scheduler.record(name, now)
         print(f"#{n:<4} {name:<12} {shape:<18} {clarity:<10} "
               f"scored {incident.case.answer_key['scored_service']}")

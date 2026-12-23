@@ -40,7 +40,7 @@ from nthlayer_workers.respond.config import RespondConfig
 from nthlayer_workers.respond.types import TERMINAL_STATES, IncidentState
 from nthlayer_workers.respond.worker import RespondModule
 
-from eval.cases import DECOY_WINDOW_SECONDS, Case, assign_change_ids, build_decoys
+from eval.cases import DECOY_WINDOW_SECONDS, Case, assign_change_ids, build_decoys, signal_lead
 
 CORE_URL = "http://core-in-process"
 # The case's LATEST signal is this far in the past, as the seam test's breach
@@ -158,11 +158,14 @@ async def post_signals(case: Case, client: CoreAPIClient, rng: random.Random,
     ``rng`` in ``result``.
 
     Correlate reads breaches past a cursor it never moves back, skipping any
-    at or before it. On one core, a later case must therefore be posted at a
-    later whole second than the case before it.
+    at or before it, and T (the first breach) is ``signal_lead(case)`` seconds
+    before ``now``. On one core, a later case's first breach must fall after
+    the earlier case's last, so its ``now`` must be at least the earlier
+    ``now`` plus its own lead plus one whole second
+    (``sim.schedule.Scheduler`` spaces starts so).
     """
     # T is the first breach; a case may place signals after it (positive ``at``).
-    latest = max([0, *(s["at"] for s in case.signals)])
+    latest = signal_lead(case)
     now = now or datetime.now(UTC)
     t = now.replace(microsecond=0) - timedelta(seconds=latest + T_OFFSET_SECONDS)
 

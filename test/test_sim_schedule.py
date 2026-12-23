@@ -32,7 +32,8 @@ def test_no_two_incidents_on_a_cluster_inside_the_cooldown(seed):
     scheduler = Scheduler(clusters)
     now, posted, starts = 0.0, {}, []
     for _ in range(PICKS):
-        name, start = scheduler.next_start(now)
+        lead = rng.choice((0, 0, 60, 106, 180))  # a case's signal_lead
+        name, start = scheduler.next_start(now, lead=lead)
         assert start >= now
         # Posting takes a moment; the cooldown counts from when it finished.
         done_posting = start + rng.uniform(0, 5)
@@ -40,9 +41,12 @@ def test_no_two_incidents_on_a_cluster_inside_the_cooldown(seed):
             assert start >= posted[name] + COOLDOWN_SECONDS
         scheduler.record(name, done_posting)
         posted[name] = done_posting
-        starts.append(start)
+        starts.append((start, lead))
         now = done_posting + rng.uniform(0, 600)  # the incident's own duration
-    assert all(b - a >= MIN_SPACING_SECONDS for a, b in zip(starts, starts[1:], strict=False))
+    # Each start clears the previous one by the new incident's lead plus a
+    # second, so its first breach is after the previous incident's last.
+    assert all(b - a >= lead + MIN_SPACING_SECONDS
+               for (a, _), (b, lead) in zip(starts, starts[1:], strict=False))
     assert len(posted) == len(clusters)  # every cluster got used
 
 
@@ -73,6 +77,10 @@ def test_starts_are_a_second_apart_across_clusters():
 
 
 def test_bad_inputs_are_refused():
+    with pytest.raises(KeyError):
+        Scheduler(["a"]).start_time("b", 0.0)
+    with pytest.raises(ValueError):
+        Scheduler(["a"]).start_time("a", 0.0, lead=-1)
     with pytest.raises(ValueError):
         Scheduler([])
     with pytest.raises(ValueError):
@@ -96,3 +104,85 @@ def test_plan_refuses_bad_arguments(argv):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
+
+
+def test_start_clears_the_previous_start_by_the_next_incidents_lead():
+    scheduler = Scheduler(["a", "b"])
+    scheduler.record("a", 100.0)
+    assert scheduler.next_cluster() == "b"
+    assert scheduler.start_time("b", 100.0, lead=106) == 100.0 + 106 + MIN_SPACING_SECONDS
+    # Later than that already: now wins.
+    assert scheduler.start_time("b", 500.0, lead=106) == 500.0
+    # The first start of a night waits for nothing.
+    assert Scheduler(["a"]).start_time("a", 7.0, lead=180) == 7.0
+
+
+# A cascade's first (dependency) breach is ``signal_lead`` seconds before its
+# start. Spaced only a second after the previous incident, it fell at or before
+# correlate's cursor, which the previous incident left at its last breach, and
+# correlate skipped it: no dependency snapshot. The scheduler's spacing is what
+# keeps it, on one core with one correlate and respond, as a night runs.
+async def test_scheduled_cascade_after_another_incident_keeps_its_dependency_breach(
+        monkeypatch, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    import yaml
+    from nthlayer_core import server
+    from nthlayer_core.catalogue import ManifestCatalogue
+    from nthlayer_core.store import Store
+
+    import eval.harness as harness
+    from eval.cases import signal_lead
+    from eval.harness import CORE_URL, RunConfig, RunResult, _InProcessClient
+    from sim.fleet import build_fleet
+    from sim.recipes import make_incident
+
+    monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+    fleet = build_fleet(1, 2)
+    first = make_incident(0, 1, fleet[0], "own-deploy", "clear")
+    cascade = make_incident(1, 1, fleet[1], "cascade", "clear")
+    dependency, = [s["service"] for s in cascade.case.signals
+                   if s["kind"] == "slo_breach" and s["at"] == 0]
+    assert signal_lead(cascade.case) > MIN_SPACING_SECONDS  # the case the old rule lost
+
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    for incident in (first, cascade):
+        for service in incident.case.topology:
+            (specs / f"{service['name']}.yaml").write_text(
+                yaml.safe_dump(harness._manifest(service), sort_keys=False))
+    catalogue = ManifestCatalogue(specs)
+    catalogue.load()
+    store = Store(str(tmp_path / "core.db"))
+    server.set_store(store)
+    server.set_catalogue(catalogue)
+    try:
+        client = _InProcessClient(base_url=CORE_URL)
+        config = RunConfig(model="stub-model")
+        correlate = harness.correlate_module(config, client)
+        respond = harness.respond_module(config, client)
+        scheduler = Scheduler([c.name for c in fleet])
+        base = datetime.now(UTC) - timedelta(hours=1)
+        now = 0.0
+        new_services = {}
+        for n, incident in enumerate((first, cascade)):
+            assert scheduler.next_cluster() == incident.cluster
+            now = scheduler.start_time(incident.cluster, now, lead=signal_lead(incident.case))
+            result = RunResult(case_id=incident.case.id, run_index=n)
+            known = await harness.snapshot_ids(client)
+            await harness.post_signals(incident.case, client, random.Random(n), result,
+                                       now=base + timedelta(seconds=now))
+            await harness.drive(incident.case, config, client, result, correlate=correlate,
+                                respond=respond, known_snapshot_ids=known)
+            scheduler.record(incident.cluster, now)
+            assert result.stage_error is None, result.stage_error
+            new_services[n] = {
+                (s.get("data") or {}).get("domain", {}).get("service")
+                for s in await harness._snapshots(client) if s["id"] not in known}
+    finally:
+        server.set_catalogue(None)
+        server.set_store(None)
+        store.close()
+
+    assert dependency in new_services[1], new_services
+    assert cascade.case.answer_key["scored_service"] in new_services[1]

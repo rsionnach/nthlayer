@@ -6,10 +6,15 @@ that had any change posted within the last lookback + skew + 60 s, so an
 earlier incident's changes never land in a later one's window. Of the free
 clusters, the one idle longest goes next (never-used first, by name).
 
-Starts are also at least ``MIN_SPACING_SECONDS`` apart across the fleet:
-correlate skips a breach at or before its cursor, and the harness times an
-incident to the whole second (``eval.harness.post_signals``), so two incidents
-started in one second would lose the second one's breaches.
+Starts are also spaced across the fleet so that each incident's first breach
+falls after the previous incident's last: correlate skips a breach at or before
+its cursor, which the previous incident left at its last breach, and the harness
+posts an incident's first breach ``signal_lead(case)`` seconds before its start
+and times it to the whole second (``eval.harness.post_signals``). So a start is
+at least the previous one plus the new incident's lead plus
+``MIN_SPACING_SECONDS``. Without the lead, a cascade (its scored breach a
+minute or more after the dependency's) started soon after another incident
+lost its dependency breach.
 
 The clock is the caller's: ``next_start`` and ``record`` take times in
 seconds, so the run loop passes ``time.monotonic()`` and tests pass whatever
@@ -33,25 +38,43 @@ class Scheduler:
         self._last_change: dict[str, float | None] = dict.fromkeys(sorted(clusters))
         self._last_start: float | None = None
 
-    def next_start(self, now: float) -> tuple[str, float]:
-        """The cluster to run next and the earliest time it may start
-        (``now`` or later): the idle-longest free cluster, else the one that
-        frees first."""
-        def free_at(name: str) -> float:
-            last = self._last_change[name]
-            return float("-inf") if last is None else last + self.cooldown
+    def _free_at(self, name: str) -> float:
+        last = self._last_change[name]
+        return float("-inf") if last is None else last + self.cooldown
 
+    def next_cluster(self) -> str:
+        """The cluster to run next: the idle-longest free cluster, else the one
+        that frees first. It does not depend on the incident's lead, so a
+        caller can pick the cluster, build its incident, then ask
+        ``start_time`` with that incident's lead."""
         # Never-used clusters sort first (-inf), then by when they were last
-        # changed; sorted() is stable, so ties go by name.
-        name = min(self._last_change, key=free_at)
-        start = max(now, free_at(name))
+        # changed; min() keeps the first of equals, and the dict is by name.
+        return min(self._last_change, key=self._free_at)
+
+    def start_time(self, cluster: str, now: float, lead: float = 0) -> float:
+        """The earliest time an incident whose signals span ``lead`` seconds
+        (``eval.cases.signal_lead``) may start on ``cluster``: ``now`` or
+        later, after the cluster's cooldown, and at least the previous start
+        plus ``lead`` plus ``MIN_SPACING_SECONDS``."""
+        if cluster not in self._last_change:
+            raise KeyError(f"unknown cluster {cluster!r}")
+        if lead < 0:
+            raise ValueError(f"lead must not be negative, got {lead}")
+        start = max(now, self._free_at(cluster))
         if self._last_start is not None:
-            start = max(start, self._last_start + MIN_SPACING_SECONDS)
-        return name, start
+            start = max(start, self._last_start + lead + MIN_SPACING_SECONDS)
+        return start
+
+    def next_start(self, now: float, lead: float = 0) -> tuple[str, float]:
+        """``next_cluster`` and its ``start_time`` together."""
+        name = self.next_cluster()
+        return name, self.start_time(name, now, lead)
 
     def record(self, cluster: str, posted_at: float) -> None:
         """``cluster``'s incident posted its changes at ``posted_at``. Record
-        the time posting finished, so the cooldown counts from the last one."""
+        the time posting finished, so the cooldown counts from the last one;
+        it is never before the ``now`` the incident was posted against, so
+        the next start's spacing counts from at least that."""
         if cluster not in self._last_change:
             raise KeyError(f"unknown cluster {cluster!r}")
         last = self._last_change[cluster]
