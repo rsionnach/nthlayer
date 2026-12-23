@@ -78,3 +78,36 @@ def test_newest_upgrade_is_the_current_or_next_meta_major():
 def test_newest_upgrade_pins_below_itself():
     major, section = _newest_upgrade()
     assert any(f"Pin `nthlayer<{major}`" in line for line in section), section
+
+
+def _named_majors(words: list[str], prefix: str = "") -> dict[str, int]:
+    """``<prefix><tier> N.x`` pairs in ``words``, tier to N."""
+    found = {}
+    for i, word in enumerate(words[:-1]):  # zip(strict=) is 3.10+, CI runs 3.9
+        tier = word.removeprefix(prefix)
+        nxt = words[i + 1].rstrip(",.)")
+        if word.startswith(prefix) and tier in TIERS and nxt.endswith(".x"):
+            found[tier] = int(nxt[:-2])
+    return found
+
+
+def test_newest_upgrade_names_the_ranges_and_keeps_the_majors_before():
+    """A range raised without a new section, or a section naming other
+    majors, fails: the newest section's opening paragraph ("now installs
+    nthlayer-<tier> N.x") names the ranges' majors, and its pin line keeps
+    each of those tiers one major lower."""
+    majors = _majors()
+    _, section = _newest_upgrade()
+    opening = []
+    for line in section[1:]:  # the heading, then a blank line, then the paragraph
+        if line.strip():
+            opening.append(line)
+        elif opening:
+            break
+    installs = _named_majors(" ".join(opening).split(), prefix="nthlayer-")
+    assert installs, opening
+    assert installs == {t: majors[t] for t in installs}, (installs, majors)
+    pin_at = next(i for i, line in enumerate(section) if "Pin `nthlayer<" in line)
+    pin = " ".join(section[pin_at:pin_at + 2])
+    kept = _named_majors(pin.split("keeps", 1)[1].split())
+    assert kept == {t: majors[t] - 1 for t in installs}, (kept, installs)
