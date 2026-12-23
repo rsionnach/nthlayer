@@ -73,7 +73,7 @@ def gate(tmp_path: Path):
     head = commit(repo, "a.py", "x = 2\n", f"feat: change · {BEAD}")
     root = tmp_path / "eco"
     (root / ".claude").mkdir(parents=True)
-    (root / ".claude" / f"r5-supervisor-{REPO}.lock").write_text(json.dumps(
+    (root / ".claude" / f"r5-supervisor-{REPO}--{BEAD}.lock").write_text(json.dumps(
         {"repo": REPO, "target": BEAD, "supervisor": "r5-supervise"}))
     state = {"supervisor": "r5-supervise", "version": 2, "target_bead": BEAD,
              "started_at": "2026-12-22T09:58:00Z",
@@ -82,7 +82,7 @@ def gate(tmp_path: Path):
              "completed_passes": [], "advisory_results": [], "audit_trail": [round0(head)],
              "status": "in_progress", "dry_run": False, "verification_floor": "script",
              "diff_range": {REPO: {"base": base, "head": head, "worktree": str(repo)}}}
-    (root / ".claude" / f"r5-active-{REPO}.json").write_text(json.dumps(state))
+    (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").write_text(json.dumps(state))
     return root, repo
 
 
@@ -92,7 +92,7 @@ def run(root: Path, *args: str) -> int:
 
 
 def state_of(root: Path) -> dict:
-    return json.loads((root / ".claude" / f"r5-active-{REPO}.json").read_text())
+    return json.loads((root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").read_text())
 
 
 def write_report(root: Path, capsys, pass_name: str, findings: list) -> Path:
@@ -188,7 +188,7 @@ def test_every_write_goes_through_the_lock(gate, tmp_path):
     """A lock held for another bead refuses the transition and leaves the
     state as it was: the CLI cannot bypass r5_state's check."""
     root, _ = gate
-    lock = root / ".claude" / f"r5-supervisor-{REPO}.lock"
+    lock = root / ".claude" / f"r5-supervisor-{REPO}--{BEAD}.lock"
     lock.write_text(json.dumps({"repo": REPO, "target": "opensrm-other", "supervisor": "x"}))
     before = state_of(root)
     assert run(root, "pass-start", "--pass", "correctness") == 2
@@ -200,7 +200,7 @@ def test_every_write_goes_through_the_lock(gate, tmp_path):
 def test_a_state_for_another_bead_is_refused(gate, args):
     """report-path writes nothing, so r5_state never sees it: the CLI's own check."""
     root, _ = gate
-    path = root / ".claude" / f"r5-active-{REPO}.json"
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
     st = json.loads(path.read_text())
     path.write_text(json.dumps(dict(st, target_bead="opensrm-other")))
     assert run(root, *args) == 2
@@ -208,7 +208,7 @@ def test_a_state_for_another_bead_is_refused(gate, args):
 
 def test_an_archived_gate_is_refused(gate):
     root, _ = gate
-    (root / ".claude" / f"r5-active-{REPO}.json").unlink()
+    (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").unlink()
     assert run(root, "tests") == 2
 
 
@@ -436,7 +436,7 @@ def test_verdict_refuses_a_dirty_tree_and_a_pass_in_flight(gate, tmp_path, capsy
     (repo / "a.py").write_text("dirty\n")
     assert run(root, "verdict", "--checkout", str(repo)) == 2
     git(repo, "checkout", "-q", "a.py")
-    path = root / ".claude" / f"r5-active-{REPO}.json"
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
     st = json.loads(path.read_text())
     path.write_text(json.dumps(dict(st, current_pass="correctness")))  # set by hand
     assert run(root, "verdict", "--checkout", str(repo)) == 2
@@ -462,7 +462,7 @@ def test_verdict_pins_the_gate_folders_inputs(gate, tmp_path, capsys):
     folder.mkdir()
     pins = {"nthlayer-common": "c" * 40}
     (folder / "inputs.json").write_text(json.dumps({"inputs": pins}))
-    path = root / ".claude" / f"r5-active-{REPO}.json"
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
     st = json.loads(path.read_text())
     st["gate_folder"] = str(folder)
     st["audit_trail"][0]["pinned_inputs"] = pins
@@ -543,7 +543,7 @@ def test_close_refuses_a_trail_whose_record_would_not_build(gate, tmp_path, caps
     """A round written after the verdict by hand: close trial-builds and refuses."""
     root, repo = gate
     verdict_gate(root, repo, tmp_path, capsys)
-    path = root / ".claude" / f"r5-active-{REPO}.json"
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
     st = json.loads(path.read_text())
     st["audit_trail"].append({"ts": "2026-12-22T11:00:00Z", "event": "commit_made",
                               "sha": "d" * 40, "repo": REPO})
@@ -588,7 +588,7 @@ def test_a_review_unavailable_twice_takes_no_third_report(gate, tmp_path, capsys
 def test_pass_done_without_pass_started_is_refused(gate, tmp_path, capsys):
     """A state whose current_pass was set by hand, with no pass_started."""
     root, _ = gate
-    path = root / ".claude" / f"r5-active-{REPO}.json"
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
     st = json.loads(path.read_text())
     st["current_pass"] = "correctness"
     path.write_text(json.dumps(st))
@@ -679,7 +679,7 @@ def test_findings_judge_proof_against_the_states_floor(gate, capsys, floor, unpr
     under a state whose floor is cited."""
     root, _ = gate
     if floor:
-        path = root / ".claude" / f"r5-active-{REPO}.json"
+        path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
         path.write_text(json.dumps(dict(json.loads(path.read_text()),
                                         verification_floor=floor)))
     assert run(root, "pass-start", "--pass", "correctness") == 0

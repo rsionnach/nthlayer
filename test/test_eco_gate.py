@@ -10,7 +10,7 @@ members, not from the builder:
   nthlayer-common/pyproject.toml:67 verbatim;
 - the examples path is the one nthlayer-common's
   tests/test_manifest_v2_archetypes.py reads (spec/v2/examples/services);
-- the state file name is r5_state.py's `.claude/r5-active-<repo>.json`;
+- the state file name is r5_state.py's `.claude/r5-active-<repo>--<bead>.json`;
 - the expected input set per gated repo is gate-folders.md's inputs table, and
   for the front door test_jmy18_smoke.py's import of nthlayer_override_adapter.
 
@@ -220,7 +220,7 @@ def test_env_prints_export_lines(eco: Path) -> None:
 def test_teardown_refuses_while_a_state_file_names_the_folder(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     folder = eco / ".gates" / "b1"
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"diff_range": {"nthlayer-workers": {"worktree": str(folder / "nthlayer-workers")}}}))
     proc = run(eco, "teardown", "b1")
@@ -335,7 +335,7 @@ def test_teardown_prunes_an_input_already_deleted(eco: Path) -> None:
 
 def test_teardown_ignores_a_state_naming_a_sibling_batch(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": str(eco / ".gates" / "b12" / "nthlayer-workers")}))
     assert run(eco, "teardown", "b1").returncode == 0
@@ -364,7 +364,7 @@ def test_teardown_sees_a_state_naming_the_folder_through_a_symlink(eco: Path, tm
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     link = tmp_path / "link"
     link.symlink_to(eco)
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": str(link / ".gates" / "b1" / "nthlayer-workers")}))
     assert refused(run(eco, "teardown", "b1"))
@@ -376,7 +376,7 @@ def test_teardown_sees_a_state_naming_the_folder_itself_through_a_symlink(
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     link = tmp_path / "link"
     link.symlink_to(eco)
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"gate_folder": str(link / ".gates" / "b1")}))
     assert refused(run(eco, "teardown", "b1"))
@@ -400,7 +400,7 @@ def test_a_root_given_through_a_symlink_is_resolved(eco: Path, tmp_path: Path) -
     data = inputs(eco, "b1")
     assert data["folder"] == str(real)
     assert data["env"]["NTHLAYER_ECOSYSTEM_ROOT"] == str(real)
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": str(real / "nthlayer-workers")}))
     assert refused(run(link, "teardown", "b1"))
@@ -419,7 +419,7 @@ def test_an_annotated_tag_pin_records_its_commit(eco: Path) -> None:
 def test_teardown_sees_a_state_naming_the_folder_inside_a_command(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
     folder = eco / ".gates" / "b1"
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"argv": f"cd {folder}/nthlayer-workers && uv run pytest"}))
     assert refused(run(eco, "teardown", "b1"))
@@ -581,7 +581,7 @@ def test_timestamps_are_utc_seconds(eco: Path) -> None:
 
 def test_teardown_refuses_a_state_path_it_cannot_resolve(eco: Path) -> None:
     assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir()
     state.write_text(json.dumps({"worktree": "/x\u0000y"}))
     assert refused(run(eco, "teardown", "b1"))
@@ -595,7 +595,7 @@ def test_teardown_refuses_a_state_path_it_cannot_resolve(eco: Path) -> None:
 
 
 def gate_state(eco: Path) -> Path:
-    state = eco / ".claude" / "r5-active-nthlayer-workers.json"
+    state = eco / ".claude" / "r5-active-nthlayer-workers--opensrm-x.json"
     state.parent.mkdir(exist_ok=True)
     return state
 

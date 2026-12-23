@@ -400,28 +400,37 @@ that is the provenance pass's kill check.
 
 ### Lock and state
 
-- **Lock.** `.claude/hooks/r5-lock.sh` keeps one gate per member repo at a
-  time, keyed by `git rev-parse --git-common-dir`, so a worktree contends with
-  its parent repo while gates in different repos run concurrently. 15-minute
-  lease, refreshed on every dispatch. Every call names the repo with
-  `--repo <member>` (a worktree maps to its parent repo), so a call is right
-  from any directory; one made from a directory outside every member, with
-  no `--repo`, is refused rather than guessed (opensrm-otq5).
+- **Lock.** `.claude/hooks/r5-lock.sh` keeps one lock per gate,
+  `.claude/r5-supervisor-<repo>--<target>.lock`, keyed by the gated repo and
+  the bead (a batch's batch bead, an epic for epic-executor), so two gates in
+  one repo run at once (opensrm-d7ky.6; decision
+  `docs/superpowers/decisions/per-gate-locks.md`). Until then it was one lock
+  per member repo. The repo is still named on every call, `--repo <member>`
+  (a worktree maps to its parent repo, by `git rev-parse --git-common-dir`),
+  and a call from outside every member with no `--repo` is refused rather
+  than guessed (opensrm-otq5). 15-minute lease, refreshed on every dispatch.
+  A session runs one gate at a time: `acquire` refuses a session that holds
+  another gate's live lock, which also keeps r5-supervise and epic-executor
+  from nesting. A gate shares no checkout with another gate because it runs
+  in its own gate folder (`--folder`), which is how every gate but a
+  `--dry-run` replay runs once per-gate locks are on.
 - **Ownership.** `--target <bead>` keeps the lock with its run: if the
   session id changes during a long gate, the same supervisor gating the same
   bead takes its own lock over instead of being refused by it
   (opensrm-gamw).
 - **Parallel-block hook.** `.claude/hooks/r5-parallel-block.sh` runs on every
-  subagent dispatch and refuses one while a reviewer from another session is
-  in flight. Its window opens when the supervisor logs `reviewer_dispatched`.
-  A session holding a lock is checked against its own gate, wherever it
-  stands; one holding none, against the repo it stands in. A reviewer in
-  flight in another repo does not block it.
-- **State.** The audit trail is one file per member repo,
-  `<ecosystem root>/.claude/r5-active-<repo>.json`
-  (`r5-lock.sh state-path --repo <member>` prints it), never a worktree's own
-  `.claude/` (reaping the worktree would delete it, untracked and unwarned)
-  (opensrm-r6vd). A completed run is archived, as its built record,
+  subagent dispatch and keeps one reviewer in flight per gate: it refuses a
+  dispatch from a session whose own gate has a reviewer in flight (its
+  window opens when the supervisor logs `reviewer_dispatched`). Another
+  session's gate, in this repo or another, never blocks it; a session that
+  holds no lock is not checked.
+- **State.** The audit trail is one file per gate,
+  `<ecosystem root>/.claude/r5-active-<repo>--<bead>.json`
+  (`r5-lock.sh state-path --repo <member> --target <bead>` prints it), never
+  a worktree's own `.claude/` (reaping the worktree would delete it,
+  untracked and unwarned) (opensrm-r6vd). `--` occurs in no repo name and
+  no bead id, and both tools refuse one that holds it, so a name splits back
+  into its repo and bead. A completed run is archived, as its built record,
   to `.claude/r5-state-<bead>-completed.json`, or
   `r5-state-<bead>-<repo>-completed.json` for a bead's second gate in another
   repo, then that name numbered from 2 (`r5-state-<bead>-<repo>-2-completed.json`)
@@ -431,7 +440,7 @@ that is the provenance pass's kill check.
   `.claude/bin/r5-state.sh`): `init` creates the file, `write` replaces it
   with a new version, both reading the new state on stdin; `path` prints the
   file, as `r5-lock.sh state-path` does. Each write refuses unless the
-  repo's lock is held for the bead being written (or for its epic, with
+  gate's lock is held for the bead being written (or for its epic, with
   `--lock-target`, under epic-executor) and the state names that bead;
   `init` never overwrites, and `write` refuses a file that names another
   bead or an `audit_trail` that does not begin with the one on disk.
@@ -482,35 +491,19 @@ that is the provenance pass's kill check.
   (`r5-merge-gate.sh`) judges with main's `r5_merge_check.py` and
   `r5_record.py`, never a branch's, so a PR cannot loosen the check that
   admits it (opensrm-pu5l); and PreToolUse hooks get the session's
-  environment, not a variable a Bash call exported. The pull guard reads
-  main checkouts and retires with per-gate locks (opensrm-d7ky.6).
+  environment, not a variable a Bash call exported.
   `eco-worktree.sh` runs no front-door script.
-- **Pull guard.** `scripts/r5_pull_check.py`, run by the workspace's
-  PreToolUse hook `.claude/hooks/r5-pull-gate.sh` on every Bash call that
-  names git, refuses `git pull`, `merge`, `rebase`, `reset`, `checkout` or
-  `switch` aimed at a member's main checkout while another session's live
-  lock belongs to a repo whose gate reads that checkout (opensrm-pt22). On
-  2026-12-18 a lane pulled the opensrm main checkout during another session's
-  opensrm gate; "pull main only between gates" was advice. Which gates read
-  a checkout is derived, never listed: the gated repo itself; the front door
-  for every gate (the `.claude/bin` shims run its scripts); each sibling a
-  `"../<member>"` path names in the gated repo's `pyproject.toml` or a
-  `conftest.py` (uv path sources, nthlayer-common's spec checkout); and every
-  sibling for a repo whose tests read `NTHLAYER_ECOSYSTEM_ROOT` (the front
-  door's seam tests). A lock counts until `r5-lock.sh`'s absolute TTL, not
-  its 15-minute lease, because a reviewer often outruns the lease; an
-  unreadable lock, a directory it cannot resolve (`$VAR`, `--git-dir`) or an
-  unparseable command counts against the pull. Sibling worktrees are never
-  guarded. The directory is `git -C`, else the session's cwd changed by each
-  earlier `cd`, `pushd` or `popd` in the line (`cd -`, `cd -P` and a
-  stack rotation are unknown); a subshell's `cd` is read as if it stayed, the
-  one known blind spot besides the seconds between check and pull. The hook
-  is registered once this code is on `main`, as the state guard was.
+- **No pull guard.** `scripts/r5_pull_check.py` and its hook
+  `r5-pull-gate.sh` (opensrm-pt22) refused a pull of a main checkout while
+  another session's gate read it. A gate in a gate folder reads no main
+  checkout, so they were retired with per-gate locks (opensrm-d7ky.6): pull a
+  main checkout whenever you like.
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
   touches nothing live; the state writer by `test/test_r5_state.py`, the transitions by
-  `test/test_r5_gate.py`, and the
-  pull guard by `test/test_r5_pull_check.py`, in the front door's CI.
+  `test/test_r5_gate.py`, in the front door's CI. The sandbox covers two
+  gates in one repo: both acquire, each writes only its own state, and a
+  reviewer in flight in one does not block the other's dispatch.
 
 ### What a clean gate means
 

@@ -95,7 +95,7 @@ def git(cwd: Path, *args: str) -> str:
 class Gate:
     def __init__(self, root: Path, repo: str, target: str):
         self.root, self.repo, self.target = root, repo, target
-        self.path = r5_state.state_path(root, repo)
+        self.path = r5_state.state_path(root, repo, target)
         try:
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:

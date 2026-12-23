@@ -345,18 +345,6 @@ examples, generator-specific scripts.
     only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
     `test/test_r5_merge_queue.py`, over real git merges, on the runner's
     Python and on 3.9.
-  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
-    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses
-    `git pull`/`merge`/`rebase`/`reset`/`checkout`/`switch` aimed at a
-    member's main checkout while another session's live lock belongs to a
-    repo whose gate reads it. Which gates read a checkout is derived from the
-    repos (the gated repo, the front door via the `.claude/bin` shims,
-    `"../<member>"` paths in `pyproject.toml` and `conftest.py`, every
-    sibling for tests reading `NTHLAYER_ECOSYSTEM_ROOT`); a lock counts until
-    `r5-lock.sh`'s absolute TTL; anything it cannot read refuses. Sibling
-    worktrees are exempt. Reads commands with `shell_scan.py`. Standard
-    library and git only. Tests: `test/test_r5_pull_check.py`, on the
-    runner's Python and on 3.9.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -367,11 +355,15 @@ examples, generator-specific scripts.
     merge inside `"$(...)"` was not seen by the merge check. Standard library
     only. Tests: `test/test_shell_scan.py`, on the runner's Python and on 3.9.
   - `r5_state.py` — the only writer of a gate's state file,
-    `.claude/r5-active-<repo>.json` (opensrm-flni): `init` and `write` read
-    the new state on stdin and refuse (exit 2) unless the repo's lock is
+    `.claude/r5-active-<repo>--<bead>.json`, one per gate beside the gate's
+    lock `.claude/r5-supervisor-<repo>--<target>.lock` (opensrm-flni;
+    per gate since opensrm-d7ky.6, decision
+    `docs/superpowers/decisions/per-gate-locks.md`): `init` and `write` read
+    the new state on stdin and refuse (exit 2) unless the gate's lock is
     held for that bead (or its epic, `--lock-target`) and the state names
-    it; `init` never overwrites, `write` refuses a file naming another bead
-    or an `audit_trail` that does not begin with the one on disk; `path`
+    it; a repo or bead holding `--` is refused (exit 1); `init` never
+    overwrites, `write` refuses a file naming another bead or an
+    `audit_trail` that does not begin with the one on disk; `path`
     prints the file. `hook` is the workspace's PreToolUse hook
     `.claude/hooks/r5-state-guard.sh` (opensrm-uhq8): it refuses a Write,
     Edit, MultiEdit or NotebookEdit on an `r5-active-*.json` path, and a
@@ -428,7 +420,8 @@ examples, generator-specific scripts.
     `test/test_eco_gate.py`, on the runner's Python and on 3.9.
   - `gate_overlap.py` — the kickoff overlap check (opensrm-d7ky.9): the files
     a new batch's branch shares with each branch in flight in its repo (gate
-    folders on a branch, and the repo's `r5-active-<repo>.json` head), each
+    folders on a branch, and each of the repo's `r5-active-<repo>--*.json`
+    heads), each
     read as `git diff --name-only merge-base..tip` against `main@{upstream}`.
     Advisory, exit 0 whatever it finds (3 when a repo or ref cannot be read):
     it steers batch formation, and the merge queue is the guarantee. Standard
@@ -493,7 +486,6 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
-    `test/test_r5_pull_check.py` (opensrm-pt22);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
     `test/test_r5_gate.py` (opensrm-d7ky.5);

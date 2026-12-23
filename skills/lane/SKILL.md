@@ -18,15 +18,17 @@ the hooks, supervisor skills and memory load only from it. Run `bd` from
 
 ## 0. Is this lane free?
 
-One session per repo. Before anything else:
+Several sessions may gate in one repo at once: the lock and state are per gate
+(opensrm-d7ky.6), and each gate runs in its own gate folder. Before anything
+else, see what is in flight:
 
 ```bash
 cd <ROOT>/opensrm && bd list --status in_progress --label repo:<repo> --json
-ls <ROOT>/.claude/r5-active-<repo>.json <ROOT>/.claude/r5-supervisor-<repo>.lock 2>/dev/null
+ls <ROOT>/.claude/r5-active-<repo>--*.json <ROOT>/.claude/r5-supervisor-<repo>--*.lock 2>/dev/null
 ```
 
-An in-progress batch you did not claim in this session is another lane's, or
-an earlier session's. Resume it only if the user says this session is that
+An in-progress batch you did not claim in this session is another session's,
+or an earlier session's: leave it, and take a different ready bead. Resume it only if the user says this session is that
 lane; otherwise stop and say whose it looks like. Never edit or remove another
 gate's state or lock: the hooks refuse it, and the owner removes it by hand.
 
@@ -39,8 +41,7 @@ gate's state or lock: the hooks refuse it, and the owner removes it by hand.
      `NO-CEILING` `DUPLICATE-NAME` `DUPLICATE-SCRIPT` `SIBLING-MISSING`
      `PARSE-ERROR` `SKILL-MISSING` `SKILL-DRIFT`): stop: start no batch
      while one stands (the gate would refuse later anyway). Then clear it:
-     `SKILL-*`: pull the front door's main checkout (between gates, section
-     7), then run `<ROOT>/nthlayer/scripts/install-skills.sh`. A finding in
+     `SKILL-*`: pull the front door's main checkout (section 7), then run `<ROOT>/nthlayer/scripts/install-skills.sh`. A finding in
      `<repo>`'s own floor or lock: that fix is this lane's next batch, so
      file or take its bead and start section 2 with it. Anything else: report
      it and wait.
@@ -90,9 +91,9 @@ above assume they match. The member's remote is whatever `main` tracks
 The overlap check lists files the branch shares with other branches in flight:
 re-form the batch to avoid one if you can; the merge queue (section 5) is the
 guarantee. Never `claude --worktree` or agent `isolation: worktree` on a Python
-member: siblings must be siblings. Gate folders (`/r5-supervise --folder`) are
-opt-in until per-gate locks land (opensrm-d7ky.6; opensrm-uyqr updates this
-section then).
+member: siblings must be siblings. Every gate runs in a gate folder
+(`/r5-supervise --folder`) now that locks are per gate (opensrm-d7ky.6;
+opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
 
 ## 3. Work
 
@@ -115,8 +116,8 @@ section then).
 
 ## 4. Gate
 
-`/r5-supervise --batch <batch>`. Never merge before it. If the repo's lock or
-state file is held: wait (a background watcher, not a sleep loop), and if it
+`/r5-supervise --batch <batch>`. Never merge before it. If this gate's lock or
+state file is held by another session (the same bead claimed twice): wait (a background watcher, not a sleep loop), and if it
 looks abandoned, report it to the user with the evidence (last audit event,
 lock age) instead of touching it. A gate that escalates (a design question it
 cannot record as a decision, an unrunnable kill check, a non-converging pass)
@@ -159,9 +160,9 @@ floor-bump PR, not a red `main`.
 
 ## 7. Loop
 
-1. Pull `<repo>`'s main checkout, and the front door's if the batch was there,
-   only between gates: the pull guard refuses while another session's live
-   gate reads it. Wait; never remove another session's lock.
+1. Pull `<repo>`'s main checkout, and the front door's if the batch was there.
+   Gates run in gate folders, so a pull never changes what a gate in flight
+   tests (opensrm-d7ky.6); never remove another session's lock.
 2. If the batch added or renamed a skill under the front door's `skills/`, run
    `<ROOT>/nthlayer/scripts/install-skills.sh` (an existing skill's link
    follows main by itself).
