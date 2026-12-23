@@ -111,3 +111,17 @@ def test_newest_upgrade_names_the_ranges_and_keeps_the_majors_before():
     pin = " ".join(section[pin_at:pin_at + 2])
     kept = _named_majors(pin.split("keeps", 1)[1].split())
     assert kept == {t: majors[t] - 1 for t in installs}, (kept, installs)
+
+
+def test_newest_upgrade_bullets_name_the_ranges_majors():
+    """Each "- **<tier> N:**" bullet in the newest section names its range's major."""
+    majors = _majors()
+    _, section = _newest_upgrade()
+    labels = {}
+    for line in section:
+        if line.startswith("- **") and line.count("**") >= 2:
+            label = line[4:line.index("**", 4)].rstrip(":").split()
+            if len(label) == 2 and label[0] in TIERS:
+                labels[label[0]] = int(label[1])
+    assert labels, section
+    assert labels == {t: majors[t] for t in labels}, (labels, majors)
