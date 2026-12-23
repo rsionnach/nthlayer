@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Guarded writes to a gate's state file, r5-active-<repo>.json [opensrm-flni].
+"""Guarded writes to a gate's state file, r5-active-<repo>--<bead>.json [opensrm-flni].
 
-A gate's state file sits beside the repo's supervisor lock in the ecosystem
-root's ``.claude/``:
+A gate's state file sits beside its supervisor lock in the ecosystem root's
+``.claude/``. Both are per gate, keyed by the gated repo and the bead (or
+batch bead), so two gates in one repo run at once [opensrm-d7ky.6]:
 
-    <root>/.claude/r5-supervisor-<repo>.lock   the lock (r5-lock.sh)
-    <root>/.claude/r5-active-<repo>.json       the gate's state
+    <root>/.claude/r5-supervisor-<repo>--<target>.lock   the lock (r5-lock.sh)
+    <root>/.claude/r5-active-<repo>--<bead>.json         the gate's state
+
+``--`` occurs in no repo name and no bead id (both are checked), so a name
+splits back into its repo and bead. They were one pair per repo until
+opensrm-d7ky.6.
 
 Supervisors used to write the state with jq, and nothing checked the lock
 or whose gate the file held. On 2026-12-17 an intruding session, gating
@@ -16,15 +21,20 @@ refuses both:
 
     init  --repo R --target B [--lock-target L] < state.json   create it
     write --repo R --target B [--lock-target L] < state.json   replace it
-    path  --repo R                                              print its path
+    path  --repo R --target B                                   print its path
 
-Both writes refuse (exit 2, the reason on stderr) unless the repo's lock is
-held for the run writing: the lock file names ``repo`` R and ``target`` L.
-L defaults to B. epic-executor passes ``--lock-target <epic-id>``, because it
+Both writes refuse (exit 2, the reason on stderr) unless the gate's lock is
+held for the run writing: the lock file for R and L exists and names ``repo``
+R and ``target`` L. L defaults to B. epic-executor passes ``--lock-target <epic-id>``, because it
 holds the lock for the epic while it writes each task's state. The lock's
 session id is not compared, because it has been seen to change inside one
 session (opensrm-gamw), which is why r5-lock.sh keys ownership on the target
-too. The new state must name ``target_bead`` B. ``init`` refuses when the
+too. The new state must name ``target_bead`` B, and, when L is not B, name
+its lock as ``lock_target`` L: the dispatch hook finds the states of a
+session's gate by ``lock_target`` (else ``target_bead``), because an epic's
+tasks need not have ids derived from the epic's [opensrm-d7ky.6]. A state
+whose ``lock_target`` is not the lock the writer holds is refused, as is one
+naming ``lock_target`` B, which says nothing. ``init`` refuses when the
 file exists. ``write`` refuses unless the file on disk names B, and unless
 the new ``audit_trail`` begins with the old one: the trail is append-only.
 
@@ -69,7 +79,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-_REPO_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SEP = "--"
 
 
 class Refused(Exception):
@@ -82,26 +93,32 @@ class Unusable(Exception):
     instead, exit 2: without a readable lock, no write is allowed."""
 
 
-def state_path(root: Path, repo: str) -> Path:
-    return root / ".claude" / f"r5-active-{repo}.json"
+def _check_key(value: str, what: str) -> None:
+    if not _KEY.match(value) or SEP in value:
+        raise Unusable(f"{what} must be a name of letters, digits, '.', '_' and '-' "
+                       f"with no {SEP!r}, got {value!r}")
 
 
-def lock_path(root: Path, repo: str) -> Path:
-    return root / ".claude" / f"r5-supervisor-{repo}.lock"
+def state_path(root: Path, repo: str, bead: str) -> Path:
+    _check_key(repo, "--repo")
+    _check_key(bead, "--target")
+    return root / ".claude" / f"r5-active-{repo}{SEP}{bead}.json"
 
 
-def _check_repo(repo: str) -> None:
-    if not _REPO_KEY.match(repo):
-        raise Unusable(f"--repo must be a member repo name, got {repo!r}")
+def lock_path(root: Path, repo: str, target: str) -> Path:
+    _check_key(repo, "--repo")
+    _check_key(target, "the lock target")
+    return root / ".claude" / f"r5-supervisor-{repo}{SEP}{target}.lock"
 
 
 def check_lock(root: Path, repo: str, target: str) -> None:
-    """Refuse unless the repo's lock is held for ``target``."""
-    path = lock_path(root, repo)
+    """Refuse unless the gate's lock is held for ``target`` in ``repo``."""
+    path = lock_path(root, repo, target)
     try:
         lock = json.loads(path.read_text())
     except FileNotFoundError:
-        raise Refused(f"no lock for {repo}: acquire it first (r5-lock.sh acquire ... --repo {repo})") from None
+        raise Refused(f"no lock for {target} in {repo}: acquire it first "
+                      f"(r5-lock.sh acquire ... {target} --repo {repo})") from None
     except (OSError, ValueError) as exc:
         raise Refused(f"lock {path} is unreadable: {exc}") from None
     if not isinstance(lock, dict):
@@ -109,10 +126,7 @@ def check_lock(root: Path, repo: str, target: str) -> None:
     if lock.get("repo") != repo:
         raise Refused(f"lock {path} names repo {lock.get('repo')!r}, not {repo!r}")
     if lock.get("target") != target:
-        raise Refused(
-            f"the {repo} lock is held for {lock.get('target')!r} "
-            f"(supervisor {lock.get('supervisor')!r}), not {target!r}"
-        )
+        raise Refused(f"lock {path} names target {lock.get('target')!r}, not {target!r}")
 
 
 def _parse_state(text: str, what: str) -> dict:
@@ -127,9 +141,18 @@ def _parse_state(text: str, what: str) -> dict:
     return state
 
 
-def _check_target(state: dict, target: str, what: str) -> None:
+def _check_target(state: dict, target: str, what: str, lock_target: str | None = None) -> None:
     if state.get("target_bead") != target:
         raise Refused(f"{what} names target_bead {state.get('target_bead')!r}, not {target!r}")
+    want = lock_target if lock_target and lock_target != target else None
+    got = state.get(LOCK_TARGET)
+    if got != want:
+        raise Refused(
+            f"{what} names {LOCK_TARGET} {got!r}, not {want!r}: a state written under "
+            "another bead's lock names that lock, and only then")
+
+
+LOCK_TARGET = "lock_target"
 
 
 def _dump(state: dict) -> str:
@@ -137,15 +160,14 @@ def _dump(state: dict) -> str:
 
 
 def init(root: Path, repo: str, target: str, text: str, lock_target: str | None = None) -> Path:
-    _check_repo(repo)
+    path = state_path(root, repo, target)
     new = _parse_state(text, "the new state")
     check_lock(root, repo, lock_target or target)
-    _check_target(new, target, "the new state")
-    path = state_path(root, repo)
+    _check_target(new, target, "the new state", lock_target)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
-        raise Refused(f"{path} exists: another gate's state, or this one's (use write)") from None
+        raise Refused(f"{path} exists: this gate's state is already made (use write)") from None
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(_dump(new))
@@ -157,9 +179,8 @@ def init(root: Path, repo: str, target: str, text: str, lock_target: str | None 
 
 
 def write(root: Path, repo: str, target: str, text: str, lock_target: str | None = None) -> Path:
-    _check_repo(repo)
+    path = state_path(root, repo, target)
     check_lock(root, repo, lock_target or target)
-    path = state_path(root, repo)
     # Before the new state is parsed: after an archive removes the file, the
     # usual `jq ... "$(path)" | write` pipeline feeds an empty stdin, and that
     # must read as this refusal, not as unreadable input.
@@ -168,9 +189,9 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
     except FileNotFoundError:
         raise Refused(f"{path} does not exist (archived, or use init)") from None
     new = _parse_state(text, "the new state")
-    _check_target(new, target, "the new state")
+    _check_target(new, target, "the new state", lock_target)
     old = _parse_state(before, str(path))
-    _check_target(old, target, str(path))
+    _check_target(old, target, str(path), lock_target)
     old_trail, new_trail = old["audit_trail"], new["audit_trail"]
     if new_trail[: len(old_trail)] != old_trail:
         raise Refused(f"the new audit_trail does not begin with the {len(old_trail)} events in {path}: it is append-only")
@@ -365,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--lock-target", help="the lock's target, when it is not --target (an epic)")
     p = sub.add_parser("path")
     p.add_argument("--repo", required=True)
+    p.add_argument("--target", required=True, help="the bead the state is for")
     sub.add_parser("hook", help="PreToolUse payload on stdin")
     args = parser.parse_args(argv)
     if args.cmd == "hook":
@@ -375,8 +397,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     try:
         if args.cmd == "path":
-            _check_repo(args.repo)
-            print(state_path(root, args.repo))
+            print(state_path(root, args.repo, args.target))
             return 0
         text = sys.stdin.read()
         fn = init if args.cmd == "init" else write

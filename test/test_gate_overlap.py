@@ -83,8 +83,9 @@ def folder(root: Path, batch: str, branch_name, at: str | None = None) -> Path:
 
 
 def state(root: Path, bead: str, head: str) -> None:
+    """A gate state as r5_state.py names it: one per gate (opensrm-d7ky.6)."""
     (root / ".claude").mkdir(exist_ok=True)
-    (root / ".claude" / f"r5-active-{MEMBER}.json").write_text(json.dumps(
+    (root / ".claude" / f"r5-active-{MEMBER}--{bead}.json").write_text(json.dumps(
         {"target_bead": bead, "diff_range": {MEMBER: {"base": "1" * 40, "head": head}}}))
 
 
@@ -173,6 +174,30 @@ def test_a_gate_state_without_a_folder_counts_by_its_head(eco):
     state(eco, "opensrm-a", tip)
     [entry] = go.overlap(eco, MEMBER, "batch-b")["in_flight"]
     assert entry["source"].startswith("gate state") and entry["overlap"] == ["src/core.py"]
+
+
+def test_every_gate_state_in_the_repo_counts(eco):
+    # two gates in one repo, neither in a folder [opensrm-d7ky.6]
+    repo = eco / MEMBER
+    a = branch(repo, "batch-a", "src/core.py")
+    c = branch(repo, "batch-c", "src/c.py")
+    branch(repo, "batch-b", "src/core.py", "src/c.py")
+    state(eco, "opensrm-a", a)
+    state(eco, "opensrm-c", c)
+    entries = go.overlap(eco, MEMBER, "batch-b")["in_flight"]
+    assert sorted(e["overlap"][0] for e in entries) == ["src/c.py", "src/core.py"]
+
+
+def test_a_state_of_a_repo_whose_name_extends_the_members_is_not_read(eco):
+    # nthlayer-workers--*.json must not match nthlayer-workers-x's states
+    repo = eco / MEMBER
+    tip = branch(repo, "batch-a", "src/core.py")
+    branch(repo, "batch-b", "src/core.py")
+    # its diff_range names MEMBER too, so only the file name keeps it out
+    (eco / ".claude").mkdir(exist_ok=True)
+    (eco / ".claude" / f"r5-active-{MEMBER}-x--opensrm-a.json").write_text(json.dumps(
+        {"target_bead": "opensrm-a", "diff_range": {MEMBER: {"base": "1" * 40, "head": tip}}}))
+    assert go.overlap(eco, MEMBER, "batch-b")["in_flight"] == []
 
 
 def test_a_state_and_its_folder_count_once(eco):
