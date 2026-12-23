@@ -163,6 +163,19 @@ else
     fail "expected a link to $WORK/fd2/skills/lane, got exit $rc: $out"
 fi
 
+echo "=== Test: relative --root and --front-door still give a link that resolves ==="
+RR="$WORK/relative-root"
+mkdir -p "$RR/.claude" "$RR/nthlayer/skills/lane"
+printf 'lane\n' > "$RR/nthlayer/skills/lane/SKILL.md"
+rc=0; out="$(cd "$RR" && bash "$INSTALL" --root . --front-door nthlayer 2>&1)" || rc=$?
+target="$(readlink "$RR/.claude/skills/lane" 2>/dev/null)"
+if (( rc == 0 )) && [[ -e "$RR/.claude/skills/lane" && "$target" == /* \
+        && "$(cd "$RR/.claude/skills/lane" && pwd -P)" == "$(cd "$RR/nthlayer/skills/lane" && pwd -P)" ]]; then
+    pass "relative paths are made absolute: the link resolves to the front door's copy"
+else
+    fail "expected an absolute link resolving to $RR/nthlayer/skills/lane, got exit $rc link=$target: $out"
+fi
+
 echo "=== Test: with no --root, the root is two levels above the script ==="
 # As installed: <root>/nthlayer/scripts/install-skills.sh, front door <root>/nthlayer.
 D="$WORK/default-root"
