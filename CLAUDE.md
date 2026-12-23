@@ -514,7 +514,9 @@ examples, generator-specific scripts.
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
     fake nthlayer replaying `test/fixtures/action/`, recorded from the
     pinned generate by `record.sh`);
-    `test/test_release_please_tags.py` (opensrm-j6ou); and
+    `test/test_release_please_tags.py` (opensrm-j6ou);
+    `test/test_meta_readme.py` (opensrm-1yk3: the meta-package README's
+    stated majors and newest upgrade section match the ranges and manifest); and
     `test/test_docs_site_assets.py` (opensrm-wwfc.3: every extra_css file
     and every url() in it exists, which `mkdocs build --strict` does not
     check).
