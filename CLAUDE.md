@@ -634,6 +634,13 @@ examples, generator-specific scripts.
     the runner's own save and restore, core and workers in one process,
     siblings at `main`; nightly, and on PRs/pushes touching the test, the
     workflow or `pyproject.toml` (opensrm-gjf0, from opensrm-youu).
+  - `core-feed-lease-seam.yml` — `test/test_core_feed_lease_seam.py`:
+    common's `CoreAPIClient` change feed (`get_events`, `iter_events`) and
+    named leases against the real core app in one process, siblings at
+    `main`: paging, resume, the kinds filter, an unknown kind's 422, a
+    drained long poll, and a lease granted, renewed, held, released and gone,
+    with names that need quoting; nightly, and on PRs/pushes touching the
+    test, the workflow or `pyproject.toml` (opensrm-emlf.2, from opensrm-4m8e).
   - `action-smoke.yml` — the GitHub Action run as consumers run it
     (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
     manifest passes and one the parser refuses fails the action; nightly
