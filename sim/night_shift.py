@@ -12,13 +12,14 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 # Run as a script from anywhere: the repo root holds eval/ and sim/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from eval.cases import signal_lead  # noqa: E402
-from sim.fleet import DEFAULT_CLUSTERS, build_fleet  # noqa: E402
+from sim.fleet import DEFAULT_CLUSTERS, Cluster, build_fleet  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES, make_incident, night_mix  # noqa: E402
 from sim.schedule import COOLDOWN_SECONDS, Scheduler  # noqa: E402
 
@@ -26,34 +27,49 @@ DEFAULT_SEED = 20261216
 PLAN_PREVIEW = 10
 
 
-def _plan(args: argparse.Namespace) -> int:
-    fleet = build_fleet(args.seed, args.clusters)
+@dataclass(frozen=True)
+class Plan:
+    """What ``plan`` prints, as data: the fleet, the ceiling, the exact mix
+    and the first incidents' clusters."""
+    fleet: list[Cluster]
+    ceiling: int
+    counts: dict[tuple[str, str], int]
+    preview: list[tuple[int, str, str, str, str]]  # n, cluster, shape, clarity, scored
+
+
+def build_plan(seed: int, incidents: int, hours: float, clusters: int) -> Plan:
+    fleet = build_fleet(seed, clusters)
     by_name = {c.name: c for c in fleet}
     scheduler = Scheduler(list(by_name))
-    ceiling = scheduler.ceiling(args.hours)
-    mix = night_mix(args.incidents, args.seed)
-
-    print(f"Night Shift plan: seed {args.seed}, {args.incidents} incidents, {args.hours:g} h")
-    print(f"Fleet: {len(fleet)} clusters, {sum(len(c.services) for c in fleet)} services; "
-          f"cooldown {COOLDOWN_SECONDS} s per cluster")
-    fits = "fits" if args.incidents <= ceiling else "does NOT fit; the run stops at --hours"
-    print(f"Ceiling: {ceiling} incidents in {args.hours:g} h ({fits})")
-    print()
-    counts = Counter(mix)
-    print(f"{'shape':<20}" + "".join(f"{c:>11}" for c in CLARITIES) + f"{'total':>8}")
-    for shape in SHAPES:
-        row = [counts[(shape, c)] for c in CLARITIES]
-        print(f"{shape:<20}" + "".join(f"{n:>11}" for n in row) + f"{sum(row):>8}")
-    print()
+    mix = night_mix(incidents, seed)
     # The first incidents back to back (zero duration): which cluster each takes.
+    preview = []
     now = 0.0
     for n, (shape, clarity) in enumerate(mix[:PLAN_PREVIEW]):
         name = scheduler.next_cluster()
-        incident = make_incident(n, args.seed, by_name[name], shape, clarity)
+        incident = make_incident(n, seed, by_name[name], shape, clarity)
         now = scheduler.start_time(name, now, lead=signal_lead(incident.case))
         scheduler.record(name, now)
-        print(f"#{n:<4} {name:<12} {shape:<18} {clarity:<10} "
-              f"scored {incident.case.answer_key['scored_service']}")
+        preview.append((n, name, shape, clarity, incident.case.answer_key["scored_service"]))
+    return Plan(fleet=fleet, ceiling=scheduler.ceiling(hours), counts=dict(Counter(mix)),
+                preview=preview)
+
+
+def _plan(args: argparse.Namespace) -> int:
+    plan = build_plan(args.seed, args.incidents, args.hours, args.clusters)
+    print(f"Night Shift plan: seed {args.seed}, {args.incidents} incidents, {args.hours:g} h")
+    print(f"Fleet: {len(plan.fleet)} clusters, {sum(len(c.services) for c in plan.fleet)} services; "
+          f"cooldown {COOLDOWN_SECONDS} s per cluster")
+    fits = "fits" if args.incidents <= plan.ceiling else "does NOT fit; the run stops at --hours"
+    print(f"Ceiling: {plan.ceiling} incidents in {args.hours:g} h ({fits})")
+    print()
+    print(f"{'shape':<20}" + "".join(f"{c:>11}" for c in CLARITIES) + f"{'total':>8}")
+    for shape in SHAPES:
+        row = [plan.counts.get((shape, c), 0) for c in CLARITIES]
+        print(f"{shape:<20}" + "".join(f"{n:>11}" for n in row) + f"{sum(row):>8}")
+    print()
+    for n, name, shape, clarity, scored in plan.preview:
+        print(f"#{n:<4} {name:<12} {shape:<18} {clarity:<10} scored {scored}")
     return 0
 
 

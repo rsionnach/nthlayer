@@ -96,6 +96,26 @@ def test_ceiling_is_clusters_times_cooldowns():
 
 def test_plan_runs_without_core_or_model(capsys):
     assert main(["plan", "--incidents", "40", "--hours", "1", "--seed", "3"]) == 0
+    assert capsys.readouterr().out
+
+
+def test_plan_counts_the_exact_mix_and_previews_distinct_clusters():
+    from collections import Counter
+
+    from sim.night_shift import PLAN_PREVIEW, build_plan
+    from sim.recipes import night_mix
+
+    plan = build_plan(seed=3, incidents=40, hours=1, clusters=24)
+    assert plan.counts == Counter(night_mix(40, 3))
+    assert sum(plan.counts.values()) == 40
+    assert len(plan.fleet) == 24
+    assert plan.ceiling == Scheduler([c.name for c in plan.fleet]).ceiling(1)
+    # Back to back, each incident takes the cluster idle longest: the first
+    # ten, with 24 clusters free, are on ten different clusters.
+    assert [n for n, *_ in plan.preview] == list(range(PLAN_PREVIEW))
+    clusters = [name for _, name, *_ in plan.preview]
+    assert len(set(clusters)) == PLAN_PREVIEW, clusters
+    assert [(shape, clarity) for _, _, shape, clarity, _ in plan.preview] == night_mix(40, 3)[:PLAN_PREVIEW]
 
 
 @pytest.mark.parametrize("argv", [["plan", "--incidents", "0"], ["plan", "--hours", "0"],
@@ -113,6 +133,13 @@ def test_start_clears_the_previous_start_by_the_next_incidents_lead():
     assert scheduler.start_time("b", 100.0, lead=106) == 100.0 + 106 + MIN_SPACING_SECONDS
     # Later than that already: now wins.
     assert scheduler.start_time("b", 500.0, lead=106) == 500.0
+    # Recording an earlier time never moves a cluster's last change, nor the
+    # last start, back.
+    late = Scheduler(["x", "y"])
+    late.record("x", 500.0)
+    late.record("x", 100.0)
+    assert late.start_time("x", 0.0) == 500.0 + COOLDOWN_SECONDS
+    assert late.start_time("y", 0.0) == 500.0 + MIN_SPACING_SECONDS
     # On its own cluster the cooldown counts the lead too.
     assert scheduler.start_time("a", 100.0, lead=106) == 100.0 + COOLDOWN_SECONDS + 106
     # The first start of a night waits for nothing.
@@ -133,13 +160,14 @@ async def _run_night(incidents, fleet, tmp_path):
     import eval.harness as harness
     from eval.cases import signal_lead
     from eval.harness import CORE_URL, RunConfig, RunResult, _InProcessClient
+    from sim.fleet import manifest as fleet_manifest
 
     specs = tmp_path / "specs"
     specs.mkdir()
     for incident in incidents:
         for service in incident.case.topology:
             (specs / f"{service['name']}.yaml").write_text(
-                yaml.safe_dump(harness._manifest(service), sort_keys=False))
+                yaml.safe_dump(fleet_manifest(service), sort_keys=False))
     catalogue = ManifestCatalogue(specs)
     catalogue.load()
     store = Store(str(tmp_path / "core.db"))

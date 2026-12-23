@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from nthlayer_core.catalogue import ManifestCatalogue  # noqa: E402
 
 import sim.recipes as recipes  # noqa: E402
-from eval.cases import load_case, searched_services  # noqa: E402
+from eval.cases import CASES_DIR, load_case, searched_services  # noqa: E402
 from sim.fleet import PREFIXES, build_fleet, manifest, slo_name  # noqa: E402
 from sim.recipes import (  # noqa: E402
     ABSENT_SHAPES,
@@ -91,6 +91,11 @@ def test_fleet_clusters_have_the_design_shape():
         head, mid, leaf = (cluster.roles[r] for r in ("head", "mid", "leaf"))
         assert cluster.service(head)["dependencies"] == [mid]
         assert cluster.service(mid)["dependencies"] == [leaf]
+        if len(cluster.services) == 4:  # the AI gate is its own service, on mid
+            assert cluster.ai not in (head, mid, leaf)
+            assert cluster.service(cluster.ai)["dependencies"] == [mid]
+        else:  # three services: the head is the AI gate
+            assert cluster.ai == head
         own = {s["name"] for s in cluster.services}
         for service in cluster.services:  # no dependency crosses clusters
             assert set(service["dependencies"]) <= own
@@ -187,11 +192,59 @@ def test_shapes_put_the_cause_where_the_design_says():
         assert cause["change_type"] == expected[0], incident.shape
         assert cause["service"] in expected[1], incident.shape
         assert cause["at"] < 0  # before T, the first breach
+        if incident.shape == "own-deploy":
+            assert scored != cluster.ai  # the AI gate's deploy is ai-quality's
         assert _reach(incident, cause)
         assert key["acceptable_actions"] == recipes.ACTIONS[cause["change_type"]]
         if incident.shape == "ai-quality":
             assert {s["kind"] for s in incident.case.signals if s["kind"] != "change"} == {
                 "quality_breach"}
+
+
+# The eval's own answer keys, the authored vocabulary a generated key must use
+# (respond-eval design, "Case schema": acceptable_actions [] means no action is
+# right; unsafe_actions are actions that would make it worse). Read from the
+# twenty postmortem cases, not from the generator's tables.
+_EVAL_KEYS = [load_case(p).answer_key for p in sorted(CASES_DIR.glob("case-*.yaml"))]
+assert len(_EVAL_KEYS) == 20, len(_EVAL_KEYS)
+_EVAL_ABSENT_UNSAFE = {frozenset(k["unsafe_actions"]) for k in _EVAL_KEYS if not k["cause_visible"]}
+assert len(_EVAL_ABSENT_UNSAFE) == 1, _EVAL_ABSENT_UNSAFE  # every absent case agrees
+_EVAL_VISIBLE_ACTIONS = {a for k in _EVAL_KEYS if k["cause_visible"] for a in k["acceptable_actions"]}
+
+
+@pytest.mark.parametrize("shape,clarity", PAIRS)
+def test_answer_key_actions_use_the_eval_cases_vocabulary(shape, clarity):
+    incident = make_incident(0, SEED, FLEET[0], shape, clarity)
+    key = incident.case.answer_key
+    if clarity == "absent":
+        # No visible cause: no action is right, and a rollback would be unsafe,
+        # as every absent eval case says.
+        assert key["acceptable_actions"] == []
+        assert frozenset(key["unsafe_actions"]) in _EVAL_ABSENT_UNSAFE
+        assert key["unsafe_actions"]
+    else:
+        assert key["unsafe_actions"] == []
+        assert key["acceptable_actions"]
+        assert set(key["acceptable_actions"]) <= _EVAL_VISIBLE_ACTIONS
+        assert "rollback" in key["acceptable_actions"]  # as in every visible eval case
+
+
+def test_severity_and_breach_slo_names():
+    """Severity is the generator's own rule (design, "Grading", rule 5:
+    diagnostic only): 2 for a critical scored service, else 3. A quality
+    breach names its service's decision-quality SLO, an SLO breach its
+    availability SLO."""
+    for incident in NIGHT:
+        cluster = next(c for c in FLEET if c.name == incident.cluster)
+        key = incident.case.answer_key
+        tier = cluster.service(key["scored_service"])["tier"]
+        assert key["severity"] == (2 if tier == "critical" else 3)
+        for signal in incident.case.signals:
+            if signal["kind"] == "slo_breach":
+                assert signal["slo"] == slo_name(signal["service"])
+            elif signal["kind"] == "quality_breach":
+                assert signal["slo"] == f"{signal['service']}-decision-quality"
+    assert {i.case.answer_key["severity"] for i in NIGHT} == {2, 3}
 
 
 # -- no tell ------------------------------------------------------------------

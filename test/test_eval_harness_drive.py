@@ -197,3 +197,10 @@ async def test_respond_settles_on_this_cases_incidents_not_an_earlier_stuck_one(
                 known_snapshot_ids=set())
     assert respond.cycles == 1
     assert result.incident is not None and result.stage_error is None
+
+
+def test_respond_module_forwards_the_root_cause_threshold():
+    config = RunConfig(model="stub-model", root_cause_threshold=0.42)
+    module = respond_module(config, _CappedClient([], cap=1))
+    assert module.config.root_cause_threshold == 0.42
+    assert module.config.model == "stub-model"
