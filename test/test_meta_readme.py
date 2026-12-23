@@ -91,6 +91,22 @@ def _named_majors(words: list[str], prefix: str = "") -> dict[str, int]:
     return found
 
 
+def _opening(section: list[str]) -> list[str]:
+    """A section's first paragraph: the heading, a blank line, then this."""
+    opening: list[str] = []
+    for line in section[1:]:
+        if line.strip():
+            opening.append(line)
+        elif opening:
+            break
+    return opening
+
+
+def _installs(opening: list[str]) -> dict[str, int]:
+    """The "nthlayer-<tier> N.x" majors an opening says it now installs."""
+    return _named_majors(" ".join(opening).split(), prefix="nthlayer-")
+
+
 def test_newest_upgrade_names_the_ranges_and_keeps_the_majors_before():
     """A range raised without a new section, or a section naming other
     majors, fails: the newest section's opening paragraph ("now installs
@@ -98,13 +114,8 @@ def test_newest_upgrade_names_the_ranges_and_keeps_the_majors_before():
     each of those tiers one major lower."""
     majors = _majors()
     _, section = _newest_upgrade()
-    opening = []
-    for line in section[1:]:  # the heading, then a blank line, then the paragraph
-        if line.strip():
-            opening.append(line)
-        elif opening:
-            break
-    installs = _named_majors(" ".join(opening).split(), prefix="nthlayer-")
+    opening = _opening(section)
+    installs = _installs(opening)
     assert installs, opening
     assert installs == {t: majors[t] for t in installs}, (installs, majors)
     pin_at = next(i for i, line in enumerate(section) if "Pin `nthlayer<" in line)
@@ -125,3 +136,5 @@ def test_newest_upgrade_bullets_name_the_ranges_majors():
                 labels[label[0]] = int(label[1])
     assert labels, section
     assert labels == {t: majors[t] for t in labels}, (labels, majors)
+    # Every tier the opening says it now installs has its own bullet.
+    assert set(labels) == set(_installs(_opening(section)))
