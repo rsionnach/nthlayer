@@ -29,7 +29,12 @@ R and ``target`` L. L defaults to B. epic-executor passes ``--lock-target <epic-
 holds the lock for the epic while it writes each task's state. The lock's
 session id is not compared, because it has been seen to change inside one
 session (opensrm-gamw), which is why r5-lock.sh keys ownership on the target
-too. The new state must name ``target_bead`` B. ``init`` refuses when the
+too. The new state must name ``target_bead`` B, and, when L is not B, name
+its lock as ``lock_target`` L: the dispatch hook finds the states of a
+session's gate by ``lock_target`` (else ``target_bead``), because an epic's
+tasks need not have ids derived from the epic's [opensrm-d7ky.6]. A state
+whose ``lock_target`` is not the lock the writer holds is refused, as is one
+naming ``lock_target`` B, which says nothing. ``init`` refuses when the
 file exists. ``write`` refuses unless the file on disk names B, and unless
 the new ``audit_trail`` begins with the old one: the trail is append-only.
 
@@ -136,9 +141,18 @@ def _parse_state(text: str, what: str) -> dict:
     return state
 
 
-def _check_target(state: dict, target: str, what: str) -> None:
+def _check_target(state: dict, target: str, what: str, lock_target: str | None = None) -> None:
     if state.get("target_bead") != target:
         raise Refused(f"{what} names target_bead {state.get('target_bead')!r}, not {target!r}")
+    want = lock_target if lock_target and lock_target != target else None
+    got = state.get(LOCK_TARGET)
+    if got != want:
+        raise Refused(
+            f"{what} names {LOCK_TARGET} {got!r}, not {want!r}: a state written under "
+            "another bead's lock names that lock, and only then")
+
+
+LOCK_TARGET = "lock_target"
 
 
 def _dump(state: dict) -> str:
@@ -149,7 +163,7 @@ def init(root: Path, repo: str, target: str, text: str, lock_target: str | None 
     path = state_path(root, repo, target)
     new = _parse_state(text, "the new state")
     check_lock(root, repo, lock_target or target)
-    _check_target(new, target, "the new state")
+    _check_target(new, target, "the new state", lock_target)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -175,9 +189,9 @@ def write(root: Path, repo: str, target: str, text: str, lock_target: str | None
     except FileNotFoundError:
         raise Refused(f"{path} does not exist (archived, or use init)") from None
     new = _parse_state(text, "the new state")
-    _check_target(new, target, "the new state")
+    _check_target(new, target, "the new state", lock_target)
     old = _parse_state(before, str(path))
-    _check_target(old, target, str(path))
+    _check_target(old, target, str(path), lock_target)
     old_trail, new_trail = old["audit_trail"], new["audit_trail"]
     if new_trail[: len(old_trail)] != old_trail:
         raise Refused(f"the new audit_trail does not begin with the {len(old_trail)} events in {path}: it is append-only")

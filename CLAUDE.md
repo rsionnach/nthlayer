@@ -345,6 +345,15 @@ examples, generator-specific scripts.
     only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
     `test/test_r5_merge_queue.py`, over real git merges, on the runner's
     Python and on 3.9.
+  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
+    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses a
+    git pull, merge, rebase, reset, checkout or switch aimed at a member's
+    main checkout while another session's live lock belongs to a repo whose
+    gate reads it. Retired by per-gate locks (opensrm-d7ky.6): their install
+    unregisters the hook, and opensrm-z92k then deletes the script and its
+    test, kept until then because the live hook refuses every git command
+    when the script is missing. Tests: `test/test_r5_pull_check.py`, on the
+    runner's Python and on 3.9.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -361,7 +370,9 @@ examples, generator-specific scripts.
     `docs/superpowers/decisions/per-gate-locks.md`): `init` and `write` read
     the new state on stdin and refuse (exit 2) unless the gate's lock is
     held for that bead (or its epic, `--lock-target`) and the state names
-    it; a repo or bead holding `--` is refused (exit 1); `init` never
+    it, a state written under another bead's lock (an epic's) naming that
+    lock as `lock_target`, which the dispatch hook finds it by; a repo or
+    bead holding `--` is refused (exit 1); `init` never
     overwrites, `write` refuses a file naming another bead or an
     `audit_trail` that does not begin with the one on disk; `path`
     prints the file. `hook` is the workspace's PreToolUse hook
@@ -486,6 +497,7 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
+    `test/test_r5_pull_check.py` (opensrm-pt22, until opensrm-z92k);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
     `test/test_r5_gate.py` (opensrm-d7ky.5);

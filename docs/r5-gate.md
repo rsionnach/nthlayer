@@ -441,7 +441,10 @@ that is the provenance pass's kill check.
   with a new version, both reading the new state on stdin; `path` prints the
   file, as `r5-lock.sh state-path` does. Each write refuses unless the
   gate's lock is held for the bead being written (or for its epic, with
-  `--lock-target`, under epic-executor) and the state names that bead;
+  `--lock-target`, under epic-executor) and the state names that bead (and,
+  under an epic's lock, names the epic as `lock_target`, which is how the
+  dispatch hook finds a task's state: a task's id need not derive from the
+  epic's);
   `init` never overwrites, and `write` refuses a file that names another
   bead or an `audit_trail` that does not begin with the one on disk.
   Supervisors used to write it with jq, and on 2026-12-17 an intruding
@@ -496,8 +499,11 @@ that is the provenance pass's kill check.
 - **No pull guard.** `scripts/r5_pull_check.py` and its hook
   `r5-pull-gate.sh` (opensrm-pt22) refused a pull of a main checkout while
   another session's gate read it. A gate in a gate folder reads no main
-  checkout, so they were retired with per-gate locks (opensrm-d7ky.6): pull a
-  main checkout whenever you like.
+  checkout, so the guard retires with per-gate locks (opensrm-d7ky.6): the
+  per-gate install unregisters the hook, and from then on a main checkout is
+  pulled whenever you like. The script and its test stay until that install
+  has run, because the live hook runs main's copy and refuses every git
+  command when it is missing; opensrm-z92k deletes them.
 - **Tests.** The lock and the hook are tested by
   `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
   touches nothing live; the state writer by `test/test_r5_state.py`, the transitions by

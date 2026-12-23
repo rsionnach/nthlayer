@@ -172,6 +172,15 @@ jobs:
       - name: r5-merge-check tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_check.py
 
+      # r5_pull_check's tests (opensrm-pt22): the pull guard behind the
+      # r5-pull-gate hook, over a throwaway ecosystem of real git repos and a
+      # linked worktree in tmp_path. Standard library plus pytest and git; on
+      # 3.9 too, as the shim runs.
+      - name: r5-pull-check tests
+        run: uv run --no-project --with pytest pytest -q test/test_r5_pull_check.py
+      - name: r5-pull-check tests (Python 3.9, as the shim runs)
+        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_pull_check.py
+
       # r5_state's tests (opensrm-flni): the guarded writer of a gate's
       # r5-active-<repo>.json, over a synthetic lock and state in tmp_path.
       # Standard library plus pytest; on 3.9 too, as the shim runs.

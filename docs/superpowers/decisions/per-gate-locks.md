@@ -42,8 +42,12 @@ the choices it left open.
    (frozen worktrees in `/tmp`) runs without one.
 6. **The pull guard retires.** `scripts/r5_pull_check.py` and the
    `r5-pull-gate.sh` hook (opensrm-pt22) protected gates that read main
-   checkouts. A folder gate reads none, so they are deleted, with root
-   CLAUDE.md's "pull main only between gates" and "one session per repo".
+   checkouts. A folder gate reads none, so the install unregisters the hook
+   and drops root CLAUDE.md's "pull main only between gates" and "one session
+   per repo". The script and its test stay until then: the live hook runs
+   main's copy and refuses every git command when it is missing, which would
+   stop the very gates the install waits on. opensrm-z92k deletes them after
+   the install.
 7. **Rollout.** The lock helper, the hook and the sandbox test live in the
    ecosystem root's `.claude/`, in no repo. They are installed after this
    change merges, at a moment when no legacy per-repo lock

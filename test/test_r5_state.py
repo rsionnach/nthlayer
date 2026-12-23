@@ -62,11 +62,14 @@ def _lock(root: Path, target: str = MINE, repo: str = REPO, file_for: str | None
     }))
 
 
-def _state(target: str = MINE, events: int = 1) -> dict:
+def _state(target: str = MINE, events: int = 1, lock_target: str | None = None) -> dict:
     trail = [{"ts": f"2026-12-17T12:0{i}:00Z", "event": "pass_started", "pass": "correctness"}
              for i in range(events)]
-    return {"supervisor": "r5-supervise", "version": 2, "target_bead": target,
-            "status": "in_progress", "audit_trail": trail}
+    state = {"supervisor": "r5-supervise", "version": 2, "target_bead": target,
+             "status": "in_progress", "audit_trail": trail}
+    if lock_target is not None:
+        state["lock_target"] = lock_target
+    return state
 
 
 def _path(root: Path, bead: str = MINE) -> Path:
@@ -273,40 +276,74 @@ def test_epic_executor_writes_a_tasks_state_under_the_epics_lock(root: Path, cmd
     # epic-executor acquires the lock for <epic-id>; target_bead is the task.
     _lock(root, target=EPIC)
     if cmd == "write":
-        _path(root, TASK).write_text(json.dumps(_state(TASK)))
-    new = _state(TASK, events=2)
+        _path(root, TASK).write_text(json.dumps(_state(TASK, lock_target=EPIC)))
+    new = _state(TASK, events=2, lock_target=EPIC)
     r = _run(root, cmd, "--repo", REPO, "--target", TASK, "--lock-target", EPIC, stdin=json.dumps(new))
     assert r.returncode == 0, r.stderr
     assert json.loads(_path(root, TASK).read_text()) == new
 
 
 @pytest.mark.parametrize("cmd", ["init", "write"])
+@pytest.mark.parametrize("named", [None, "opensrm-zzzz", TASK], ids=["missing", "another-lock", "itself"])
+def test_a_task_state_must_name_the_epics_lock(root: Path, cmd: str, named) -> None:
+    # The dispatch hook finds an epic's task states by lock_target, since a
+    # task's id need not derive from the epic's (opensrm-d7ky.6 correctness).
+    _lock(root, target=EPIC)
+    before = json.dumps(_state(TASK, lock_target=EPIC))
+    if cmd == "write":
+        _path(root, TASK).write_text(before)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK, "--lock-target", EPIC,
+             stdin=json.dumps(_state(TASK, events=2, lock_target=named)))
+    assert r.returncode == 2
+    assert (_path(root, TASK).read_text() == before) if cmd == "write" else not _path(root, TASK).exists()
+
+
+@pytest.mark.parametrize("named", [MINE, OTHER], ids=["itself", "another-bead"])
+def test_a_state_under_its_own_lock_names_no_lock_target(root: Path, named: str) -> None:
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE,
+             stdin=json.dumps(_state(MINE, lock_target=named)))
+    assert r.returncode == 2
+    assert not _path(root).exists()
+
+
+def test_the_same_lock_target_as_the_target_is_its_own_lock(root: Path) -> None:
+    # --lock-target B for target B is the bead's own lock: no lock_target key.
+    _lock(root)
+    r = _run(root, "init", "--repo", REPO, "--target", MINE, "--lock-target", MINE,
+             stdin=json.dumps(_state()))
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("cmd", ["init", "write"])
 def test_without_lock_target_the_epics_lock_refuses_the_task(root: Path, cmd: str) -> None:
     _lock(root, target=EPIC)
-    before = json.dumps(_state(TASK))
+    before = json.dumps(_state(TASK, lock_target=EPIC))
     if cmd == "write":
-        _path(root).write_text(before)
-    r = _run(root, cmd, "--repo", REPO, "--target", TASK, stdin=json.dumps(_state(TASK, events=2)))
+        _path(root, TASK).write_text(before)
+    r = _run(root, cmd, "--repo", REPO, "--target", TASK,
+             stdin=json.dumps(_state(TASK, events=2, lock_target=EPIC)))
     assert r.returncode == 2
-    assert (_path(root).read_text() == before) if cmd == "write" else not _path(root).exists()
+    assert (_path(root, TASK).read_text() == before) if cmd == "write" else not _path(root, TASK).exists()
 
 
 def test_lock_target_still_checks_the_states_bead(root: Path) -> None:
     _lock(root, target=EPIC)
-    before = json.dumps(_state(OTHER))
-    _path(root).write_text(before)
+    # the task's file on disk names another bead
+    before = json.dumps(_state(OTHER, lock_target=EPIC))
+    _path(root, TASK).write_text(before)
     r = _run(root, "write", "--repo", REPO, "--target", TASK, "--lock-target", EPIC,
-             stdin=json.dumps(_state(TASK, events=2)))
+             stdin=json.dumps(_state(TASK, events=2, lock_target=EPIC)))
     assert r.returncode == 2
-    assert _path(root).read_text() == before
+    assert _path(root, TASK).read_text() == before
 
 
 def test_a_wrong_lock_target_refuses(root: Path) -> None:
     _lock(root, target=EPIC)
     r = _run(root, "init", "--repo", REPO, "--target", TASK, "--lock-target", "opensrm-zzzz",
-             stdin=json.dumps(_state(TASK)))
+             stdin=json.dumps(_state(TASK, lock_target="opensrm-zzzz")))
     assert r.returncode == 2
-    assert not _path(root).exists()
+    assert not _path(root, TASK).exists()
 
 
 def test_write_refuses_when_the_file_is_removed_while_it_is_checked(root: Path, monkeypatch) -> None:
