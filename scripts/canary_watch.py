@@ -60,7 +60,10 @@ def gh(args: list, payload=None):
                           input=None if payload is None else json.dumps(payload))
     if proc.returncode != 0:
         raise ReadFailed(f"gh api {' '.join(args)}: {proc.stderr.strip() or proc.returncode}")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+    try:
+        return json.loads(proc.stdout) if proc.stdout.strip() else None
+    except ValueError as exc:
+        raise ReadFailed(f"gh api {' '.join(args)}: not JSON: {exc}") from exc
 
 
 def parse_time(text: str) -> datetime:
@@ -71,26 +74,34 @@ def parse_time(text: str) -> datetime:
 def tree_blobs(repo: str) -> dict:
     """Path -> blob SHA for every file on ``main``. A truncated tree is a failed read."""
     tree = gh([f"repos/{OWNER}/{repo}/git/trees/main?recursive=1"])
-    if tree.get("truncated"):
-        raise ReadFailed(f"{repo}: the git tree of main is truncated")
-    return {e["path"]: e["sha"] for e in tree["tree"] if e.get("type") == "blob"}
+    try:
+        if tree.get("truncated"):
+            raise ReadFailed(f"{repo}: the git tree of main is truncated")
+        return {e["path"]: e["sha"] for e in tree["tree"] if e.get("type") == "blob"}
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ReadFailed(f"{repo}: unexpected git tree answer: {exc!r}") from exc
 
 
 def canary_state(repo: str, now: datetime) -> tuple:
     """(green, detail) for the newest completed canary run on main."""
-    runs = gh([f"repos/{OWNER}/{repo}/actions/workflows/{CANARY.rsplit('/', 1)[1]}"
-               "/runs?branch=main&status=completed&per_page=1"])["workflow_runs"]
-    if not runs:
-        return False, "no completed run on main"
-    run = runs[0]
-    finished = parse_time(run["updated_at"])
+    answer = gh([f"repos/{OWNER}/{repo}/actions/workflows/{CANARY.rsplit('/', 1)[1]}"
+                 "/runs?branch=main&status=completed&per_page=1"])
+    try:
+        runs = answer["workflow_runs"]
+        if not runs:
+            return False, "no completed run on main"
+        run = runs[0]
+        finished = parse_time(run["updated_at"])
+        conclusion, url, updated = run["conclusion"], run["html_url"], run["updated_at"]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ReadFailed(f"{repo}: unexpected workflow runs answer: {exc!r}") from exc
     age = now - finished
-    link = f"[run]({run['html_url']})"
-    if run["conclusion"] != "success":
-        return False, f"{run['conclusion']} at {run['updated_at']} {link}"
+    link = f"[run]({url})"
+    if conclusion != "success":
+        return False, f"{conclusion} at {updated} {link}"
     if age > MAX_AGE:
-        return False, f"stale: last success {run['updated_at']}, over 48h ago {link}"
-    return True, f"success at {run['updated_at']} {link}"
+        return False, f"stale: last success {updated}, over 48h ago {link}"
+    return True, f"success at {updated} {link}"
 
 
 def watch(now: datetime) -> list:
@@ -133,7 +144,8 @@ def report(rows: list, now: datetime) -> str:
     """The Markdown report: a verdict line and a table."""
     red = [r[0] for r in rows if not (r[1] and r[3])]
     head = (f"**Red:** {', '.join(red)}." if red else "**All green.**")
-    lines = [f"## Consumer canaries and floor scripts ({now.strftime('%Y-%m-%dT%H:%MZ')})", "",
+    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")  # noqa: UP017 (3.9)
+    lines = [f"## Consumer canaries and floor scripts ({stamp})", "",
              head, "", "| consumer | canary | floor script |", "|---|---|---|"]
     mark = {True: "ok", False: "RED"}
     for repo, cg, cd, fg, fd in rows:

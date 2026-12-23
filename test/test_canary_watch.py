@@ -358,6 +358,47 @@ def test_gh_passes_a_payload_on_stdin(tmp_path, monkeypatch):
     assert json.loads(seen["stdin"]) == {"title": "t"}
 
 
+def test_gh_output_that_is_not_json_raises_read_failed(tmp_path, monkeypatch):
+    _fake_gh_bin(tmp_path, 0, "<html>rate limited</html>")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(cw.ReadFailed):
+        cw.gh(["repos/o/r/git/trees/main?recursive=1"])
+
+
+@pytest.mark.parametrize("answer", [{"message": "Not Found"}, [], {"tree": None}])
+def test_an_unexpected_tree_answer_is_a_failed_read(fake, answer):
+    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees["nthlayer-bench"] = answer
+    fake(trees=trees)
+    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+    assert row[0] is False and row[1].startswith("could not read"), row
+    assert all(_rows(cw.watch(NOW))[r][0] for r in CONSUMERS if r != "nthlayer-bench")
+
+
+@pytest.mark.parametrize("answer", [{"message": "Not Found"},
+                                    {"workflow_runs": [{"conclusion": "success"}]},
+                                    {"workflow_runs": [dict(_run(), updated_at="soon")]}])
+def test_an_unexpected_runs_answer_is_a_failed_read(fake, answer):
+    runs = {r: _runs(_run()) for r in CONSUMERS}
+    runs["nthlayer-generate"] = answer
+    fake(runs=runs)
+    row = _rows(cw.watch(NOW))["nthlayer-generate"]
+    assert row[0] is False and row[1].startswith("could not read"), row
+    assert row[2] is True
+
+
+def test_the_report_stamps_now_in_utc():
+    later = datetime.fromisoformat("2026-12-23T21:00:00+01:00")
+    assert "(2026-12-23T20:00Z)" in cw.report([], later)
+
+
+def test_the_watch_job_is_serialised():
+    text = (HERE.parent / ".github/workflows/canary-watch.yml").read_text()
+    watch = text[text.index("  watch:"):]
+    assert "concurrency:" in watch and "group: canary-watch" in watch
+    assert "cancel-in-progress: false" in watch
+
+
 def test_gh_failure_raises_read_failed(tmp_path, monkeypatch):
     _fake_gh_bin(tmp_path, 1, "")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")

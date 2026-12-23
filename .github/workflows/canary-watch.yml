@@ -50,6 +50,11 @@ jobs:
       contents: read
       actions: read
       issues: write
+    # One watch at a time: a dispatch racing the schedule could otherwise
+    # both find no issue and open two.
+    concurrency:
+      group: canary-watch
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       - name: Watch the consumer canaries and floor scripts
