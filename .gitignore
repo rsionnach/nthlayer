@@ -1,6 +1,9 @@
 # Worktrees
 .worktrees/
 
+# Night Shift run output: core.db, manifests, incidents, reports (opensrm-b845)
+sim-output/
+
 # demo/demo.sh run output: logs, pids, three-tier.db [opensrm-8lnu]
 demo-output/
 

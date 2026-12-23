@@ -1,0 +1,91 @@
+# Night Shift (epic opensrm-b845): the generator and scheduler tests
+# (opensrm-ukja); the run loop's stub night joins them under opensrm-xjgb.
+#
+# Rules only, no model and nothing paid for: test/test_sim_*.py. The
+# generator writes v2 manifests that core's real catalogue loads, and its
+# incidents are eval cases, so the tests run in core's environment with
+# workers installed, as eval-harness.yml does. It runs on eval/ changes too,
+# because the generator reuses the eval's case schema and harness.
+#
+# Workspace layout (as eval-harness.yml):
+#   <workspace>/nthlayer/          — this repo (sim/, eval/ and the tests)
+#   <workspace>/nthlayer-common/   — core's and workers' path source
+#   <workspace>/nthlayer-core/     — the environment the tests run in
+#   <workspace>/nthlayer-workers/  — installed editable into it
+#
+# Security note: no untrusted event input reaches a shell command.
+
+name: night-shift
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 5 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - sim/**
+      - eval/**
+      - test/test_sim_*.py
+      - .github/workflows/night-shift.yml
+  push:
+    branches: [main]
+    paths:
+      - sim/**
+      - eval/**
+      - test/test_sim_*.py
+      - .github/workflows/night-shift.yml
+
+permissions:
+  contents: read
+
+jobs:
+  night-shift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NTHLAYER_LLM_STUB: canned
+    steps:
+      - name: Checkout front-door (sim/ lives here)
+        uses: actions/checkout@v7
+        with:
+          path: nthlayer
+
+      - name: Checkout nthlayer-common
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-common
+          path: nthlayer-common
+          ref: main
+
+      - name: Checkout nthlayer-core
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-core
+          path: nthlayer-core
+          ref: main
+
+      - name: Checkout nthlayer-workers
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-workers
+          path: nthlayer-workers
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # -rs and --strict-markers keep a skip visible.
+      - name: Run the Night Shift tests
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          --with-editable ../nthlayer-workers
+          python -m pytest -rs --strict-markers -o asyncio_mode=auto
+          ../nthlayer/test/test_sim_generator.py
+          ../nthlayer/test/test_sim_schedule.py
+
+      - name: The plan command runs
+        run: >
+          uv run --directory nthlayer-core --extra dev
+          --with-editable ../nthlayer-workers
+          python ../nthlayer/sim/night_shift.py plan --incidents 300 --hours 8
