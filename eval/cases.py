@@ -88,6 +88,19 @@ def load_cases(cases_dir: Path = CASES_DIR, ids: list[str] | None = None) -> lis
     return cases
 
 
+def signal_lead(case: Case) -> int:
+    """How many seconds after the first breach (T) the case's last signal
+    sits: its largest ``at``, or 0. The harness posts T that far before
+    ``now``, so a case's breaches span [now - lead, now] (less T's offset)."""
+    return max([0, *(s["at"] for s in case.signals)])
+
+
+def case_from_mapping(case_id: str, raw: dict) -> Case:
+    """Validate a case held in memory, as ``load_case`` validates a file
+    (Night Shift generates its incidents in the case schema)."""
+    return _validate(case_id, raw)
+
+
 def searched_services(case: Case) -> list[str]:
     """``scored_service`` and its direct dependencies: the services correlate
     searches for changes before its breach."""

@@ -86,3 +86,4 @@ jobs:
           python -m pytest -rs --strict-markers -o asyncio_mode=auto
           ../nthlayer/test/test_eval_harness.py
           ../nthlayer/test/test_eval_grade.py
+          ../nthlayer/test/test_eval_harness_drive.py
