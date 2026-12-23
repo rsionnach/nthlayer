@@ -14,6 +14,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 # Run as a script from anywhere: the repo root holds eval/ and sim/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -27,6 +28,15 @@ DEFAULT_SEED = 20261216
 PLAN_PREVIEW = 10
 
 
+class PreviewRow(NamedTuple):
+    """One of the first incidents, run back to back."""
+    n: int
+    cluster: str
+    shape: str
+    clarity: str
+    scored: str
+
+
 @dataclass(frozen=True)
 class Plan:
     """What ``plan`` prints, as data: the fleet, the ceiling, the exact mix
@@ -34,7 +44,7 @@ class Plan:
     fleet: list[Cluster]
     ceiling: int
     counts: dict[tuple[str, str], int]
-    preview: list[tuple[int, str, str, str, str]]  # n, cluster, shape, clarity, scored
+    preview: list[PreviewRow]
 
 
 def build_plan(seed: int, incidents: int, hours: float, clusters: int) -> Plan:
@@ -50,7 +60,8 @@ def build_plan(seed: int, incidents: int, hours: float, clusters: int) -> Plan:
         incident = make_incident(n, seed, by_name[name], shape, clarity)
         now = scheduler.start_time(name, now, lead=signal_lead(incident.case))
         scheduler.record(name, now)
-        preview.append((n, name, shape, clarity, incident.case.answer_key["scored_service"]))
+        preview.append(PreviewRow(n, name, shape, clarity,
+                                  incident.case.answer_key["scored_service"]))
     return Plan(fleet=fleet, ceiling=scheduler.ceiling(hours), counts=dict(Counter(mix)),
                 preview=preview)
 

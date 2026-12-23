@@ -23,7 +23,7 @@ import random
 from dataclasses import dataclass
 
 from eval.cases import DECOY_WINDOW_SECONDS, Case, case_from_mapping
-from sim.fleet import Cluster, slo_name
+from sim.fleet import SLO_TARGET, Cluster, slo_name
 
 # Shape -> default share of a night (design, "Shapes").
 SHAPES: dict[str, float] = {
@@ -222,7 +222,7 @@ class _Builder:
 
     def _breach(self, service: str, at: int, kind: str = "slo_breach") -> None:
         breach = {"kind": kind, "service": service, "at": at,
-                  "target": 0.999, "current": round(self.rng.uniform(0.90, 0.985), 3)}
+                  "target": SLO_TARGET, "current": round(self.rng.uniform(0.90, 0.985), 3)}
         breach["slo"] = slo_name(service) if kind == "slo_breach" else f"{service}-decision-quality"
         self.breaches.append(breach)
 

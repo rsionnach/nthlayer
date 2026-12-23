@@ -38,7 +38,7 @@ class Scheduler:
             raise ValueError("cluster names must be unique")
         self.cooldown = cooldown
         self._last_change: dict[str, float | None] = dict.fromkeys(sorted(clusters))
-        self._last_start: float | None = None
+        self._last_posted: float | None = None
 
     def _free_at(self, name: str) -> float:
         last = self._last_change[name]
@@ -57,8 +57,8 @@ class Scheduler:
         """The earliest time an incident whose signals span ``lead`` seconds
         (``eval.cases.signal_lead``) may start on ``cluster``: ``now`` or
         later, at least the cluster's cooldown plus ``lead`` after its last
-        change, and at least the previous start plus ``lead`` plus
-        ``MIN_SPACING_SECONDS``. The cooldown takes the lead too: correlate
+        change, and at least ``lead`` plus ``MIN_SPACING_SECONDS`` after the
+        latest time ``record`` was given on any cluster. The cooldown takes the lead too: correlate
         opens a service's window lookback before its first breach, which
         sits ``lead`` seconds before the start."""
         if cluster not in self._last_change:
@@ -66,8 +66,8 @@ class Scheduler:
         if lead < 0:
             raise ValueError(f"lead must not be negative, got {lead}")
         start = max(now, self._free_at(cluster) + lead)
-        if self._last_start is not None:
-            start = max(start, self._last_start + lead + MIN_SPACING_SECONDS)
+        if self._last_posted is not None:
+            start = max(start, self._last_posted + lead + MIN_SPACING_SECONDS)
         return start
 
     def next_start(self, now: float, lead: float = 0) -> tuple[str, float]:
@@ -84,7 +84,7 @@ class Scheduler:
             raise KeyError(f"unknown cluster {cluster!r}")
         last = self._last_change[cluster]
         self._last_change[cluster] = posted_at if last is None else max(last, posted_at)
-        self._last_start = posted_at if self._last_start is None else max(self._last_start, posted_at)
+        self._last_posted = posted_at if self._last_posted is None else max(self._last_posted, posted_at)
 
     def ceiling(self, hours: float) -> int:
         """At most this many incidents fit in ``hours``: each cluster takes
