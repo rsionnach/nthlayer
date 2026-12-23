@@ -45,6 +45,17 @@ gate's state or lock: the hooks refuse it, and the owner removes it by hand.
      `<repo>`'s own floor or lock: that fix is this lane's next batch, so
      file or take its bead and start section 2 with it. Anything else: report
      it and wait.
+   - **One exception, `STALE` on nthlayer-common in a consumer** (a repo
+     whose `pyproject.toml` takes common as a path source), where the lock is
+     at or above the declared floor and common's main checkout is AHEAD of
+     the lock. Under
+     nzs2 (`dependency-pinning-and-release-cadence.md`) that is expected: a
+     consumer bumps its floor only when it needs newer common, never because
+     common released. Note it and go on; the gate pins common at the floor
+     (section 4), where the check is clean. `STALE` with the lock below the
+     floor is `LOCK<FLOOR` as well, and a checkout behind the lock means
+     common's main checkout needs a pull (section 7): both stop as above.
+     [opensrm-c6t8]
    - **Currency** (`BEHIND` `FETCH-FAILED` `NO-UPSTREAM`): note it and go on.
 2. **What changed since this procedure was written.** Read every decision
    merged after this skill's last commit. Select by ancestry, never by date:
@@ -116,7 +127,15 @@ opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
 
 ## 4. Gate
 
-`/r5-supervise --batch <batch>`. Never merge before it. If this gate's lock or
+`/r5-supervise --batch <batch>`. Never merge before it.
+
+A consumer of nthlayer-common gates against the common its floor declares,
+as its CI does (nzs2 rule 1), so pin common at the floor's tag when the
+folder is built:
+`--pin nthlayer-common=$(git -C <ROOT>/nthlayer-common rev-parse "v<floor>^{commit}")`,
+with `<floor>` read from `<repo>`'s `pyproject.toml`. A missing tag is a stop,
+never a fall back to main. A batch that bumps the floor pins the new floor.
+[opensrm-c6t8] If this gate's lock or
 state file is held by another session (the same bead claimed twice): wait (a background watcher, not a sleep loop), and if it
 looks abandoned, report it to the user with the evidence (last audit event,
 lock age) instead of touching it. A gate that escalates (a design question it
