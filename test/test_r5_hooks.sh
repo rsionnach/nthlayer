@@ -282,8 +282,31 @@ check "a live lock held past --timeout exits 5" 5 "$rc"
 setlock "$(lockfile repoA x-1)" refreshed_at "$(ago 1000)"
 lwait --repo repoA --target x-1 --timeout 20
 check "a lease refreshed over 900s ago exits 4 (stale)" 4 "$rc"; (( took <= 2 )) || fail "a stale lease took ${took}s"
-lock S2 "$E" acquire r5-supervise x-1 --repo repoA
-check "the stale lease wait reported is one acquire reclaims" 0 "$rc"
+lock S2 "$E" acquire epic-executor x-1 --repo repoA
+check "the stale lease wait reported is one acquire (another supervisor) reclaims" 0 "$rc"
+# The boundary, on a frozen clock (R5_LOCK_TEST_NOW): wait must call a lease
+# stale exactly when acquire would reclaim it, never a second before. The
+# contender is another supervisor: the same supervisor and target takes the
+# lock over at any age [gamw], so only a different one meets the lease.
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+NOW=$(date +%s)
+for field in refreshed_at:900 acquired_at:86400; do
+  name="${field%%:*}"; limit="${field##*:}"
+  reset
+  lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+  setlock "$(lockfile repoA x-1)" refreshed_at "$(iso "$NOW")"
+  setlock "$(lockfile repoA x-1)" "$name" "$(iso $(( NOW - limit )))"
+  (cd "$E" && CLAUDE_CODE_SESSION_ID=W R5_LOCK_TEST_NOW="$NOW" R5_LOCK_WAIT_POLL=1 timeout 3 \
+    bash "$HOOKS/r5-lock.sh" wait --repo repoA --target x-1 >/dev/null 2>&1); rc=$?
+  check "$name exactly $limit s old: wait keeps waiting" 124 "$rc"
+  export R5_LOCK_TEST_NOW="$NOW"; lock S2 "$E" acquire epic-executor x-1 --repo repoA; unset R5_LOCK_TEST_NOW
+  check "$name exactly $limit s old: acquire refuses too" 2 "$rc"
+  (cd "$E" && CLAUDE_CODE_SESSION_ID=W R5_LOCK_TEST_NOW=$(( NOW + 1 )) timeout 3 \
+    bash "$HOOKS/r5-lock.sh" wait --repo repoA --target x-1 >/dev/null 2>&1); rc=$?
+  check "$name one second past: wait reports stale" 4 "$rc"
+  export R5_LOCK_TEST_NOW=$(( NOW + 1 )); lock S2 "$E" acquire epic-executor x-1 --repo repoA; unset R5_LOCK_TEST_NOW
+  check "$name one second past: acquire reclaims" 0 "$rc"
+done
 reset
 lock S1 "$E" acquire r5-supervise x-1 --repo repoA
 setlock "$(lockfile repoA x-1)" refreshed_at "$(ago 897)"      # stale in 3s

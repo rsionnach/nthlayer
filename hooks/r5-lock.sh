@@ -233,7 +233,7 @@ _gate_locks() {
 # absolute TTL?
 _live() {
   local file="$1" now_epoch
-  now_epoch=$(date -u +%s)
+  now_epoch=$(_clock)
   (( now_epoch - $(_epoch "$(_lock_get refreshed_at "$file")") <= LEASE_SECONDS )) || return 1
   (( now_epoch - $(_epoch "$(_lock_get acquired_at "$file")") <= ABSOLUTE_TTL_SECONDS )) || return 1
 }
@@ -264,6 +264,14 @@ _default_session() {
 }
 
 _now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# The epoch seconds every age is judged by (lease, TTL, wait's deadline).
+# R5_LOCK_TEST_NOW freezes it for test/test_r5_hooks.sh, which checks that wait
+# and acquire draw the stale line at the same second [opensrm-8cmf]; nothing
+# else sets it. Timestamps written to a lock (_now) always use the real clock.
+_clock() {
+  if [[ -n "${R5_LOCK_TEST_NOW:-}" ]]; then printf '%s' "$R5_LOCK_TEST_NOW"; else date -u +%s; fi
+}
 
 # Parse an ISO-8601 Z timestamp to epoch seconds. Returns 0 on bad input.
 _epoch() {
@@ -415,7 +423,7 @@ EOF
 
   # Different session — check lease + absolute TTL for stale reclaim.
   local now_epoch refreshed_epoch acquired_epoch refresh_age acquire_age
-  now_epoch=$(date -u +%s)
+  now_epoch=$(_clock)
   refreshed_epoch=$(_epoch "$held_refreshed")
   acquired_epoch=$(_epoch "$held_acquired")
   refresh_age=$(( now_epoch - refreshed_epoch ))
@@ -613,19 +621,21 @@ _cmd_wait() {
     exit 1
   fi
   [[ -z "${R5_LOCK_WAIT_NO_INOTIFY:-}" ]] && command -v inotifywait >/dev/null 2>&1 && inotify=1
-  start=$(date -u +%s)
+  start=$(_clock)
   while :; do
     if [[ ! -f "$file" ]]; then
       printf 'r5-lock: %s is free\n' "${file##*/}" >&2
       exit 0
     fi
-    now=$(date -u +%s)
+    now=$(_clock)
     deadline=$(( $(_epoch "$(_lock_get refreshed_at "$file")") + LEASE_SECONDS ))
     if (( ttl )); then
       abs=$(( $(_epoch "$(_lock_get acquired_at "$file")") + ABSOLUTE_TTL_SECONDS ))
       (( abs < deadline )) && deadline=$abs
     fi
-    if (( now >= deadline )); then
+    # strictly past, as acquire reclaims only when the age is OVER the lease
+    # or TTL: at exactly the deadline an acquire would still be refused
+    if (( now > deadline )); then
       # released between the existence check and the reads (an empty field
       # reads as epoch 0): free, not stale
       [[ -f "$file" ]] || continue
