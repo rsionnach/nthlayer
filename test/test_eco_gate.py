@@ -1074,7 +1074,8 @@ def test_every_real_subcommand_dispatches(eco: Path) -> None:
         proc = run(eco, name, "never-built", *(["x", "y"] if name == "repin" else []),
                    *(["--head", "0" * 40] if name == "postcheck" else []),
                    *(["--repo", "nthlayer-workers", "--branch", "nope"] if name == "build" else []))
-        assert "Traceback" not in proc.stderr, (name, proc.stderr)
+        # a batch never built is refused (exit 3, the tool's own message), never a crash
+        assert refused(proc), (name, proc.returncode, proc.stderr)
 
 
 def test_teardown_from_inside_the_folder_ignores_a_relative_path_in_a_state(eco: Path) -> None:
