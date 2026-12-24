@@ -80,6 +80,9 @@ def core(tmp_path: Path, monkeypatch):
     """A real core Store and manifest catalogue behind the real app. Every
     model call (the snapshot's summary, respond's agents) is the canned stub."""
     monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+    # Core in its open mode: a token file in the shell would make it refuse
+    # the in-process client, which sends no token.
+    monkeypatch.delenv("NTHLAYER_CORE_TOKENS_FILE", raising=False)
     specs = tmp_path / "specs"
     specs.mkdir()
     (specs / f"{SERVICE}.yaml").write_text(CHECKOUT_MANIFEST)
@@ -107,7 +110,9 @@ async def _post_slo_breach(client: CoreAPIClient) -> None:
         "id": f"asm-{uuid.uuid4().hex[:12]}",
         "created_at": (datetime.now(UTC) - timedelta(seconds=30)).isoformat(),
         "kind": "slo_status", "service": SERVICE, "producer": "nthlayer-observe",
+        # Every key results_to_assessments always writes, plus current_sli.
         "data": {"slo_name": f"{SERVICE}-availability", "objective": 99.9,
+                 "window": "30d", "total_budget_minutes": 43.2,
                  "status": "EXHAUSTED", "current_sli": 97.0},
     }
     await _ok(client.submit_assessment(wrap_assessment(assessment, component="observe")))
@@ -150,6 +155,7 @@ async def _assert_lineage_walks_from_the_anchor(client, case: dict, chain: list[
     # leaves it out, so the walk up is a 200 with nothing above (opensrm-czlx).
     ancestors = await _ok(client.get_ancestors(anchor))
     assert ancestors.status_code == 200
+    assert ancestors.data == []
     descendants = await _ok(client.get_descendants(anchor))
     assert {v["id"] for v in descendants.data} == set(chain[1:])
     return (await _ok(client.get_verdict(anchor))).data
