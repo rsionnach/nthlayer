@@ -127,7 +127,15 @@ opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
 
 ## 4. Gate
 
-`/r5-supervise --batch <batch>`. Never merge before it.
+`/r5-supervise --batch <batch>`. Never merge before it. Every gate runs in a
+gate folder (`--folder` is the default except under `--dry-run`), under its
+own lock and state, `r5-supervisor-<repo>--<batch>.lock` and
+`r5-active-<repo>--<batch>.json` (opensrm-d7ky.6). The supervisor writes the
+state only through `.claude/bin/r5-gate.sh`, one subcommand per transition
+(`pass-start`, `dispatched`, `findings`, `fixes`, `tests`, `commit`,
+`pass-done`, `advisory`, `verdict`, `close`; opensrm-d7ky.5), and the
+reviewer writes its report to the path `report-path` prints. Never edit the
+state with jq or by hand: the counts come from the parser and the trail.
 
 A consumer of nthlayer-common gates against the common its floor declares,
 as its CI does (nzs2 rule 1), so pin common at the floor's tag when the
