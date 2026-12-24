@@ -1034,7 +1034,7 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
   Load it in each Bash call that runs the gated code or a front-door tool
   (round 0's steps, the provenance checks, tests after a fix, `r5-findings.sh`,
   `r5-record.sh`): shell state does not persist. A lock call may run with it
-  loaded: `r5-lock.sh` finds the root from its own installed path and never
+  loaded: the installed `r5-lock.sh` stub names its root and the helper never
   reads `$NTHLAYER_ECOSYSTEM_ROOT` (opensrm-d7ky.13). Still run each lock call
   as its own Bash call, never beside a state write. `F=<ECOSYSTEM_ROOT>/.gates/<BEAD>` below.
   The gated checkout is now `$F/<REPO>`: every path this skill names for the

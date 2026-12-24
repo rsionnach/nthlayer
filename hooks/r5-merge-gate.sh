@@ -17,8 +17,10 @@ case "$payload" in
   *merge*) ;;
   *) exit 0 ;;
 esac
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REAL="$ROOT/nthlayer/scripts/r5_merge_check.py"
+# The installed stub names the root; the script is this front door's own.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${R5_ECOSYSTEM_ROOT:-$(cd "$HERE/../.." && pwd)}"
+REAL="$HERE/../scripts/r5_merge_check.py"
 if [[ ! -f "$REAL" ]]; then
   echo "r5-merge-gate: merge refused: cannot find $REAL (the front-door checkout must be present)" >&2
   exit 2

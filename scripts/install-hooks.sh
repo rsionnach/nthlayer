@@ -1,33 +1,39 @@
 #!/usr/bin/env bash
-# install-hooks.sh — link the front door's R5 hooks into the ecosystem root [opensrm-uwvw].
+# install-hooks.sh — install the front door's R5 hooks into the ecosystem root [opensrm-uwvw].
 #
 # The supervisor lock helper (r5-lock.sh), the dispatch, merge and state-guard
 # hooks and the root resolver they share are versioned and tested here, under
 # hooks/ (test/test_r5_hooks.sh, run by ci.yml). Claude Code runs hooks from
-# the ecosystem root's .claude/hooks/, which is in no git repo, so this links
-# each file into the root, as install-skills.sh does for skills:
+# the ecosystem root's .claude/hooks/, which is in no git repo, so this writes
+# one stub there per hook:
 #
-#   <root>/.claude/hooks/<path>  ->  <front door>/hooks/<path>
+#   <root>/.claude/hooks/<name>.sh   runs   <front door>/hooks/<name>.sh
 #
-# A symlink to the front door's MAIN checkout, so pulling main updates every
-# hook. The resolver finds the root from the link's own path
-# (<root>/.claude/hooks/lib/), never from $NTHLAYER_ECOSYSTEM_ROOT, which a gate
-# folder sets to the folder (opensrm-d7ky.13).
+# The stub names its own root to the hook (R5_ECOSYSTEM_ROOT), so the hook never
+# guesses it, and never from $NTHLAYER_ECOSYSTEM_ROOT, which a gate folder sets
+# to the folder (opensrm-d7ky.13). It runs the front door's MAIN checkout, so
+# pulling main updates every hook. When that file is missing (the checkout moved
+# or was removed) the stub refuses with exit 2: a PreToolUse hook that cannot
+# run must block, and a symlink would have left bash's 127, which lets the call
+# through (opensrm-oqzp edge-cases review). Stubs are written to a temporary
+# name and renamed over the target, so a hook running meanwhile never finds the
+# file missing.
 #
 # Usage, from anywhere:
 #   nthlayer/scripts/install-hooks.sh [--root DIR] [--front-door DIR] [--migrate]
 #
 #   --root        the ecosystem root (default: two levels above this script).
 #                 It must already have a .claude/ directory.
-#   --front-door  where the hooks are read from (default: <root>/nthlayer, the
-#                 main checkout; a worktree is reaped, and its links with it).
+#   --front-door  whose hooks the stubs run (default: <root>/nthlayer, the
+#                 main checkout; a worktree is reaped, and its stubs would refuse).
 #   --migrate     move a real file that differs from the front door's copy to
-#                 <root>/.claude/hooks-preinstall/<path>, then link. Without it
+#                 <root>/.claude/hooks-preinstall/<name>, then install. Without it
 #                 such a file is refused and kept.
 #
-# Per file: absent -> linked; a link to the front door's copy -> left alone; a
-# link anywhere else, or a broken one -> replaced; a real file identical to the
-# front door's -> replaced by the link; a real file that differs -> refused
+# Per hook (hooks/*.sh; lib/ is sourced from the front door, never installed):
+# absent -> installed; the current stub -> left alone; another stub (another
+# front door) or a symlink -> replaced; a real file identical to the front
+# door's hook (a pre-install copy) -> replaced; any other real file -> refused
 # (it may be an unreviewed edit), or moved aside under --migrate.
 #
 # Exit codes: 0 every hook installed · 1 one or more refused or failed · 2
@@ -39,6 +45,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 FRONT_DOOR=""
 MIGRATE=0
+MARKER="# r5-hook stub, written by nthlayer/scripts/install-hooks.sh [opensrm-uwvw]; do not edit."
 
 while (( $# )); do
     case "$1" in
@@ -47,7 +54,7 @@ while (( $# )); do
         --front-door) [[ $# -ge 2 ]] || { echo "install-hooks: --front-door needs a directory" >&2; exit 2; }
                 FRONT_DOOR="$2"; shift 2 ;;
         --migrate) MIGRATE=1; shift ;;
-        -h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install-hooks: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -66,50 +73,65 @@ FRONT_DOOR="$(cd "$FRONT_DOOR" && pwd)"
 DEST="$ROOT/.claude/hooks"
 ASIDE="$ROOT/.claude/hooks-preinstall"
 
+# stub <front-door hook path>: the stub's text on stdout.
+stub() {
+    printf '#!/usr/bin/env bash\n%s\n' "$MARKER"
+    printf '_hook=%q\n' "$1"
+    cat <<'EOF'
+_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ ! -f "$_hook" ]]; then
+  echo "r5 hook stub: refused: $_hook is missing (the front-door checkout must be present; re-run nthlayer/scripts/install-hooks.sh)" >&2
+  exit 2
+fi
+R5_ECOSYSTEM_ROOT="$_root" exec bash "$_hook" "$@"
+EOF
+}
+
+# put <name> <text>: write the stub at a temporary name, then rename it over the target.
+put() {
+    local tmp="$DEST/.$1.install.$$"
+    printf '%s\n' "$2" > "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$DEST/$1" \
+        || { rm -f "$tmp"; return 1; }
+}
+
 mkdir -p "$DEST" || { echo "install-hooks: cannot create $DEST" >&2; exit 2; }
 refused=0
-while IFS= read -r rel; do
-    source="$FRONT_DOOR/hooks/$rel"
-    target="$DEST/$rel"
-    mkdir -p "$(dirname "$target")" || { echo "failed     $rel: cannot create $(dirname "$target")" >&2; refused=1; continue; }
+shopt -s nullglob
+for source in "$FRONT_DOOR"/hooks/*.sh; do
+    name="$(basename "$source")"
+    target="$DEST/$name"
+    want="$(stub "$source")"
     if [[ -L "$target" ]]; then
-        current="$(readlink "$target")"
-        if [[ -e "$target" && "$(readlink -f "$target")" == "$(readlink -f "$source")" ]]; then
-            echo "current    $rel"
-            continue
+        was="$(readlink "$target")"
+        if put "$name" "$want"; then echo "replaced   $name (was a link to $was)"
+        else echo "failed     $name: could not write $target" >&2; refused=1; fi
+    elif [[ ! -e "$target" ]]; then
+        if put "$name" "$want"; then echo "installed  $name"
+        else echo "failed     $name: could not write $target" >&2; refused=1; fi
+    elif [[ ! -f "$target" ]]; then
+        echo "refused    $name: $target is not a regular file" >&2; refused=1
+    elif [[ "$(cat "$target")" == "$want" ]]; then
+        echo "current    $name"
+    elif [[ "$(sed -n 2p "$target")" == "$MARKER" ]]; then
+        if put "$name" "$want"; then echo "rewrote    $name (a stub for another front door)"
+        else echo "failed     $name: could not write $target" >&2; refused=1; fi
+    elif cmp -s "$target" "$source"; then
+        if put "$name" "$want"; then echo "replaced   $name (was an identical copy)"
+        else echo "failed     $name: could not write $target" >&2; refused=1; fi
+    elif (( MIGRATE )); then
+        if [[ -e "$ASIDE/$name" ]]; then
+            echo "refused    $name: $ASIDE/$name already exists; move one of them by hand" >&2
+            refused=1; continue
         fi
-        if rm "$target" && ln -s "$source" "$target"; then
-            echo "relinked   $rel (was -> $current)"
+        if mkdir -p "$ASIDE" && cp -p "$target" "$ASIDE/$name" && put "$name" "$want"; then
+            echo "migrated   $name (old copy at $ASIDE/$name)"
         else
-            echo "failed     $rel: could not relink $target" >&2; refused=1
+            echo "failed     $name: could not move $target aside and install" >&2; refused=1
         fi
-    elif [[ -e "$target" ]]; then
-        if [[ -f "$target" ]] && cmp -s "$target" "$source"; then
-            if rm "$target" && ln -s "$source" "$target"; then
-                echo "linked     $rel (was an identical copy)"
-            else
-                echo "failed     $rel: could not link $target" >&2; refused=1
-            fi
-        elif (( MIGRATE )) && [[ -f "$target" ]]; then
-            if [[ -e "$ASIDE/$rel" ]]; then
-                echo "refused    $rel: $ASIDE/$rel already exists; move one of them by hand" >&2
-                refused=1; continue
-            fi
-            if mkdir -p "$(dirname "$ASIDE/$rel")" && mv "$target" "$ASIDE/$rel" && ln -s "$source" "$target"; then
-                echo "migrated   $rel (old copy at $ASIDE/$rel)"
-            else
-                echo "failed     $rel: could not move $target aside and link" >&2; refused=1
-            fi
-        else
-            echo "refused    $rel: $target is not a link and differs from the front door's; re-run with --migrate to move it aside" >&2
-            refused=1
-        fi
-    elif ln -s "$source" "$target"; then
-        echo "installed  $rel"
     else
-        echo "failed     $rel: could not link $target" >&2
+        echo "refused    $name: $target differs from the front door's and is not a stub; re-run with --migrate to move it aside" >&2
         refused=1
     fi
-done < <(cd "$FRONT_DOOR/hooks" && find . -type f -name '*.sh' | sed 's|^\./||' | sort)
+done
 
 exit "$refused"

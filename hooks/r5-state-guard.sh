@@ -12,8 +12,8 @@ case "$payload" in
   *r5-active-*) ;;
   *) exit 0 ;;
 esac
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REAL="${NTHLAYER_FRONT_DOOR:-$ROOT/nthlayer}/scripts/r5_state.py"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL="${NTHLAYER_FRONT_DOOR:-$HERE/..}/scripts/r5_state.py"
 if [[ ! -f "$REAL" ]]; then
   echo "r5-state-guard: refused: the call names a gate state file and $REAL is missing (the front-door checkout must be present)" >&2
   exit 2

@@ -4,9 +4,9 @@
 # opensrm-d7ky.13]. Touches nothing live: a throwaway ecosystem with three
 # member repos and one sibling worktree, whose .claude/hooks/ is installed
 # from the front door's hooks/ by scripts/install-hooks.sh, as the real root's
-# is. Every call goes through those links, so the root is found from the
-# link's own path; NTHLAYER_ECOSYSTEM_ROOT points at a decoy root throughout
-# (a gate folder sets it), and nothing may land there.
+# is. Every call goes through those stubs, which name their root to the hook;
+# NTHLAYER_ECOSYSTEM_ROOT points at a decoy root throughout (a gate folder sets
+# it), and nothing may land there.
 #
 # Locks and states are per gate since opensrm-d7ky.6 (decision
 # nthlayer/docs/superpowers/decisions/per-gate-locks.md):
@@ -29,7 +29,7 @@ bash "$FD/scripts/install-hooks.sh" --root "$E" --front-door "$FD" >/dev/null \
   || { echo "FAIL  install-hooks.sh could not install the sandbox's hooks"; exit 1; }
 HOOKS="$C/hooks"
 mkdir -p "$T/decoy/.claude"
-export NTHLAYER_ECOSYSTEM_ROOT="$T/decoy"; unset CLAUDE_SESSION_ID R5_LOCK_REPO R5_ECOSYSTEM_ROOT
+export NTHLAYER_ECOSYSTEM_ROOT="$T/decoy"; unset CLAUDE_SESSION_ID R5_LOCK_REPO R5_ECOSYSTEM_ROOT ECOSYSTEM_ROOT
 
 fails=0
 # check <label> <expected exit> <actual exit>
@@ -198,12 +198,12 @@ lock S1 "$E" acquire r5-supervise z-1 --repo "$T/outside";  check "a git repo ou
 lock S1 "$T/outside" acquire r5-supervise z-1;             check "...and so is standing in one with no --repo" 1 "$rc"
 ls "$C"/r5-supervisor-* >/dev/null 2>&1 && fail "an outside repo got a lock"
 
-echo "== the root is the links' own [d7ky.13, uwvw]"
+echo "== the root is the stub's own [d7ky.13, uwvw]"
 reset
 mkdir -p "$T/gatefolder/repoA"
 lock S1 "$T/gatefolder/repoA" acquire r5-supervise x-1 --repo repoA
 check "a lock call from a gate folder, NTHLAYER_ECOSYSTEM_ROOT at the decoy, acquires" 0 "$rc"
-[[ -f "$(lockfile repoA x-1)" ]] || fail "the lock is not in the links' root"
+[[ -f "$(lockfile repoA x-1)" ]] || fail "the lock is not in the stub's root"
 lock S1 "$T/gatefolder/repoA" refresh r5-supervise --repo repoA --target x-1
 check "...and refreshes" 0 "$rc"
 lock S1 "$E" release r5-supervise --repo repoA --target x-1

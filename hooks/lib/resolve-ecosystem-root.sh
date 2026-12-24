@@ -8,10 +8,11 @@
 # Returns non-zero if the root cannot be located — callers must handle.
 #
 # Resolution order [opensrm-d7ky.13, opensrm-uwvw]:
-#   1. $R5_ECOSYSTEM_ROOT, when set: an explicit root (the hooks sandbox).
-#   2. Where it was sourced from: <root>/.claude/hooks/lib/, the path the
-#      workspace links (scripts/install-hooks.sh) give it, is <root>.
-#   3. Walk up from $PWD to the pyproject.toml naming "nthlayer-ecosystem".
+#   1. $R5_ECOSYSTEM_ROOT, when set: the root named explicitly. The stub
+#      scripts/install-hooks.sh writes at <root>/.claude/hooks/<name>.sh sets
+#      it to its own <root>, so an installed hook never guesses.
+#   2. Walk up from $PWD to the pyproject.toml naming "nthlayer-ecosystem"
+#      (the front door's hooks run by hand from inside the workspace).
 #
 # It never reads $NTHLAYER_ECOSYSTEM_ROOT. A gate folder's environment sets
 # that to the folder (front-door seam tests read it as the root of the members
@@ -37,16 +38,7 @@ if [[ -n "${R5_ECOSYSTEM_ROOT:-}" ]]; then
   return 1 2>/dev/null || exit 1
 fi
 
-# 2. The installed location. `cd` keeps the logical path, so a link at
-#    <root>/.claude/hooks/lib/ reads as that, not as the front door it targets.
-_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ "$_lib_dir" == */.claude/hooks/lib ]]; then
-  ECOSYSTEM_ROOT="${_lib_dir%/.claude/hooks/lib}"
-  export ECOSYSTEM_ROOT
-  return 0 2>/dev/null || exit 0
-fi
-
-# 3. Walk up from PWD looking for the sentinel pyproject.toml.
+# 2. Walk up from PWD looking for the sentinel pyproject.toml.
 _dir="$PWD"
 while [[ "$_dir" != "/" && -n "$_dir" ]]; do
   if [[ -f "$_dir/pyproject.toml" ]] && grep -qF "$_SENTINEL" "$_dir/pyproject.toml" 2>/dev/null; then
@@ -58,5 +50,5 @@ while [[ "$_dir" != "/" && -n "$_dir" ]]; do
 done
 
 printf 'resolve-ecosystem-root: cannot locate the ecosystem root from PWD=%s\n' "$PWD" >&2
-printf '  tried: $R5_ECOSYSTEM_ROOT, the installed .claude/hooks/lib/, walk-up from PWD\n' >&2
+printf '  tried: $R5_ECOSYSTEM_ROOT, walk-up from PWD\n' >&2
 return 1 2>/dev/null || exit 1

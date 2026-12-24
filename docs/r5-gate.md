@@ -505,15 +505,17 @@ that is the provenance pass's kill check.
   retired with per-gate locks (opensrm-d7ky.6) and the script was deleted
   (opensrm-z92k): pull a main checkout whenever you like.
 - **Where the hooks live.** The four hooks and the root resolver are the front
-  door's `hooks/`, linked into `<root>/.claude/hooks/` by
-  `scripts/install-hooks.sh` (opensrm-uwvw; decision
+  door's `hooks/`. `scripts/install-hooks.sh` writes a stub for each at
+  `<root>/.claude/hooks/<name>.sh` that runs the main checkout's copy with
+  `R5_ECOSYSTEM_ROOT` set to that root, and refuses with exit 2 when the copy
+  is missing, so a guard fails closed (opensrm-uwvw; decision
   `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The resolver takes
-  `$R5_ECOSYSTEM_ROOT`, else the root its link sits in, else the walk up from
-  the working directory; never `$NTHLAYER_ECOSYSTEM_ROOT`, which a gate folder
-  sets to the folder (opensrm-d7ky.13).
+  `$R5_ECOSYSTEM_ROOT`, else the walk up from the working directory; never
+  `$NTHLAYER_ECOSYSTEM_ROOT`, which a gate folder sets to the folder
+  (opensrm-d7ky.13).
 - **Tests.** The lock and the hook are tested by
   `test/test_r5_hooks.sh`, which installs the hooks into a throwaway ecosystem
-  and calls them through the links, touching nothing live, and the installer by
+  and calls them through the stubs, touching nothing live, and the installer by
   `test/test_install_hooks.sh`; the state writer by `test/test_r5_state.py`, the transitions by
   `test/test_r5_gate.py`, in the front door's CI. The sandbox covers two
   gates in one repo: both acquire, each writes only its own state, and a

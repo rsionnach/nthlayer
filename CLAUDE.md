@@ -345,12 +345,15 @@ examples, generator-specific scripts.
     only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
     `test/test_r5_merge_queue.py`, over real git merges, on the runner's
     Python and on 3.9.
-  - `install-hooks.sh` — links each hook under `hooks/` into the ecosystem
-    root's `.claude/hooks/` (opensrm-uwvw; decision
-    `docs/superpowers/decisions/r5-hooks-in-front-door.md`): absent is linked,
-    a current link left, another or broken link replaced, an identical real
-    file replaced by the link, a differing one refused (exit 1) and kept, or
-    moved to `.claude/hooks-preinstall/` under `--migrate`. Tests:
+  - `install-hooks.sh` — writes one stub per hook under `hooks/` into the
+    ecosystem root's `.claude/hooks/` (opensrm-uwvw; decision
+    `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The stub runs the
+    front door's main-checkout hook with `R5_ECOSYSTEM_ROOT` set to its own
+    root, and exits 2 when that hook is missing, so a guard fails closed.
+    Absent is installed, the current stub left, another stub or any symlink
+    replaced, an identical real copy replaced, a differing real file refused
+    (exit 1) and kept, or moved to `.claude/hooks-preinstall/` under
+    `--migrate`; writes are a rename over the target. Tests:
     `test/test_install_hooks.sh`, run by `ci.yml`.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
@@ -467,10 +470,10 @@ examples, generator-specific scripts.
   `skills/` is (opensrm-uwvw): `r5-lock.sh` (the per-gate supervisor lock),
   `r5-parallel-block.sh` (one reviewer in flight per gate), the shims
   `r5-merge-gate.sh` and `r5-state-guard.sh`, and `lib/resolve-ecosystem-root.sh`,
-  which finds the root from `$R5_ECOSYSTEM_ROOT`, else its own installed path,
+  which finds the root from `$R5_ECOSYSTEM_ROOT` (the installed stub sets it),
   else the working directory, never from `$NTHLAYER_ECOSYSTEM_ROOT`
   (opensrm-d7ky.13). Installed by `scripts/install-hooks.sh`; tested by
-  `test/test_r5_hooks.sh`, which runs them through installed links.
+  `test/test_r5_hooks.sh`, which runs them through installed stubs.
 - `skills/` — the procedure skills every session in the workspace runs,
   versioned and reviewed here because the ecosystem root, where Claude Code
   loads them, is in no repo (opensrm-pcb2). `skills/lane/SKILL.md` is

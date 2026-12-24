@@ -2,19 +2,21 @@
 # test_install_hooks.sh — regression test for scripts/install-hooks.sh [opensrm-uwvw].
 #
 # Every case runs against a throwaway ecosystem root in a temp dir, never the
-# live one. The installer's contract (its header): absent -> linked, a link to
-# the front door's copy -> left alone, any other link or a broken one ->
-# replaced, a real file identical to the front door's -> replaced by the link,
-# a real file that differs -> refused and untouched, or moved to
-# .claude/hooks-preinstall/ under --migrate (never over a file already there),
-# and a root with no .claude/ or a front door with no hooks/ -> usage error.
-# The last case runs a hook through an installed link, so the link's own path
-# names the root.
+# live one. The installer's contract (its header): absent -> a stub; the
+# current stub -> left alone; a stub for another front door or a symlink ->
+# replaced; a real file identical to the front door's hook -> replaced; any
+# other real file -> refused and untouched, or moved to
+# .claude/hooks-preinstall/ under --migrate (never over a file already there);
+# lib/ is never installed; a root with no .claude/ or a front door with no
+# hooks/ -> usage error. Then the stub itself: it runs the front door's hook
+# with its own root named, and when that hook is missing it exits 2, the code
+# a PreToolUse hook blocks on, never bash's 127, which lets the call through.
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL="$HERE/../scripts/install-hooks.sh"
+MARKER="# r5-hook stub, written by nthlayer/scripts/install-hooks.sh [opensrm-uwvw]; do not edit."
 
 pass_count=0
 fail_count=0
@@ -27,63 +29,81 @@ trap 'rm -rf "$WORK"' EXIT
 out=""; rc=0
 run() { rc=0; out="$(bash "$INSTALL" "$@" 2>&1)" || rc=$?; }
 
-# fresh <name>: a root with a front door holding two hooks, one under lib/
+# fresh <name>: a root whose front door has one hook, a lib/ file and a non-hook
 fresh() {
     R="$WORK/$1"
     mkdir -p "$R/.claude" "$R/nthlayer/hooks/lib"
-    printf 'echo a\n' > "$R/nthlayer/hooks/a.sh"
+    printf 'echo "a:$R5_ECOSYSTEM_ROOT:$*"\n' > "$R/nthlayer/hooks/a.sh"
     printf 'echo lib\n' > "$R/nthlayer/hooks/lib/l.sh"
     printf 'not a hook\n' > "$R/nthlayer/hooks/README.md"
 }
-linked() { [[ -L "$R/.claude/hooks/$1" && "$(readlink "$R/.claude/hooks/$1")" == "$R/nthlayer/hooks/$1" ]]; }
+# stubbed <name>: the installed file is a stub (not a link) naming this front door's hook
+stubbed() {
+    local f="$R/.claude/hooks/$1"
+    [[ -f "$f" && ! -L "$f" && -x "$f" && "$(sed -n 2p "$f")" == "$MARKER" ]] \
+        && grep -qF "$R/nthlayer/hooks/$1" "$f"
+}
 
 echo "=== Test: bash -n ==="
 if bash -n "$INSTALL"; then pass "install-hooks.sh parses"; else fail "bash -n failed"; fi
 
-echo "=== Test: a fresh root gets a link per hook, lib/ included ==="
+echo "=== Test: a fresh root gets a stub per hook, and nothing else ==="
 fresh fresh; run --root "$R"
-if (( rc == 0 )) && linked a.sh && linked lib/l.sh && grep -q '^installed  a.sh' <<<"$out"; then
-    pass "a.sh and lib/l.sh linked (exit 0)"
+if (( rc == 0 )) && stubbed a.sh && grep -q '^installed  a.sh' <<<"$out"; then
+    pass "a.sh installed as a stub (exit 0)"
 else fail "fresh install: rc=$rc out=$out"; fi
-[[ ! -e "$R/.claude/hooks/README.md" ]] && pass "a non-.sh file is not installed" || fail "README.md was installed"
+if [[ ! -e "$R/.claude/hooks/README.md" && ! -e "$R/.claude/hooks/lib" ]]; then
+    pass "no lib/ and no non-.sh file installed"
+else fail "installed more than the hooks: $(ls -A "$R/.claude/hooks")"; fi
+[[ -z "$(find "$R/.claude/hooks" -name '.*.install.*')" ]] && pass "no temporary file left" || fail "temporary file left"
 
-echo "=== Test: a second run leaves current links alone ==="
+echo "=== Test: the stub runs the hook with its own root, arguments intact ==="
+got="$(cd "$WORK" && NTHLAYER_ECOSYSTEM_ROOT="$WORK/decoy" bash "$R/.claude/hooks/a.sh" 'x y' z)"
+[[ "$got" == "a:$R:x y z" ]] && pass "R5_ECOSYSTEM_ROOT=$R, args passed" || fail "stub ran: $got"
+
+echo "=== Test: a second run leaves the stub alone ==="
+before="$(stat -c %i "$R/.claude/hooks/a.sh")"
 run --root "$R"
-if (( rc == 0 )) && grep -q '^current    a.sh' <<<"$out" && grep -q '^current    lib/l.sh' <<<"$out"; then
-    pass "re-run reports current (exit 0)"
+if (( rc == 0 )) && grep -q '^current    a.sh' <<<"$out" && [[ "$(stat -c %i "$R/.claude/hooks/a.sh")" == "$before" ]]; then
+    pass "re-run reports current and rewrites nothing (exit 0)"
 else fail "re-run: rc=$rc out=$out"; fi
 
-echo "=== Test: a link elsewhere, or a broken one, is replaced ==="
-fresh relink; mkdir -p "$R/.claude/hooks/lib"; printf 'x\n' > "$WORK/elsewhere.sh"
-ln -s "$WORK/elsewhere.sh" "$R/.claude/hooks/a.sh"; ln -s "$WORK/gone.sh" "$R/.claude/hooks/lib/l.sh"
+echo "=== Test: a link, live or broken, becomes the stub ==="
+fresh relink; mkdir -p "$R/.claude/hooks"; ln -s "$WORK/gone.sh" "$R/.claude/hooks/a.sh"
 run --root "$R"
-if (( rc == 0 )) && linked a.sh && linked lib/l.sh && grep -q '^relinked   a.sh' <<<"$out"; then
-    pass "both relinked (exit 0)"
+if (( rc == 0 )) && stubbed a.sh && grep -q '^replaced   a.sh (was a link' <<<"$out"; then
+    pass "broken link replaced by the stub"
 else fail "relink: rc=$rc out=$out"; fi
 
-echo "=== Test: an identical real copy becomes the link ==="
+echo "=== Test: a stub for another front door is rewritten ==="
+fresh other; run --root "$R" --front-door "$WORK/fresh/nthlayer"
+run --root "$R"
+if (( rc == 0 )) && stubbed a.sh && grep -q '^rewrote    a.sh' <<<"$out"; then
+    pass "stub now names this root's front door"
+else fail "other stub: rc=$rc out=$out"; fi
+
+echo "=== Test: an identical real copy becomes the stub ==="
 fresh same; mkdir -p "$R/.claude/hooks"; cp "$R/nthlayer/hooks/a.sh" "$R/.claude/hooks/a.sh"
 run --root "$R"
-if (( rc == 0 )) && linked a.sh && grep -q '^linked     a.sh' <<<"$out"; then
-    pass "identical copy replaced by the link"
+if (( rc == 0 )) && stubbed a.sh && grep -q '^replaced   a.sh (was an identical copy)' <<<"$out"; then
+    pass "identical copy replaced"
 else fail "identical: rc=$rc out=$out"; fi
 
 echo "=== Test: a differing real file is refused and kept ==="
 fresh differ; mkdir -p "$R/.claude/hooks"; printf 'local edit\n' > "$R/.claude/hooks/a.sh"
 run --root "$R"
-if (( rc == 1 )) && [[ ! -L "$R/.claude/hooks/a.sh" && "$(cat "$R/.claude/hooks/a.sh")" == "local edit" ]] \
-        && grep -q '^refused    a.sh' <<<"$out" && linked lib/l.sh; then
-    pass "refused (exit 1), file kept, the other hook still linked"
+if (( rc == 1 )) && [[ "$(cat "$R/.claude/hooks/a.sh")" == "local edit" ]] && grep -q '^refused    a.sh' <<<"$out"; then
+    pass "refused (exit 1), file kept"
 else fail "differ: rc=$rc out=$out"; fi
 
-echo "=== Test: --migrate moves it aside, then links ==="
+echo "=== Test: --migrate moves it aside, then installs ==="
 run --root "$R" --migrate
-if (( rc == 0 )) && linked a.sh && [[ "$(cat "$R/.claude/hooks-preinstall/a.sh")" == "local edit" ]]; then
-    pass "old copy at hooks-preinstall/a.sh, a.sh linked"
+if (( rc == 0 )) && stubbed a.sh && [[ "$(cat "$R/.claude/hooks-preinstall/a.sh")" == "local edit" ]]; then
+    pass "old copy at hooks-preinstall/a.sh, stub installed"
 else fail "migrate: rc=$rc out=$out"; fi
 
 echo "=== Test: --migrate never overwrites a file already moved aside ==="
-rm "$R/.claude/hooks/a.sh"; printf 'second edit\n' > "$R/.claude/hooks/a.sh"
+printf 'second edit\n' > "$R/.claude/hooks/a.sh"
 run --root "$R" --migrate
 if (( rc == 1 )) && [[ "$(cat "$R/.claude/hooks-preinstall/a.sh")" == "local edit" \
         && "$(cat "$R/.claude/hooks/a.sh")" == "second edit" ]]; then
@@ -97,15 +117,27 @@ fresh nohooks; rm -rf "$R/nthlayer/hooks"
 run --root "$R"; (( rc == 2 )) && pass "no hooks/: exit 2" || fail "no hooks/: rc=$rc"
 run --bogus; (( rc == 2 )) && pass "unknown argument: exit 2" || fail "unknown argument: rc=$rc"
 
-echo "=== Test: an installed hook finds the root from the link's own path ==="
+echo "=== Test: the real hooks, installed, take the lock in the stub's root ==="
 R="$WORK/real"; mkdir -p "$R/.claude" "$R/repoA" "$WORK/decoy/.claude"
 git -C "$R/repoA" init -q
 run --root "$R" --front-door "$HERE/.."
 rc2=0; (cd "$R" && NTHLAYER_ECOSYSTEM_ROOT="$WORK/decoy" CLAUDE_CODE_SESSION_ID=T1 \
     bash "$R/.claude/hooks/r5-lock.sh" acquire r5-supervise x-1 --repo repoA >/dev/null 2>&1) || rc2=$?
 if (( rc == 0 && rc2 == 0 )) && [[ -f "$R/.claude/r5-supervisor-repoA--x-1.lock" && -z "$(ls -A "$WORK/decoy/.claude")" ]]; then
-    pass "the real hooks installed, and a lock taken through the link lands in its root"
+    pass "lock taken through the stub lands in its root, none in the decoy"
 else fail "real hooks: install rc=$rc, acquire rc=$rc2, out=$out"; fi
+
+echo "=== Test: a stub whose hook is missing refuses with exit 2 ==="
+FD="$WORK/fd"; mkdir -p "$FD"; cp -r "$HERE/../hooks" "$HERE/../scripts" "$FD/"
+R="$WORK/gone"; mkdir -p "$R/.claude"
+run --root "$R" --front-door "$FD"
+mv "$FD/hooks" "$FD/hooks.moved"
+for h in r5-merge-gate.sh r5-parallel-block.sh r5-state-guard.sh r5-lock.sh; do
+    rc2=0
+    printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr merge 5 -R a/b > .claude/r5-active-x--y.json"}}' \
+        | bash "$R/.claude/hooks/$h" status >/dev/null 2>&1 || rc2=$?
+    (( rc == 0 && rc2 == 2 )) && pass "$h: exit 2" || fail "$h: install rc=$rc, stub rc=$rc2 (want 2)"
+done
 
 echo
 echo "  Passed: $pass_count"
