@@ -10,7 +10,7 @@ name: CI
 # until this rewrite (opensrm-0buj).
 #
 # What CI does for the front-door now:
-#   - shell-syntax (this workflow): bash -n on every demo/ and test/ shell script.
+#   - shell-syntax (this workflow): bash -n on every demo/, test/, scripts/ and hooks/ shell script.
 #   - python-lint  (this workflow): ruff check on test/, demo/, scripts/ (opensrm-u5dw.1), eval/ (opensrm-pf17.2) and sim/ (opensrm-ukja).
 #   - .github/workflows/error-budget-seam.yml: generate's error-budget rules vs
 #     measure's queries over real manifests (opensrm-h0at); nightly + PR.
@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: bash -n on demo/, test/ and scripts/ shell scripts
+      - name: bash -n on demo/, test/, scripts/ and hooks/ shell scripts
         run: |
           set -e
           fail=0
@@ -60,7 +60,7 @@ jobs:
               echo "  FAIL  $script"
               fail=1
             fi
-          done < <(find demo test scripts -maxdepth 2 -name '*.sh' -type f | sort)
+          done < <(find demo test scripts hooks -maxdepth 2 -name '*.sh' -type f | sort)
           exit "$fail"
 
   python-lint:
@@ -85,6 +85,15 @@ jobs:
       # (opensrm-pcb2.1). Throwaway roots in a temp dir; no network.
       - name: install-skills regression test
         run: bash test/test_install_skills.sh
+
+      # The R5 hooks under hooks/ (opensrm-uwvw): install-hooks.sh links them
+      # into an ecosystem root, and the sandbox runs the lock helper and the
+      # dispatch hook through those links, two gates in one repo included
+      # (opensrm-d7ky.6, .13). Throwaway roots of real git repos; needs jq.
+      - name: install-hooks regression test
+        run: bash test/test_install_hooks.sh
+      - name: R5 hooks sandbox
+        run: bash test/test_r5_hooks.sh
 
       # eco-doctor's finding classes and summary footer (opensrm-ttcr). No 3.9
       # leg: eco_doctor.py reads TOML with tomllib, so it needs 3.11.
@@ -171,15 +180,6 @@ jobs:
         run: uv run --no-project --with pytest pytest -q test/test_r5_merge_check.py
       - name: r5-merge-check tests (Python 3.9, as the shim runs)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_merge_check.py
-
-      # r5_pull_check's tests (opensrm-pt22): the pull guard behind the
-      # r5-pull-gate hook, over a throwaway ecosystem of real git repos and a
-      # linked worktree in tmp_path. Standard library plus pytest and git; on
-      # 3.9 too, as the shim runs.
-      - name: r5-pull-check tests
-        run: uv run --no-project --with pytest pytest -q test/test_r5_pull_check.py
-      - name: r5-pull-check tests (Python 3.9, as the shim runs)
-        run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_r5_pull_check.py
 
       # r5_state's tests (opensrm-flni): the guarded writer of a gate's
       # r5-active-<repo>.json, over a synthetic lock and state in tmp_path.
