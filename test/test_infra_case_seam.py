@@ -147,18 +147,21 @@ async def _late_case(client: CoreAPIClient) -> tuple[dict, list[str]]:
     return cases.data[0], list(incidents[0].verdict_chain)
 
 
-async def _assert_lineage_walks_from_the_anchor(client, case: dict, chain: list[str]) -> dict:
+async def _assert_lineage_walks_from_the_anchor(client, case: dict, chain: list[str],
+                                                snapshot: dict) -> dict:
     anchor = chain[0]
     assert case["underlying_verdict"] == anchor
     await _ok(client.get_case(case["id"]))
+    verdict = (await _ok(client.get_verdict(anchor))).data
     # The anchor's parent is the snapshot, an assessment: the lineage join
     # leaves it out, so the walk up is a 200 with nothing above (opensrm-czlx).
+    assert verdict["parent_ids"] == [snapshot["id"]]
     ancestors = await _ok(client.get_ancestors(anchor))
     assert ancestors.status_code == 200
     assert ancestors.data == []
     descendants = await _ok(client.get_descendants(anchor))
     assert {v["id"] for v in descendants.data} == set(chain[1:])
-    return (await _ok(client.get_verdict(anchor))).data
+    return verdict
 
 
 async def test_infra_breach_case_is_anchored_on_triage_s_verdict(core):
@@ -166,7 +169,7 @@ async def test_infra_breach_case_is_anchored_on_triage_s_verdict(core):
     snapshot = await _infra_snapshot(core)
     case, chain = await _late_case(core)
     assert len(chain) >= 2, chain  # triage, then at least one more step
-    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain)
+    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain, snapshot)
     assert anchor["subject"]["type"] == "triage"
     assert "degraded" not in (anchor["judgment"].get("tags") or [])
     # respond names the snapshot it opened the incident from as context.
@@ -181,9 +184,9 @@ async def test_a_failed_triage_still_opens_the_case_on_its_degraded_escalation(c
 
     monkeypatch.setattr(TriageAgent, "_call_model_structured", timed_out)
     await _post_slo_breach(core)
-    await _infra_snapshot(core)
+    snapshot = await _infra_snapshot(core)
     case, chain = await _late_case(core)
-    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain)
+    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain, snapshot)
     assert anchor["subject"]["type"] == "triage"
     assert anchor["judgment"]["action"] == "escalate"
     assert "degraded" in anchor["judgment"]["tags"]
