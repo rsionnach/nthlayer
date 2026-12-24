@@ -259,7 +259,9 @@ gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-q
 1. `$Q lock acquire --repo <member>`: one batch verifies against a given `main`
    at a time. Release it on every way out (`$Q lock release --repo <member>`);
    a crashed holder's lease lapses after 15 minutes, and `rm
-   .claude/r5-merge-<member>.lock` is the manual escape. Acquire again (same
+   .claude/r5-merge-<member>.lock` is the manual escape. Held by another
+   session: wait for it in the background with `r5-lock.sh wait --lock
+   r5-merge-<member>.lock`, then acquire. Acquire again (same
    session) to refresh it: before the push, and between round 0's steps in
    step 4, which can outlast one lease.
 2. Fetch. If `origin/main` is an ancestor of the gated head, merge as before:
@@ -417,6 +419,15 @@ that is the provenance pass's kill check.
   from nesting. A gate shares no checkout with another gate because it runs
   in its own gate folder (`--folder`), which is how every gate but a
   `--dry-run` replay runs once per-gate locks are on.
+- **Waiting.** A session that finds a lock held waits with one background
+  command, `r5-lock.sh wait --repo <member> --target <bead> [--timeout <s>]`
+  (or `--lock r5-merge-<member>.lock` for the merge lock), never a hand-made
+  sleep loop or a scheduled poll (opensrm-qk8w; design
+  `docs/superpowers/specs/2026-12-19-lock-wait-design.md`). It blocks in the
+  shell and exits once: 0 when the lock file is gone, 4 when its lease is
+  stale (the cases `acquire` reclaims), 5 at the timeout. It never takes the
+  lock: acquire after it, and if acquire refuses (another waiter won), wait
+  again.
 - **Ownership.** `--target <bead>` keeps the lock with its run: if the
   session id changes during a long gate, the same supervisor gating the same
   bead takes its own lock over instead of being refused by it

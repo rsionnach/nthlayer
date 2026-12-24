@@ -246,6 +246,122 @@ lock S1 "$E" status --repo repoA --target q-9
 reset
 lock S1 "$E" status;  [[ "$out" == "no lock (any repo)" ]] || fail "status with no lock printed '$out'"
 
+echo "== wait [qk8w]"
+# lwait <args...>: r5-lock.sh wait through the stub, exit in $rc, seconds in $took.
+# A 1 s poll (WPOLL) keeps the sandbox quick; `timeout 30` bounds a wait that never wakes.
+lwait() {
+  local t0; t0=$(date +%s)
+  (cd "$E" && CLAUDE_CODE_SESSION_ID=W R5_LOCK_WAIT_POLL="${WPOLL:-1}" timeout 30 bash "$HOOKS/r5-lock.sh" wait "$@" >/dev/null 2>&1)
+  rc=$?; took=$(( $(date +%s) - t0 ))
+}
+ago() { date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
+# setlock <file> <field> <value>: rewrite one field of a lock in place
+setlock() { jq --arg f "$2" --arg v "$3" '.[$f]=$v' "$1" > "$1.t" && mv "$1.t" "$1"; }
+reset
+lwait --repo repoA --target x-1
+check "wait on a gate with no lock exits 0 at once" 0 "$rc"; (( took <= 2 )) || fail "wait on a missing lock took ${took}s"
+for mode in inotify stat; do
+  reset
+  lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+  ( sleep 2; cd "$E" && CLAUDE_CODE_SESSION_ID=S1 bash "$HOOKS/r5-lock.sh" release r5-supervise --repo repoA --target x-1 ) &
+  # inotify: a 10 s poll, so waking within 6 s shows the watch fired, not the poll
+  if [[ "$mode" == stat ]]; then export R5_LOCK_WAIT_NO_INOTIFY=1 WPOLL=1; else WPOLL=10; fi
+  if [[ "$mode" == inotify ]] && ! command -v inotifywait >/dev/null; then
+    # CI installs inotify-tools; there a missing watcher is a failure, not a pass on the stat path
+    if [[ -n "${CI:-}" ]]; then fail "inotifywait missing under CI: the inotify path is untested"; fi
+    echo "note  inotifywait missing: the inotify case runs the stat path"; WPOLL=1
+  fi
+  lwait --repo repoA --target x-1 --timeout 20
+  unset R5_LOCK_WAIT_NO_INOTIFY WPOLL; wait
+  check "a release wakes wait ($mode)" 0 "$rc"; (( took <= 6 )) || fail "wait ($mode) woke ${took}s after a release at 2s"
+done
+reset
+lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+lwait --repo repoA --target x-1 --timeout 2
+check "a live lock held past --timeout exits 5" 5 "$rc"
+setlock "$(lockfile repoA x-1)" refreshed_at "$(ago 1000)"
+lwait --repo repoA --target x-1 --timeout 20
+check "a lease refreshed over 900s ago exits 4 (stale)" 4 "$rc"; (( took <= 2 )) || fail "a stale lease took ${took}s"
+lock S2 "$E" acquire epic-executor x-1 --repo repoA
+check "the stale lease wait reported is one acquire (another supervisor) reclaims" 0 "$rc"
+# The boundary, on a frozen clock (R5_LOCK_TEST_NOW): wait must call a lease
+# stale exactly when acquire would reclaim it, never a second before. The
+# contender is another supervisor: the same supervisor and target takes the
+# lock over at any age [gamw], so only a different one meets the lease.
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+NOW=$(date +%s)
+for field in refreshed_at:900 acquired_at:86400; do
+  name="${field%%:*}"; limit="${field##*:}"
+  reset
+  lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+  setlock "$(lockfile repoA x-1)" refreshed_at "$(iso "$NOW")"
+  setlock "$(lockfile repoA x-1)" "$name" "$(iso $(( NOW - limit )))"
+  (cd "$E" && CLAUDE_CODE_SESSION_ID=W R5_LOCK_TEST_NOW="$NOW" R5_LOCK_WAIT_POLL=1 timeout 3 \
+    bash "$HOOKS/r5-lock.sh" wait --repo repoA --target x-1 >/dev/null 2>&1); rc=$?
+  check "$name exactly $limit s old: wait keeps waiting" 124 "$rc"
+  export R5_LOCK_TEST_NOW="$NOW"; lock S2 "$E" acquire epic-executor x-1 --repo repoA; unset R5_LOCK_TEST_NOW
+  check "$name exactly $limit s old: acquire refuses too" 2 "$rc"
+  (cd "$E" && CLAUDE_CODE_SESSION_ID=W R5_LOCK_TEST_NOW=$(( NOW + 1 )) timeout 3 \
+    bash "$HOOKS/r5-lock.sh" wait --repo repoA --target x-1 >/dev/null 2>&1); rc=$?
+  check "$name one second past: wait reports stale" 4 "$rc"
+  export R5_LOCK_TEST_NOW=$(( NOW + 1 )); lock S2 "$E" acquire epic-executor x-1 --repo repoA; unset R5_LOCK_TEST_NOW
+  check "$name one second past: acquire reclaims" 0 "$rc"
+done
+reset
+lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+setlock "$(lockfile repoA x-1)" refreshed_at "$(ago 897)"      # stale in 3s
+( sleep 1; cd "$E" && CLAUDE_CODE_SESSION_ID=S1 bash "$HOOKS/r5-lock.sh" refresh r5-supervise --repo repoA --target x-1 ) &
+lwait --repo repoA --target x-1 --timeout 6
+wait
+check "a refresh moves the deadline: timeout (5), not stale (4)" 5 "$rc"
+reset
+lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+setlock "$(lockfile repoA x-1)" acquired_at "$(ago 90000)"     # past the 24h TTL, refreshed now
+lwait --repo repoA --target x-1 --timeout 20
+check "a gate lock past the absolute TTL exits 4" 4 "$rc"
+lwait --lock "r5-supervisor-repoA--x-1.lock" --timeout 20
+check "a gate lock named by --lock keeps the absolute TTL" 4 "$rc"
+# the merge lock as r5_merge_queue.py writes it, aged past the gate TTL
+python3 "$FD/scripts/r5_merge_queue.py" --root "$E" lock acquire --repo repoA --session M1 >/dev/null 2>&1 \
+  || fail "r5_merge_queue.py could not take the sandbox's merge lock"
+setlock "$C/r5-merge-repoA.lock" acquired_at "$(ago 90000)"
+lwait --lock r5-merge-repoA.lock --timeout 2
+check "a merge lock has no absolute TTL: a fresh lease waits to the timeout" 5 "$rc"
+setlock "$C/r5-merge-repoA.lock" refreshed_at "$(ago 1000)"
+lwait --lock r5-merge-repoA.lock --timeout 20
+check "a merge lock with a stale lease exits 4" 4 "$rc"
+setlock "$C/r5-merge-repoA.lock" refreshed_at "$(ago 0)"
+( sleep 2; rm -f "$C/r5-merge-repoA.lock" ) &
+lwait --lock r5-merge-repoA.lock --timeout 20
+wait
+check "removing the merge lock wakes --lock wait" 0 "$rc"; (( took <= 6 )) || fail "--lock woke ${took}s after a removal at 2s"
+reset
+lwait;                                       check "wait with neither --target nor --lock is refused" 1 "$rc"
+lwait r5-supervise --repo repoA --target x-1; check "wait with a positional argument is refused" 1 "$rc"
+lwait --lock ../r5-x.lock;                   check "--lock with a path is refused" 1 "$rc"
+lwait --lock notes.txt;                      check "--lock that is not an r5-*.lock name is refused" 1 "$rc"
+lwait --lock r5-a..b.lock;                   check "--lock holding .. is refused" 1 "$rc"
+lwait --repo repoA --target x-1 --timeout 2m; check "--timeout that is not whole seconds is refused" 1 "$rc"
+# Each sleep stops at the timeout and at the lease deadline, not at the poll:
+# with a 30 s poll, a wait that slept a whole poll would overrun both.
+reset
+lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+WPOLL=30 lwait --repo repoA --target x-1 --timeout 2
+check "a 30 s poll still stops at a 2 s timeout" 5 "$rc"; (( took <= 4 )) || fail "the 2 s timeout took ${took}s"
+setlock "$(lockfile repoA x-1)" refreshed_at "$(ago 897)"      # stale in 3s
+R5_LOCK_WAIT_NO_INOTIFY=1 WPOLL=30 lwait --repo repoA --target x-1 --timeout 25
+check "a 30 s poll still stops at the lease deadline" 4 "$rc"; (( took <= 6 )) || fail "a deadline 3 s away took ${took}s"
+# inotifywait that cannot watch (exit 1): wait sleeps instead, never spins
+mkdir -p "$T/fakebin"; : > "$T/inw.calls"
+printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 1\n' "$T/inw.calls" > "$T/fakebin/inotifywait"; chmod +x "$T/fakebin/inotifywait"
+reset
+lock S1 "$E" acquire r5-supervise x-1 --repo repoA
+PATH="$T/fakebin:$PATH" lwait --repo repoA --target x-1 --timeout 3
+calls=$(wc -l < "$T/inw.calls")
+check "inotifywait that cannot watch: wait still times out" 5 "$rc"
+(( calls >= 1 && calls <= 6 )) || fail "a failing inotifywait ran $calls times in 3 s (a spin, or never used)"
+[[ -z "$(ls -A "$T/decoy/.claude")" ]] || fail "wait wrote under NTHLAYER_ECOSYSTEM_ROOT's decoy"
+
 echo
 if (( fails )); then echo "$fails case(s) FAILED"; exit 1; fi
 echo "all cases passed"
