@@ -469,7 +469,10 @@ examples, generator-specific scripts.
   versioned and reviewed here because the ecosystem root, where Claude Code
   loads them, is in no repo (opensrm-pcb2). `skills/lane/SKILL.md` is
   `/lane <repo>`: a lane's kickoff, work, gate, merge, release cadence and
-  loop. Installed by `scripts/install-skills.sh`; eco-doctor reports drift.
+  loop. `skills/r5-supervise/`, `skills/audit-supervise/` (with its four
+  reviewer templates) and `skills/handoff/` are the R5 gate supervisor, the
+  four-pass audit supervisor and the session handoff (opensrm-f7iv).
+  Installed by `scripts/install-skills.sh`; eco-doctor reports drift.
 - `eval/` — the respond eval (opensrm-pf17): incident cases from public
   postmortems (`cases/`, two synthetic `sample-*` cases that never count),
   `harness.py` (one case once through real core and workers in one
