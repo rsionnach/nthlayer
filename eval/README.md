@@ -96,7 +96,7 @@ aggregates, and `context_cases`. `<UTC time>-<model>.md` is the readable form:
 
 - **Manifest context**: the cases in which a run's snapshot carried a
   runbook, documentation or SLO query from the manifest, which respond's
-  agents are shown (opensrm-tko8). The eval's manifests declare none, so this
+  agents may be shown (opensrm-tko8). The eval's manifests declare none, so this
   says "none"; a case that ever does is named, since its runs are not
   comparable with runs without context.
 

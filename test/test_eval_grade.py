@@ -393,7 +393,7 @@ def test_report_says_which_cases_carried_context(visible, not_visible):
     assert "Manifest context: none." in none
     assert "**Manifest context**" not in none
     [line] = [ln for ln in some.splitlines() if ln.startswith("**Manifest context**")]
-    assert f"in {cases[0].id}, {cases[2].id}:" in line
+    assert f"on the snapshot in {cases[0].id}, {cases[2].id}, so" in line
     assert "Manifest context: none." not in some
 
 
