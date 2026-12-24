@@ -86,9 +86,9 @@ jobs:
       - name: install-skills regression test
         run: bash test/test_install_skills.sh
 
-      # The R5 hooks under hooks/ (opensrm-uwvw): install-hooks.sh links them
-      # into an ecosystem root, and the sandbox runs the lock helper and the
-      # dispatch hook through those links, two gates in one repo included
+      # The R5 hooks under hooks/ (opensrm-uwvw): install-hooks.sh writes a stub
+      # for each into an ecosystem root, and the sandbox runs the lock helper and
+      # the dispatch hook through those stubs, two gates in one repo included
       # (opensrm-d7ky.6, .13). Throwaway roots of real git repos; needs jq.
       - name: install-hooks regression test
         run: bash test/test_install_hooks.sh

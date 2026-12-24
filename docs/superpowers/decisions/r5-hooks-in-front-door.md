@@ -57,7 +57,7 @@ hooks), opensrm-d7ky.13 (the lock resolver must ignore a gate folder's
 
 ## When the decision unwinds
 
-If the workspace root becomes a repo, the hooks can move there and the links
+If the workspace root becomes a repo, the hooks can move there and the stubs
 go. Grep `See docs/superpowers/decisions/r5-hooks-in-front-door.md`.
 
 ## Cross-references

@@ -58,7 +58,7 @@ Skip when:
 | [gate-folders.md](gate-folders.md) | Decided 2026-12-18 | Gates test pinned inputs in their own folder; parallel gates per repo, serial merges through a queue |
 | [dependency-pinning-and-release-cadence.md](dependency-pinning-and-release-cadence.md) | Decided 2026-12-22 | Consumer CI tests the nthlayer-common its floor declares; a canary tests common main; common releases on demand |
 | [canary-alerting-and-floor-script.md](canary-alerting-and-floor-script.md) | Decided 2026-12-22 | One front-door watcher reports red or stale consumer canaries; consumers copy core's floor-tag script byte for byte |
-| [r5-hooks-in-front-door.md](r5-hooks-in-front-door.md) | Decided 2026-12-24 | The R5 hooks live in the front door's `hooks/`, linked into the root; the root comes from the link's path, not `NTHLAYER_ECOSYSTEM_ROOT` |
+| [r5-hooks-in-front-door.md](r5-hooks-in-front-door.md) | Decided 2026-12-24 | The R5 hooks live in the front door's `hooks/`, run from the root by stubs that name it and fail closed; never from `NTHLAYER_ECOSYSTEM_ROOT` |
 | [v2-dependency-type.md](v2-dependency-type.md) | Decided 2026-12-22 | v2 dependencies have no `type`; the ref kind carries it; common warns, then refuses, after generate reads `service_ref` |
 
 ## Linking from code

@@ -14,6 +14,7 @@
 #   2. Walk up from $PWD to the pyproject.toml naming "nthlayer-ecosystem"
 #      (the front door's hooks run by hand from inside the workspace).
 #
+# See docs/superpowers/decisions/r5-hooks-in-front-door.md
 # It never reads $NTHLAYER_ECOSYSTEM_ROOT. A gate folder's environment sets
 # that to the folder (front-door seam tests read it as the root of the members
 # under test), and a lock call made with it loaded looked for the lock in

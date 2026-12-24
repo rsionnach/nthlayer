@@ -15,8 +15,8 @@
 # pulling main updates every hook. When that file is missing (the checkout moved
 # or was removed) the stub refuses with exit 2 (3 for r5-lock.sh): a PreToolUse
 # hook that cannot run must block, every call it matches until the checkout is
-# back, which is the price of failing closed; and a symlink would have left bash's 127, which lets the call
-# through (opensrm-oqzp edge-cases review). Stubs are written to a temporary
+# back, which is the price of failing closed. A symlink would have left bash's
+# 127, which lets the call through (opensrm-oqzp edge-cases review). Stubs are written to a temporary
 # name and renamed over the target, so a hook running meanwhile never finds the
 # file missing.
 #
@@ -37,6 +37,8 @@
 # door's hook (a pre-install copy) -> replaced; any other real file -> refused
 # (it may be an unreviewed edit), or moved aside under --migrate.
 #
+# See docs/superpowers/decisions/r5-hooks-in-front-door.md
+#
 # Exit codes: 0 every hook installed · 1 one or more refused or failed · 2
 # usage error, or .claude/hooks cannot be created.
 
@@ -55,7 +57,7 @@ while (( $# )); do
         --front-door) [[ $# -ge 2 ]] || { echo "install-hooks: --front-door needs a directory" >&2; exit 2; }
                 FRONT_DOOR="$2"; shift 2 ;;
         --migrate) MIGRATE=1; shift ;;
-        -h|--help) sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install-hooks: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
