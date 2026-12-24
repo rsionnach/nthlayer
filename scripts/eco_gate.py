@@ -641,8 +641,9 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--with", dest="with_", action="append", default=[], metavar="MEMBER",
                    help="pin another member beyond the gated repo's inputs")
 
-    json_flag(sub.add_parser("verify", help="re-check the folder against inputs.json"))
-    sub.choices["verify"].add_argument("batch")
+    v = sub.add_parser("verify", help="re-check the folder against inputs.json")
+    v.add_argument("batch")
+    json_flag(v)
     for name, text in (("env", "print the gate's environment as export lines"),
                        ("scratch", "make a throwaway copy of the gated head for mutations"),
                        ("scratch-remove", "throw the scratch copy away"),

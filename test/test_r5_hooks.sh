@@ -271,7 +271,7 @@ for mode in inotify stat; do
     if [[ -n "${CI:-}" ]]; then fail "inotifywait missing under CI: the inotify path is untested"; fi
     echo "note  inotifywait missing: the inotify case runs the stat path"; WPOLL=1
   fi
-  lwait r5-supervise --repo repoA --target x-1 --timeout 20
+  lwait --repo repoA --target x-1 --timeout 20
   unset R5_LOCK_WAIT_NO_INOTIFY WPOLL; wait
   check "a release wakes wait ($mode)" 0 "$rc"; (( took <= 6 )) || fail "wait ($mode) woke ${took}s after a release at 2s"
 done
@@ -337,6 +337,7 @@ wait
 check "removing the merge lock wakes --lock wait" 0 "$rc"; (( took <= 6 )) || fail "--lock woke ${took}s after a removal at 2s"
 reset
 lwait;                                       check "wait with neither --target nor --lock is refused" 1 "$rc"
+lwait r5-supervise --repo repoA --target x-1; check "wait with a positional argument is refused" 1 "$rc"
 lwait --lock ../r5-x.lock;                   check "--lock with a path is refused" 1 "$rc"
 lwait --lock notes.txt;                      check "--lock that is not an r5-*.lock name is refused" 1 "$rc"
 lwait --lock r5-a..b.lock;                   check "--lock holding .. is refused" 1 "$rc"

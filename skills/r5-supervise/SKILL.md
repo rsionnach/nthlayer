@@ -108,8 +108,8 @@ if any fail:
    acquired. Exit 1 = it could not tell which repo (pass `--repo`). Exit 2 =
    held by another supervisor (cross-session, a second gate in this
    session, or a nesting attempt) — abort the supervisor run with the helper's stderr
-   message; do NOT retry, do NOT delete the lockfile without confirming
-   with the user. To wait for it instead, run
+   message; do NOT re-run acquire in a loop, do NOT delete the lockfile
+   without confirming with the user. To wait for it instead, run
    `bash <ECOSYSTEM_ROOT>/.claude/hooks/r5-lock.sh wait --repo <REPO> --target <bead-id> --timeout 7200`
    as ONE background command (it blocks in the shell, costing no model
    turns): exit 0 = the lock is gone, 4 = its lease went stale, 5 = the

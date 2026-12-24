@@ -69,7 +69,7 @@
 #                                                  locks (--repo), or every lock
 #   state-path                                   - print the gate's state file (--repo, --target)
 #   key [path]                                   - print the member repo for a path (default: cwd)
-#   wait [supervisor] [--timeout <s>]            - block until the gate's lock (--repo, --target),
+#   wait [--timeout <s>]                         - block until the gate's lock (--repo, --target),
 #                                                  or --lock <file name> in .claude/, is free
 #
 # WAIT [opensrm-qk8w; design docs/superpowers/specs/2026-12-19-lock-wait-design.md].
@@ -596,7 +596,7 @@ _cmd_key() {
 
 # ------------------------------------------------------------------- wait
 _cmd_wait() {
-  local file ttl=0 start now deadline abs step rc inotify=0 refreshed acquired
+  local file has_ttl=0 start now deadline abs step rc inotify=0 refreshed acquired
   local poll="${R5_LOCK_WAIT_POLL:-15}"
   [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=15
   if [[ -n "$LOCK_OPT" ]]; then
@@ -606,7 +606,7 @@ _cmd_wait() {
       exit 1
     fi
     file="$LOCK_DIR/$LOCK_OPT"
-    [[ "$LOCK_OPT" == r5-supervisor-* ]] && ttl=1
+    [[ "$LOCK_OPT" == r5-supervisor-* ]] && has_ttl=1
   else
     if [[ -z "$TARGET_OPT" ]]; then
       printf 'r5-lock: wait needs --repo <member> --target <bead> (a gate lock) or --lock <file name>\n' >&2
@@ -614,7 +614,7 @@ _cmd_wait() {
     fi
     _resolve_repo || exit 1
     _set_paths "$TARGET_OPT"
-    file="$LOCK_FILE"; ttl=1
+    file="$LOCK_FILE"; has_ttl=1
   fi
   if [[ -n "$TIMEOUT_OPT" && ! "$TIMEOUT_OPT" =~ ^[1-9][0-9]*$ ]]; then
     printf 'r5-lock: --timeout takes a whole number of seconds, not "%s"\n' "$TIMEOUT_OPT" >&2
@@ -633,7 +633,7 @@ _cmd_wait() {
     refreshed=""; acquired=""
     read -r refreshed acquired < <(jq -r '"\(.refreshed_at // "") \(.acquired_at // "")"' "$file" 2>/dev/null)
     deadline=$(( $(_epoch "$refreshed") + LEASE_SECONDS ))
-    if (( ttl )); then
+    if (( has_ttl )); then
       abs=$(( $(_epoch "$acquired") + ABSOLUTE_TTL_SECONDS ))
       (( abs < deadline )) && deadline=$abs
     fi
@@ -673,7 +673,13 @@ case "$SUBCMD" in
   status)     _cmd_status ;;
   state-path) _cmd_state_path ;;
   key)        _cmd_key "${POS[@]:-}" ;;
-  wait)       _cmd_wait ;;
+  wait)
+    # no positional argument: the lock file alone says who holds it
+    if [[ -n "${POS[*]:-}" ]]; then
+      printf 'r5-lock: wait takes no positional argument (got "%s"); name the lock with --repo/--target or --lock\n' "${POS[*]}" >&2
+      exit 1
+    fi
+    _cmd_wait ;;
   *)
     cat >&2 <<EOF
 usage: r5-lock.sh <subcommand> [args] --repo <member> [--target <bead>]
@@ -683,7 +689,7 @@ usage: r5-lock.sh <subcommand> [args] --repo <member> [--target <bead>]
   status                                 (--target: the gate's lock; else the repo's, or every lock)
   state-path                             (--repo and --target)
   key [path]
-  wait [supervisor] [--timeout <s>]      (--repo and --target, or --lock <file name>;
+  wait [--timeout <s>]                   (--repo and --target, or --lock <file name>;
                                           exit 0 free, 4 stale lease, 5 timeout)
 
 session_id defaults to \$CLAUDE_CODE_SESSION_ID. One gate per session.
