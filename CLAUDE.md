@@ -503,7 +503,9 @@ examples, generator-specific scripts.
   extends, opensrm-b845.2),
   `grade.py` (scores from the pipeline's structured results),
   `run_eval.py` (all cases N times to a JSON and Markdown report in
-  `reports/`), and `models.yaml` (model to training cutoff; a model missing
+  `reports/`; the report names any case whose snapshot carried manifest
+  context, and `test_eval_harness.py` checks no case's manifest gives any,
+  opensrm-tko8.7), and `models.yaml` (model to training cutoff; a model missing
   there stops a run before any paid call). An operator tool, never imported
   by a component. Spec:
   `docs/superpowers/specs/2026-12-10-respond-eval-design.md`; how to run:
@@ -643,7 +645,9 @@ examples, generator-specific scripts.
     deploy posted to the real core app reaches workers' correlation
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
-    test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
+    test, the workflow or `pyproject.toml` (opensrm-l6qh.4). The manifest's
+    runbook and documentation reach the snapshot and the prompt too
+    (opensrm-tko8.7).
   - `infra-case-seam.yml` — `test/test_infra_case_seam.py`: an observe
     `slo_status` breach posted to the real core app becomes correlate's
     snapshot with no `parent_ids`, and respond's late case is anchored on

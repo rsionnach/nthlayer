@@ -40,7 +40,7 @@ from eval.cases import (  # noqa: E402
     load_cases,
     searched_services,
 )
-from eval.harness import RunConfig, run_case, scored_incident  # noqa: E402
+from eval.harness import RunConfig, _catalogue, run_case, scored_incident  # noqa: E402
 
 CASE_FILES = sorted(CASES_DIR.glob("*.yaml"))
 # A glob that finds nothing would collect zero parametrised tests, silently.
@@ -438,6 +438,44 @@ async def test_run_sample_case_produces_snapshot_and_incident(stub, tmp_path):
     assert result.wall_seconds > 0
 
 
+@pytest.mark.parametrize("path", CASE_FILES, ids=lambda p: p.stem)
+def test_no_case_manifest_gives_context(path, tmp_path):
+    # The eval's prompts are unchanged by manifest context (opensrm-tko8.7;
+    # design 2026-12-16-deterministic-context-design.md, "Effect on the
+    # eval"): each service's manifest, as core serves it, gives correlate's
+    # resolver nothing for a breach of any of the case's SLOs.
+    from nthlayer_core.catalogue import manifest_to_dict
+    from nthlayer_workers.correlate.context import resolve_context
+
+    case = load_case(path)
+    catalogue = _catalogue(case, tmp_path / "specs")
+    slos = {s["slo"] for s in case.signals if s["kind"] == "slo_breach"}
+    assert slos, case.id
+    for service in case.topology:
+        served = manifest_to_dict(catalogue.get(service["name"]))
+        breaches = [{"service": service["name"], "slo": slo} for slo in sorted(slos)]
+        assert resolve_context(served, breaches) == [], (case.id, served)
+
+
+async def test_sample_run_prompts_carry_no_context(stub, tmp_path):
+    # Through the whole pipeline: the snapshot's context is there and empty,
+    # so the investigation prompt is the one a release without context builds.
+    from nthlayer_common.verdicts import MemoryStore
+    from nthlayer_workers.respond.agents.context_lines import CONTEXT_HEADING
+    from nthlayer_workers.respond.agents.investigation import InvestigationAgent
+    from nthlayer_workers.respond.config import RespondConfig
+    from nthlayer_workers.respond.worker_helpers import open_from_snapshot
+
+    result = await run_case(_case("sample-01"), 0, RunConfig(model="stub-model"), tmp_path)
+    assert result.stage_error is None, result.stage_error
+    assert result.snapshot["data"]["context"] == []
+    context = open_from_snapshot(result.snapshot, RespondConfig())
+    agent = InvestigationAgent(model="test-model", max_tokens=200, verdict_store=MemoryStore(),
+                               config={"root_cause_threshold": 0.7})
+    _system, user = agent.build_prompt(context)
+    assert CONTEXT_HEADING not in user, user
+
+
 async def test_breach_details_reach_triage_prompt(stub, tmp_path):
     case = _case("sample-01")
     result = await run_case(case, 0, RunConfig(model="stub-model"), tmp_path)
@@ -600,7 +638,7 @@ async def test_exception_is_captured_not_raised(stub, tmp_path):
 # ---------------------------------------------------------------------------
 
 RUN_EVAL = REPO_ROOT / "eval" / "run_eval.py"
-REPORT_KEYS = {"config", "versions", "cases", "aggregate", "tokens"}
+REPORT_KEYS = {"config", "versions", "cases", "aggregate", "context_cases", "tokens"}
 
 
 def _run_eval(args, out, env_extra=None):
@@ -642,9 +680,40 @@ def test_end_to_end_on_stub_writes_full_report(tmp_path):
     for package in ("nthlayer-common", "nthlayer-core", "nthlayer-workers"):
         assert report["versions"][package]["version"], package
     assert report["aggregate"]["excluded_samples"] == ["sample-01", "sample-02"]
+    assert report["context_cases"] == []
     markdown = md_path.read_text()
     assert "**Headline:**" in markdown
+    assert "Manifest context: none." in markdown
     assert "sample-01" in markdown
+
+
+def test_report_names_a_case_whose_snapshot_carried_context(stub, tmp_path, monkeypatch):
+    # The report's wiring, through run_eval's own main: with the eval's
+    # manifest given a runbook (the annotation as opensrm/spec/v2/AUTHORING.md
+    # writes it), correlate puts it on the snapshot and the report names the
+    # case in both forms (opensrm-tko8.7).
+    from eval import harness, run_eval
+
+    plain = harness.service_manifest
+
+    def with_runbook(service):
+        manifest = plain(service)
+        manifest["metadata"]["annotations"] = {
+            "opensrm.nthlayer.io/runbook": "https://wiki.example.com/payment-api-runbook"}
+        return manifest
+
+    monkeypatch.setattr(harness, "service_manifest", with_runbook)
+    # main sets NTHLAYER_MODEL; this hands it back afterwards.
+    monkeypatch.setenv("NTHLAYER_MODEL", os.environ.get("NTHLAYER_MODEL", ""))
+    out = tmp_path / "reports"
+    assert run_eval.main(["--runs", "1", "--include-samples", "--cases", "sample-01",
+                          "--out", str(out)]) == 0
+    [json_path] = list(out.glob("*.json"))
+    report = json.loads(json_path.read_text())
+    assert report["context_cases"] == ["sample-01"]
+    [line] = [ln for ln in json_path.with_suffix(".md").read_text().splitlines()
+              if ln.startswith("**Manifest context**")]
+    assert "on the snapshot in sample-01, so" in line
 
 
 def test_repeated_case_id_is_refused(tmp_path):

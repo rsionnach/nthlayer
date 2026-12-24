@@ -22,6 +22,15 @@ in another environment are all left out. Core's ``GET /changes`` and workers'
 ranking both filter by service and window, so the decoys pin the two together;
 each layer's own suite pins it alone.
 
+The manifest also names a runbook and documentation in the two annotations a
+v2 manifest keeps them in (``opensrm.nthlayer.io/runbook`` and
+``/documentation``; common's v2 parser maps them to ``Ownership``,
+opensrm-tko8.2). Core serves them (opensrm-tko8.3), correlate puts them on the
+snapshot's ``context`` (opensrm-tko8.4) and respond renders them into the
+investigation prompt (opensrm-tko8.5); the test checks each hop
+(opensrm-tko8.7). The breached SLO is not in the manifest, so no ``slo_query``
+item comes.
+
 CI: ``.github/workflows/change-ingestion-seam.yml``, siblings at ``main``. By
 hand, from the ecosystem root (``--frozen`` keeps core's uv.lock as it is):
 
@@ -45,6 +54,7 @@ from nthlayer_core import server
 from nthlayer_core.catalogue import ManifestCatalogue
 from nthlayer_core.store import Store
 from nthlayer_workers.correlate.worker import CorrelateSessionModule
+from nthlayer_workers.respond.agents.context_lines import CONTEXT_HEADING
 from nthlayer_workers.respond.agents.investigation import InvestigationAgent
 from nthlayer_workers.respond.config import RespondConfig
 from nthlayer_workers.respond.worker_helpers import open_from_snapshot
@@ -55,13 +65,20 @@ CORE_URL = "http://core-in-process"
 LOOKBACK_SECONDS = 1800.0
 SKEW_SECONDS = 60.0
 
-# The breached service, and its dependency as a v2 manifest names it.
-CHECKOUT_MANIFEST = """\
+RUNBOOK = "https://runbooks.example.com/checkout"
+DOCUMENTATION = "https://docs.example.com/checkout"
+
+# The breached service, its owner's pointers and its dependency, as a v2
+# manifest writes them.
+CHECKOUT_MANIFEST = f"""\
 apiVersion: opensrm.nthlayer.io/v2
 kind: ServiceManifest
 metadata:
   name: checkout
   namespace: default
+  annotations:
+    opensrm.nthlayer.io/runbook: "{RUNBOOK}"
+    opensrm.nthlayer.io/documentation: "{DOCUMENTATION}"
   labels:
     tier: critical
 spec:
@@ -178,6 +195,16 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     assert found["dependency_of"] == "checkout"
     assert found["same_service"] is False
     assert found["seconds_before_anchor"] == 240.0
+    # The manifest's pointers, by correlate's rules 1 and 2
+    # (nthlayer-workers correlate/context.py), service-wide.
+    assert data["context"] == [
+        {"kind": "runbook", "title": "Runbook", "ref": RUNBOOK,
+         "source": "manifest:ownership.runbook",
+         "applies_to": {"service": "checkout", "slo": None}},
+        {"kind": "documentation", "title": "Documentation", "ref": DOCUMENTATION,
+         "source": "manifest:ownership.documentation",
+         "applies_to": {"service": "checkout", "slo": None}},
+    ], data.get("context")
 
     context = open_from_snapshot(snapshot, RespondConfig())
     agent = InvestigationAgent(
@@ -198,3 +225,11 @@ async def test_breach_after_deploy_reaches_investigation_prompt(core):
     # (opensrm-pf17.1).
     assert "- Breached SLO: checkout-decision-accuracy" in user, user
     assert "- Current value: 88.5 (target: 95.0)" in user, user
+    # The declared runbook reaches the prompt, under the context heading
+    # (opensrm-tko8.5), each item on its own line.
+    lines = user.splitlines()
+    heading = lines.index(CONTEXT_HEADING)
+    assert lines[heading + 1:heading + 3] == [
+        f"- Runbook (checkout): {RUNBOOK}",
+        f"- Documentation (checkout): {DOCUMENTATION}",
+    ], user
