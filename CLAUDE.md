@@ -644,6 +644,14 @@ examples, generator-specific scripts.
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
     test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
+  - `infra-case-seam.yml` — `test/test_infra_case_seam.py`: an observe
+    `slo_status` breach posted to the real core app becomes correlate's
+    snapshot with no `parent_ids`, and respond's late case is anchored on
+    triage's verdict (or its degraded escalation when triage fails), with
+    `GET /cases/{id}`, the anchor's ancestors and its descendants answered by
+    core, core and workers in one process, siblings at `main`; nightly, and on
+    PRs/pushes touching the test, the workflow or `pyproject.toml`
+    (opensrm-jxp4, from opensrm-czlx).
   - `eval-harness.yml` — `test/test_eval_harness.py`,
     `test/test_eval_grade.py` and `test/test_eval_harness_drive.py`
     (cases on one core with shared modules, opensrm-tmws): the respond

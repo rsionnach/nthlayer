@@ -116,6 +116,17 @@ drives those siblings' `main`, and the demo breaking is the thing to fix.
   (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
   It also asserts the breach's SLO, value and target reach the prompt
   (opensrm-pf17.1).
+- `test/test_infra_case_seam.py` — the infrastructure-breach case seam
+  (opensrm-jxp4, from opensrm-czlx): an observe `slo_status` breach posted
+  to the real core app, workers' real correlate and respond modules run
+  against it, in one process over an ASGI transport. Asserts correlate's
+  snapshot has no `parent_ids`, and that respond's one case is anchored on
+  the first verdict of its chain, triage's, which names the snapshot as
+  context; that `GET /cases/{id}` is ok, the anchor's ancestors are a 200
+  and its descendants are the rest of the chain; and, with triage's model
+  call failing, the same of its degraded escalation. No Docker. CI:
+  `.github/workflows/infra-case-seam.yml`, siblings at `main` (nightly, and
+  PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_component_state_seam.py` — the component-state seam
   (opensrm-gjf0, from opensrm-youu): the runner `nthlayer-workers serve`
   builds, with every module it registers (a module with no entry in the
