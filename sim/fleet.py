@@ -102,13 +102,13 @@ def slo_name(service: str) -> str:
 
 
 def manifest(service: dict) -> dict[str, Any]:
-    """The eval's v2 manifest for ``service`` (``eval/harness.py:_manifest``),
+    """The eval's v2 manifest for ``service`` (``eval.harness.service_manifest``),
     plus runbook and documentation annotations and an availability SLO, an
     inline OpenSLO v1 document whose ratio gives the indicator query."""
     # Imported here so the generator and ``plan`` need no core installed.
-    from eval.harness import _manifest
+    from eval.harness import service_manifest
 
-    doc = _manifest(service)
+    doc = service_manifest(service)
     name = service["name"]
     doc["metadata"]["annotations"] = {
         "opensrm.nthlayer.io/runbook": f"https://runbooks.example.com/{name}",
