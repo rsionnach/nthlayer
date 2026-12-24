@@ -18,8 +18,25 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 5.x, workers 6.x, bench 1.x, generate 7.x). A new
+current major version (core 5.x, workers 7.x, bench 1.x, generate 7.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 5.0.0: workers 7 escalates an approved action it cannot verify
+
+`pip install nthlayer` now installs nthlayer-workers 7.x. It matters only with
+`RESPOND_APPROVED_ACTIONS` on (default off):
+
+- **workers 7:** an approved action whose call succeeded now resolves its
+  incident only when its `verify_after` check passes. A failed, empty or
+  missing check escalates it (`verification_failed`), a `{{variable}}`
+  nothing fills refuses the call (`execution_failed`), and the packaged
+  `rollback` is a stub that escalates (`stub_binding`). Write verify queries
+  as boolean comparisons (`< bool 0.01`)
+  ([upgrading to 7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md)).
+- Not ready? Pin `nthlayer<5`, which keeps workers 6.x.
+
+Details: the release notes for
+[nthlayer-workers 7.0.0](https://github.com/rsionnach/nthlayer-workers/releases/tag/v7.0.0).
 
 ## ⚠️ Upgrading to 4.0.0: core requires auth off loopback, checks fail closed
 
