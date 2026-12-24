@@ -461,6 +461,16 @@ examples, generator-specific scripts.
     `docs_drift_advisory` event. Reads files and parses Python with `ast`;
     runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
     `docs-drift.yml`.
+  - `canary_watch.py` — the consumer canary watcher (opensrm-nzs2.10;
+    decision `docs/superpowers/decisions/canary-alerting-and-floor-script.md`):
+    for core, workers, bench, override-adapter and generate, the newest
+    completed `common-main-canary.yml` run on `main` (red when it did not
+    succeed, none finished in 48 hours, or the workflow is missing) and
+    `scripts/common_floor_tag.py` compared with core's by git blob SHA; a
+    failed read is red, never green. `--issue` keeps one front-door issue
+    with a fixed title open while red and closes it on green. Standard
+    library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
+    Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
@@ -518,6 +528,7 @@ examples, generator-specific scripts.
     `test/test_gate_overlap.py` (opensrm-d7ky.9);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);
+    `test/test_canary_watch.py` (opensrm-nzs2.10);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
     fake nthlayer replaying `test/fixtures/action/`, recorded from the
     pinned generate by `record.sh`);
@@ -644,6 +655,10 @@ examples, generator-specific scripts.
     drained long poll, and a lease granted, renewed, held, released and gone,
     with names that need quoting; nightly, and on PRs/pushes touching the
     test, the workflow or `pyproject.toml` (opensrm-emlf.2, from opensrm-4m8e).
+  - `canary-watch.yml` — `scripts/canary_watch.py --issue`, nightly and
+    on dispatch: every consumer's common-main canary and floor-tag script,
+    one issue kept open while red; on PRs touching the script, its test or
+    the workflow, only the tests run (opensrm-nzs2.10).
   - `action-smoke.yml` — the GitHub Action run as consumers run it
     (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
     manifest passes and one the parser refuses fails the action; nightly
