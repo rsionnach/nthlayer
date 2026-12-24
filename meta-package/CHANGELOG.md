@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v4.0.0...meta-v5.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer installs nthlayer-workers 7.x, which escalates an approved action whose verify check fails, is empty or is missing, instead of resolving it. Pin nthlayer<5 to keep workers 6.x.
+
+### Features
+
+* meta-package installs nthlayer-workers 7.x · opensrm-or4w ([9536a19](https://github.com/rsionnach/nthlayer/commit/9536a1942de47e8ae9382462cae563e7eba23a96))
+
 ## [4.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v3.0.0...meta-v4.0.0) (2026-12-23)
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nthlayer"
-version = "4.0.0"
+version = "5.0.0"
 description = "NthLayer ecosystem meta-package — installs all tiers (core, workers, bench, generate)."
 readme = "README.md"
 license = { text = "Apache-2.0" }
