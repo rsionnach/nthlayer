@@ -498,7 +498,9 @@ examples, generator-specific scripts.
   postmortems (`cases/`, two synthetic `sample-*` cases that never count),
   `harness.py` (one case once through real core and workers in one
   process; `post_signals` and `drive` also take a caller's core client,
-  clock and long-lived modules, for Night Shift, opensrm-tmws),
+  clock and long-lived modules, for Night Shift, opensrm-tmws; and
+  `service_manifest` builds the eval's v2 manifest, which `sim/fleet.py`
+  extends, opensrm-b845.2),
   `grade.py` (scores from the pipeline's structured results),
   `run_eval.py` (all cases N times to a JSON and Markdown report in
   `reports/`), and `models.yaml` (model to training cutoff; a model missing
