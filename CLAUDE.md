@@ -643,10 +643,11 @@ examples, generator-specific scripts.
     `main`; nightly, and on PRs/pushes touching the test (opensrm-qgmy).
   - `change-ingestion-seam.yml` — `test/test_change_ingestion_seam.py`: a
     deploy posted to the real core app reaches workers' correlation
-    snapshot and respond's investigation prompt, and the manifest's runbook
-    and documentation reach both (opensrm-tko8.7), core and workers in one
+    snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
-    test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
+    test, the workflow or `pyproject.toml` (opensrm-l6qh.4). The manifest's
+    runbook and documentation reach the snapshot and the prompt too
+    (opensrm-tko8.7).
   - `infra-case-seam.yml` — `test/test_infra_case_seam.py`: an observe
     `slo_status` breach posted to the real core app becomes correlate's
     snapshot with no `parent_ids`, and respond's late case is anchored on

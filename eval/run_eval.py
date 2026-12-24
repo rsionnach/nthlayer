@@ -218,7 +218,7 @@ def render_markdown(report: dict, cases) -> str:
 
 def _context_note(case_ids: list[str]) -> str:
     if not case_ids:
-        return "Manifest context: none. No case's manifest declares any, so the agents' prompts carry none."
+        return "Manifest context: none. No run's snapshot carried any, so the agents were shown none."
     # Said of the snapshot, the record core holds: respond drops an item it
     # cannot render, so a snapshot item is not proof the prompt showed it.
     return (f"**Manifest context** was on the snapshot in {', '.join(case_ids)}, "
