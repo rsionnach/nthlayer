@@ -14,14 +14,14 @@ lines.
 Run through the workspace shim, which always passes ``--root``:
 
     .claude/bin/eco-gate.sh build <batch> --repo <member> --branch <branch> [--create-from <ref>]
-                                  [--pin <member>=<sha>]... [--with <member>]...
-    .claude/bin/eco-gate.sh build <batch>-merge --repo <member> --at <sha> [--pin ...]...
-    .claude/bin/eco-gate.sh verify <batch>
+                                  [--pin <member>=<sha>]... [--with <member>]... [--json]
+    .claude/bin/eco-gate.sh build <batch>-merge --repo <member> --at <sha> [--pin ...]... [--json]
+    .claude/bin/eco-gate.sh verify <batch> [--json]
     .claude/bin/eco-gate.sh env <batch>
-    .claude/bin/eco-gate.sh repin <batch> <member> <sha>
+    .claude/bin/eco-gate.sh repin <batch> <member> <sha> [--json]
     .claude/bin/eco-gate.sh scratch <batch>
     .claude/bin/eco-gate.sh scratch-remove <batch>
-    .claude/bin/eco-gate.sh postcheck <batch> --head <sha>
+    .claude/bin/eco-gate.sh postcheck <batch> --head <sha> [--json]
     .claude/bin/eco-gate.sh teardown <batch>
 
 The provenance pass mutates code to run its kill checks. It does that in a
@@ -47,7 +47,11 @@ Standard library only, Python 3.9+ (the shim runs the system ``python3``), so
 ``pyproject.toml`` is read line by line rather than with ``tomllib``.
 
 Exit codes: 0 ok, 1 a verify check failed, 2 usage error, 3 refused (a
-precondition did not hold, or a git step failed; nothing half-done is left).
+precondition did not hold, or a git step failed). A refused precondition
+changes nothing, since every command checks before it acts, and a build that
+fails part-way removes the worktrees it made. A git step failing in the
+middle of ``teardown`` or ``repin`` can leave the folder half-changed: re-run
+the command, which takes it from where it stopped.
 A crash is a traceback and exit 1, never 3, so a test can tell a refusal from
 a crash.
 """
@@ -297,7 +301,7 @@ def verify(root: Path, batch: str, as_json: bool = False) -> int:
     for value in spec_dirs:
         target = (folder / gated / value).resolve()
         inside = target == (folder / "opensrm").resolve() and "opensrm" in pinned
-        record("spec-dir", inside, f"opensrm_spec_dir {value} resolves to the folder's opensrm"
+        record(f"spec-dir:{value}", inside, f"opensrm_spec_dir {value} resolves to the folder's opensrm"
                if inside else f"opensrm_spec_dir {value} resolves to {target}, not the folder's opensrm")
 
     if "opensrm" in pinned:
@@ -306,7 +310,7 @@ def verify(root: Path, batch: str, as_json: bool = False) -> int:
         present = examples.is_dir() and any(
             p.suffix in (".yaml", ".yml") for p in examples.iterdir())
         record("spec-examples", present, "the pinned opensrm has the v2 service examples"
-               if present else f"{examples} has no *.yaml: the archetype test would not collect")
+               if present else f"{examples} has no *.yaml or *.yml: the archetype test would not collect")
 
     env = data.get("env", {})
     for key, value in sorted(env.items()):
@@ -613,11 +617,19 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="eco-gate", description=__doc__.split("\n\n")[0])
     p.add_argument("--root", required=True, type=Path, help="the ecosystem root")
     p.add_argument("--json", action="store_true",
-                   help="build, verify and repin report their checks as JSON on stdout")
+                   help="build, verify, repin and postcheck report their checks as JSON on "
+                        "stdout (also accepted after the subcommand)")
     sub = p.add_subparsers(dest="command", required=True)
+
+    def json_flag(cmd: argparse.ArgumentParser) -> None:
+        # SUPPRESS: unset here leaves the top-level value standing, so
+        # `--json build` and `build --json` both work
+        cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                         help="report the checks as JSON on stdout")
 
     b = sub.add_parser("build", help="create the folder, write inputs.json, verify")
     b.add_argument("batch")
+    json_flag(b)
     b.add_argument("--repo", required=True, help="the gated member")
     where = b.add_mutually_exclusive_group(required=True)
     where.add_argument("--branch", help="the branch under gate")
@@ -629,8 +641,9 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--with", dest="with_", action="append", default=[], metavar="MEMBER",
                    help="pin another member beyond the gated repo's inputs")
 
-    for name, text in (("verify", "re-check the folder against inputs.json"),
-                       ("env", "print the gate's environment as export lines"),
+    json_flag(sub.add_parser("verify", help="re-check the folder against inputs.json"))
+    sub.choices["verify"].add_argument("batch")
+    for name, text in (("env", "print the gate's environment as export lines"),
                        ("scratch", "make a throwaway copy of the gated head for mutations"),
                        ("scratch-remove", "throw the scratch copy away"),
                        ("teardown", "remove the folder's worktrees and the folder")):
@@ -639,34 +652,34 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("postcheck", help="after provenance: the gate worktree on its "
                        "branch at the gated head and clean, the scratch copy gone")
     c.add_argument("batch")
+    json_flag(c)
     c.add_argument("--head", required=True, help="the commit the gate is at")
 
     r = sub.add_parser("repin", help="move one input to another commit")
     r.add_argument("batch")
     r.add_argument("member")
     r.add_argument("sha")
+    json_flag(r)
     return p
 
 
 def main(argv: list = None) -> int:
     args = parser().parse_args(argv)
     root = args.root.resolve()
+    commands = {
+        "build": lambda: build(root, args),
+        "verify": lambda: verify(root, args.batch, args.json),
+        "env": lambda: print_env(root, args.batch),
+        "repin": lambda: repin(root, args.batch, args.member, args.sha, args.json),
+        "scratch": lambda: make_scratch(root, args.batch),
+        "scratch-remove": lambda: remove_scratch(root, args.batch),
+        "postcheck": lambda: postcheck(root, args.batch, args.head, args.json),
+        "teardown": lambda: teardown(root, args.batch),
+    }
+    if args.command not in commands:  # a parser entry with no handler
+        raise AssertionError(f"eco-gate: no handler for {args.command!r}")
     try:
-        if args.command == "build":
-            return build(root, args)
-        if args.command == "verify":
-            return verify(root, args.batch, args.json)
-        if args.command == "env":
-            return print_env(root, args.batch)
-        if args.command == "repin":
-            return repin(root, args.batch, args.member, args.sha, args.json)
-        if args.command == "scratch":
-            return make_scratch(root, args.batch)
-        if args.command == "scratch-remove":
-            return remove_scratch(root, args.batch)
-        if args.command == "postcheck":
-            return postcheck(root, args.batch, args.head, args.json)
-        return teardown(root, args.batch)
+        return commands[args.command]()
     except GateError as exc:
         print(f"eco-gate: {exc}", file=sys.stderr)
         return EXIT_REFUSED

@@ -164,7 +164,7 @@ def test_verify_passes_every_check_on_a_fresh_build(eco: Path) -> None:
     ids = {c["id"] for c in json.loads(proc.stdout)["checks"]}
     assert ids == {
         "gated-branch", "input:nthlayer-common", "input:opensrm", "input:nthlayer",
-        "source:nthlayer-common", "spec-dir", "spec-examples",
+        "source:nthlayer-common", "spec-dir:../opensrm", "spec-examples",
         "env:NTHLAYER_ECOSYSTEM_ROOT", "env:OPENSRM_SPEC_DIR", "env:NTHLAYER_FRONT_DOOR"}
     assert failed_checks(proc) == set()
     assert json.loads(proc.stdout)["ok"] is True
@@ -528,7 +528,7 @@ def test_verify_fails_a_spec_dir_outside_the_folder(eco: Path) -> None:
         SOURCE_LINE + "\n" + 'opensrm_spec_dir = "../../../opensrm"\n')
     proc = run(eco, "--json", "verify", "b1")
     assert proc.returncode == 1
-    assert failed_checks(proc) == {"spec-dir"}
+    assert failed_checks(proc) == {"spec-dir:../../../opensrm"}
 
 
 def test_verify_fails_an_env_root_outside_the_folder(eco: Path) -> None:
@@ -994,3 +994,96 @@ def test_a_merge_folder_tears_down(eco: Path) -> None:
     assert run(eco, "build", "b1-merge", "--repo", "nthlayer-workers", "--at", head).returncode == 0
     assert run(eco, "teardown", "b1-merge").returncode == 0
     assert not (eco / ".gates" / "b1-merge").exists()
+
+
+# --- opensrm-d7ky.10: advisory polish from the d7ky.1 gate -----------------
+
+
+def test_spec_examples_failure_names_both_suffixes(eco: Path) -> None:
+    old = git(eco / "opensrm", "rev-list", "--max-parents=0", "HEAD")
+    proc = run(eco, "--json", "build", "b1", "--repo", "nthlayer-common", "--branch", "feat-y",
+               "--create-from", "main", "--pin", f"opensrm={old}")
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["id"] == "spec-examples")
+    assert not check["ok"]
+    assert "*.yaml or *.yml" in check["detail"], check
+
+
+@pytest.mark.parametrize("where", ["before", "after"])
+def test_json_is_accepted_before_or_after_the_subcommand(eco: Path, where: str) -> None:
+    build = ["build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x"]
+    proc = run(eco, *(["--json", *build] if where == "before" else [*build, "--json"]))
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["ok"] is True
+    sha = git(eco / "opensrm", "rev-parse", "HEAD")
+    for argv in (["verify", "b1"], ["repin", "b1", "opensrm", sha],
+                 ["postcheck", "b1", "--head", git(eco / "nthlayer-workers", "rev-parse", "feat-x")]):
+        proc = run(eco, *(["--json", *argv] if where == "before" else [*argv, "--json"]))
+        assert "checks" in json.loads(proc.stdout), (argv, proc.stdout, proc.stderr)
+
+
+def test_without_json_verify_prints_text(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    proc = run(eco, "verify", "b1")
+    assert proc.returncode == 0, proc.stderr
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(proc.stdout)
+
+
+def test_two_spec_dirs_get_two_check_ids(eco: Path) -> None:
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    (eco / ".gates" / "b1" / "nthlayer-workers" / "pyproject.toml").write_text(
+        SOURCE_LINE + "\n" + SPEC_LINE + "\n" + 'opensrm_spec_dir = "../../../opensrm"\n')
+    proc = run(eco, "--json", "verify", "b1")
+    ids = [c["id"] for c in json.loads(proc.stdout)["checks"] if c["id"].startswith("spec-dir")]
+    assert ids == ["spec-dir:../opensrm", "spec-dir:../../../opensrm"]
+    assert failed_checks(proc) == {"spec-dir:../../../opensrm"}
+
+
+def _module():
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import eco_gate
+    finally:
+        sys.path.pop(0)
+    return eco_gate
+
+
+def test_a_subcommand_with_no_handler_raises_not_tears_down(
+        eco: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """main dispatches by name: before d7ky.10 any unmatched command fell
+    through to teardown."""
+    eco_gate = _module()
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    real = eco_gate.parser
+
+    def with_extra():
+        p = real()
+        sub = next(a for a in p._actions if a.dest == "command")
+        sub.add_parser("extra").add_argument("batch")
+        return p
+
+    monkeypatch.setattr(eco_gate, "parser", with_extra)
+    with pytest.raises(AssertionError):
+        eco_gate.main(["--root", str(eco), "extra", "b1"])
+    assert (eco / ".gates" / "b1" / "inputs.json").is_file()
+
+
+def test_every_real_subcommand_dispatches(eco: Path) -> None:
+    sub = next(a for a in _module().parser()._actions if a.dest == "command")
+    for name in sub.choices:
+        proc = run(eco, name, "never-built", *(["x", "y"] if name == "repin" else []),
+                   *(["--head", "0" * 40] if name == "postcheck" else []),
+                   *(["--repo", "nthlayer-workers", "--branch", "nope"] if name == "build" else []))
+        assert "Traceback" not in proc.stderr, (name, proc.stderr)
+
+
+def test_teardown_from_inside_the_folder_ignores_a_relative_path_in_a_state(eco: Path) -> None:
+    """names_folder resolves only absolute strings, so a relative string never
+    names the folder, wherever teardown runs from (d7ky.1 provenance)."""
+    assert run(eco, "build", "b1", "--repo", "nthlayer-workers", "--branch", "feat-x").returncode == 0
+    folder = eco / ".gates" / "b1"
+    gate_state(eco).write_text(json.dumps({"audit_trail": [{"cwd": "nthlayer-workers"}]}))
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(eco), "teardown", "b1"],
+                          capture_output=True, text=True, cwd=folder / "nthlayer-workers")
+    assert proc.returncode == 0, proc.stderr
+    assert not folder.exists()
