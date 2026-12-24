@@ -843,6 +843,25 @@ def test_a_manifest_without_one_readable_window_is_refused(tmp_path, items):
         A.outcome_window(_manifest(tmp_path, items))
 
 
+def test_a_zero_window_the_parser_accepts_is_refused_by_the_adapter(tmp_path):
+    # The v2 parser keeps "0s" as declared (common's OutcomeSignal); an outcome
+    # wait of zero would judge every gate at once, so the adapter refuses it.
+    with pytest.raises(SystemExit):
+        A.outcome_window(_manifest(tmp_path, [_outcomes_item(window="0s")]))
+
+
+def test_a_common_without_outcome_signal_is_refused_not_a_traceback(tmp_path, monkeypatch):
+    # nthlayer-common before 6.2.1 has no JudgmentMeasurement.outcome_signal.
+    from nthlayer_common.manifest import models
+
+    fields = {f: None for f in models.JudgmentMeasurement.__dataclass_fields__ if f != "outcome_signal"}
+    old = types.SimpleNamespace(**fields)
+    loaded = types.SimpleNamespace(slos=[types.SimpleNamespace(judgment_type="outcomes", measurement=old)])
+    monkeypatch.setattr("nthlayer_common.manifest.load_manifest", lambda *a, **k: loaded)
+    with pytest.raises(SystemExit):
+        A.outcome_window(_manifest(tmp_path, [_outcomes_item(window="3d")]))
+
+
 def test_a_missing_manifest_is_refused(tmp_path):
     with pytest.raises(SystemExit):
         A.outcome_window(tmp_path / "absent.yaml")

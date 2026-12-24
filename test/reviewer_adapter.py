@@ -354,6 +354,9 @@ def outcome_window(manifest: Path) -> datetime.timedelta:
     if len(found) != 1:
         raise SystemExit(f"[reviewer-adapter] {manifest} declares {len(found)} outcomes "
                          "judgment SLOs; the outcome window needs one")
+    if found[0].measurement is not None and not hasattr(found[0].measurement, "outcome_signal"):
+        raise SystemExit("[reviewer-adapter] nthlayer-common is too old to read outcome_signal; "
+                         "install nthlayer-common>=6.2.1,<7 (opensrm-ecna)")
     signal = found[0].measurement.outcome_signal if found[0].measurement else None
     try:
         return parse_duration(signal.window if signal else None)
