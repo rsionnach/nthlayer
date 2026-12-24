@@ -142,13 +142,17 @@ async def _late_case(client: CoreAPIClient) -> tuple[dict, list[str]]:
         if cases.data:
             break
     assert len(cases.data) == 1, cases.data
+    # The chain's order is respond's own (core's case holds only its anchor),
+    # so read it from the module's incident state, as its get_state saves it.
     incidents = list(respond._incidents.values())
     assert len(incidents) == 1
     return cases.data[0], list(incidents[0].verdict_chain)
 
 
-async def _assert_lineage_walks_from_the_anchor(client, case: dict, chain: list[str],
-                                                snapshot: dict) -> dict:
+async def _anchor_verdict_after_checking_lineage(client, case: dict, chain: list[str],
+                                                 snapshot: dict) -> dict:
+    """The case's anchor verdict as core returns it, once the case read and
+    the lineage walk from it have been checked."""
     anchor = chain[0]
     assert case["underlying_verdict"] == anchor
     await _ok(client.get_case(case["id"]))
@@ -169,11 +173,11 @@ async def test_infra_breach_case_is_anchored_on_triage_s_verdict(core):
     snapshot = await _infra_snapshot(core)
     case, chain = await _late_case(core)
     assert len(chain) >= 2, chain  # triage, then at least one more step
-    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain, snapshot)
-    assert anchor["subject"]["type"] == "triage"
-    assert "degraded" not in (anchor["judgment"].get("tags") or [])
+    verdict = await _anchor_verdict_after_checking_lineage(core, case, chain, snapshot)
+    assert verdict["subject"]["type"] == "triage"
+    assert "degraded" not in (verdict["judgment"].get("tags") or [])
     # respond names the snapshot it opened the incident from as context.
-    assert snapshot["id"] in anchor["lineage"]["context"]
+    assert snapshot["id"] in verdict["lineage"]["context"]
 
 
 async def test_a_failed_triage_still_opens_the_case_on_its_degraded_escalation(core, monkeypatch):
@@ -186,7 +190,7 @@ async def test_a_failed_triage_still_opens_the_case_on_its_degraded_escalation(c
     await _post_slo_breach(core)
     snapshot = await _infra_snapshot(core)
     case, chain = await _late_case(core)
-    anchor = await _assert_lineage_walks_from_the_anchor(core, case, chain, snapshot)
-    assert anchor["subject"]["type"] == "triage"
-    assert anchor["judgment"]["action"] == "escalate"
-    assert "degraded" in anchor["judgment"]["tags"]
+    verdict = await _anchor_verdict_after_checking_lineage(core, case, chain, snapshot)
+    assert verdict["subject"]["type"] == "triage"
+    assert verdict["judgment"]["action"] == "escalate"
+    assert "degraded" in verdict["judgment"]["tags"]
