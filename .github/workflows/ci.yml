@@ -144,9 +144,13 @@ jobs:
       # test_r5_record.py's fixtures and r5_findings' parser; no network, no
       # collector (the emitting path needs nthlayer-common[otel] and runs in
       # `demo/demo.sh reviewer`). On 3.11, nthlayer-common's floor, as the
-      # adapter runs under common in demo.sh (it uses datetime.UTC).
+      # adapter runs under common in demo.sh (it uses datetime.UTC). The
+      # outcome window is read through common's published parser, which keeps
+      # outcome_signal from 6.2.1 (opensrm-j9wk, opensrm-ecna).
       - name: reviewer-adapter tests
-        run: uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+        run: >
+          uv run --no-project --python 3.11 --with pytest --with pyyaml
+          --with 'nthlayer-common>=6.2.1,<7' pytest -q test/test_reviewer_adapter.py
 
       # action.yml's run step (opensrm-crpf): the step's own script under
       # bash, against a fake nthlayer replaying recorded nthlayer-generate

@@ -337,25 +337,26 @@ def parse_duration(text: object) -> datetime.timedelta:
 
 
 def outcome_window(manifest: Path) -> datetime.timedelta:
-    """``outcome_signal.window`` of the manifest's ``outcomes`` judgment SLO.
-
-    Read from the YAML: nthlayer-common's SLODefinition keeps no
-    outcome_signal for a judgment SLO. SystemExit, naming the manifest, when
-    it holds no such window."""
-    import yaml  # only here: the decision path needs no YAML
+    """``outcome_signal.window`` of the manifest's ``outcomes`` judgment SLO,
+    read through nthlayer-common's manifest parser (``load_manifest``; the
+    signal is ``SLODefinition.measurement.outcome_signal`` since common 6.2.1,
+    opensrm-ecna), so the adapter accepts exactly the manifests NthLayer does.
+    SystemExit, naming the manifest, when the parser refuses it or it holds
+    no such window."""
+    # only here: the decision path needs no nthlayer-common
+    from nthlayer_common.manifest import ManifestLoadError, load_manifest
 
     try:
-        doc = yaml.safe_load(manifest.read_text())
-    except (OSError, yaml.YAMLError) as exc:
-        raise SystemExit(f"[reviewer-adapter] cannot read {manifest}: {exc}") from exc
-    items = (doc.get("spec") or {}).get("judgment_slo") if isinstance(doc, dict) else None
-    found = [i for i in items or [] if isinstance(i, dict) and i.get("judgment_type") == "outcomes"]
+        loaded = load_manifest(str(manifest))
+    except (OSError, ManifestLoadError, ValueError) as exc:
+        raise SystemExit(f"[reviewer-adapter] cannot load {manifest}: {exc}") from exc
+    found = [s for s in loaded.slos if s.judgment_type == "outcomes"]
     if len(found) != 1:
         raise SystemExit(f"[reviewer-adapter] {manifest} declares {len(found)} outcomes "
-                         "judgment SLOs under spec.judgment_slo; the outcome window needs one")
-    signal = found[0].get("outcome_signal")
+                         "judgment SLOs; the outcome window needs one")
+    signal = found[0].measurement.outcome_signal if found[0].measurement else None
     try:
-        return parse_duration(signal.get("window") if isinstance(signal, dict) else None)
+        return parse_duration(signal.window if signal else None)
     except ValueError as exc:
         raise SystemExit(f"[reviewer-adapter] {manifest}: outcome_signal.window: {exc}") from exc
 

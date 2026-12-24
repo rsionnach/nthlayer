@@ -17,7 +17,8 @@ Pre-parser records, which hold ``counts`` and no findings, are r5-supervise's
 v1 shape, as test_r5_record.py's ``test_pre_parser_records_carry_null_lists``
 writes it.
 
-Run: uv run --no-project --with pytest pytest -q test/test_reviewer_adapter.py
+Run: uv run --no-project --python 3.11 --with pytest --with pyyaml \
+     --with 'nthlayer-common>=6.2.1,<7' pytest -q test/test_reviewer_adapter.py
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import types
 from pathlib import Path
 
 import pytest
+import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -788,22 +790,45 @@ def test_anything_the_duration_pattern_refuses_or_zero_is_refused(text):
         A.parse_duration(text)
 
 
+# Manifests the parser loads: demo/specs/r5-gate.yaml, the manifest the adapter
+# reads, with its judgment_slo list replaced. The outcomes item is that file's own;
+# the reversal_rate item is opensrm/spec/v2/examples/judgment-slo-template.yaml's.
+REVERSAL_RATE_ITEM = {"judgment_type": "reversal_rate",
+                      "measurement": {"window": "7d", "source": "lineage"},
+                      "target": {"maximum_reversal_rate": 0.05}}
+
+
 def _manifest(tmp_path: Path, items: list) -> Path:
+    doc = yaml.safe_load(A.DEFAULT_MANIFEST.read_text())
+    doc["spec"]["judgment_slo"] = items
     path = tmp_path / "m.yaml"
-    path.write_text(json.dumps({"apiVersion": "opensrm.nthlayer.io/v2", "kind": "ServiceManifest",
-                                "metadata": {"name": "r5-gate"},
-                                "spec": {"judgment_slo": items}}))  # JSON is YAML
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
     return path
 
 
 def _outcomes_item(**signal) -> dict:
     return {"judgment_type": "outcomes", "outcome_signal": {"source": "escape-vetting", **signal},
-            "target": {"desired_outcome_rate": 0.95}}
+            "target": {"desired_outcome_rate": 0.95}, "measurement": {"window": "30d"}}
+
+
+def test_the_demo_manifest_s_window_is_read_through_the_parser():
+    assert A.outcome_window(A.DEFAULT_MANIFEST) == datetime.timedelta(days=14)
 
 
 def test_the_window_is_the_manifest_s_outcome_signal_window(tmp_path):
-    path = _manifest(tmp_path, [{"judgment_type": "reversal_rate"}, _outcomes_item(window="3d")])
+    path = _manifest(tmp_path, [REVERSAL_RATE_ITEM, _outcomes_item(window="3d")])
     assert A.outcome_window(path) == datetime.timedelta(days=3)
+
+
+def test_a_manifest_the_parser_refuses_is_refused_naming_the_parser(tmp_path, monkeypatch):
+    # The window is well formed; only the parser can refuse this manifest
+    # (opensrm-j9wk: the adapter accepts exactly what NthLayer loads).
+    path = _manifest(tmp_path, [_outcomes_item(window="3d")])
+    doc = yaml.safe_load(path.read_text())
+    del doc["spec"]["owner"]
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    with pytest.raises(SystemExit):
+        A.outcome_window(path)
 
 
 @pytest.mark.parametrize("items", [
