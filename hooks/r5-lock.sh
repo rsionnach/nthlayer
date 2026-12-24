@@ -69,6 +69,23 @@
 #                                                  locks (--repo), or every lock
 #   state-path                                   - print the gate's state file (--repo, --target)
 #   key [path]                                   - print the member repo for a path (default: cwd)
+#   wait [supervisor] [--timeout <s>]            - block until the gate's lock (--repo, --target),
+#                                                  or --lock <file name> in .claude/, is free
+#
+# WAIT [opensrm-qk8w; design docs/superpowers/specs/2026-12-19-lock-wait-design.md].
+# A session that finds a lock held runs `wait` as ONE background command: it
+# blocks in the shell, costing no model turns, and exits once, when the lock
+# file is gone (0), its lease has gone stale (4: refreshed_at older than
+# LEASE_SECONDS, or, for a gate lock, acquired_at older than
+# ABSOLUTE_TTL_SECONDS, the two cases acquire reclaims), or --timeout seconds
+# have passed (5). It never takes the lock: acquire stays the only arbiter,
+# so two waiters woken together race in acquire and the loser waits again.
+# The deadline is re-read from the lock on every wake, so a refresh moves it.
+# --lock names any lease lock beside the gate locks, such as the merge queue's
+# r5-merge-<repo>.lock (same refreshed_at field, same 900 s lease; it has no
+# absolute TTL). It watches .claude/ with inotifywait where that exists, else
+# sleeps; either way it re-checks at least every R5_LOCK_WAIT_POLL seconds
+# (default 15), so a missed event costs at most that.
 #
 # session_id defaults to $CLAUDE_CODE_SESSION_ID when omitted.
 #
@@ -78,6 +95,8 @@
 #   2   - cross-session block, same-session nesting refusal, a second gate
 #         in one session, or a live legacy per-repo lock
 #   3   - internal error (cannot resolve ecosystem root, jq missing)
+#   4   - wait: the lease went stale (acquire would reclaim it)
+#   5   - wait: --timeout passed with the lock still held
 
 set -uo pipefail
 
@@ -110,12 +129,18 @@ SUBCMD="${1:-}"
 [[ $# -gt 0 ]] && shift
 REPO_OPT="${R5_LOCK_REPO:-}"
 TARGET_OPT=""
+LOCK_OPT=""
+TIMEOUT_OPT=""
 POS=()
 while (( $# )); do
   case "$1" in
     --repo|--target)
       [[ $# -ge 2 ]] || { printf 'r5-lock: %s needs a value\n' "$1" >&2; exit 1; }
       if [[ "$1" == --repo ]]; then REPO_OPT="$2"; REPO_GIVEN=1; else TARGET_OPT="$2"; fi
+      shift 2 ;;
+    --lock|--timeout)
+      [[ $# -ge 2 ]] || { printf 'r5-lock: %s needs a value\n' "$1" >&2; exit 1; }
+      if [[ "$1" == --lock ]]; then LOCK_OPT="$2"; else TIMEOUT_OPT="$2"; fi
       shift 2 ;;
     --repo=*)   REPO_OPT="${1#--repo=}"; REPO_GIVEN=1; shift ;;
     --target=*) TARGET_OPT="${1#--target=}"; shift ;;
@@ -561,6 +586,71 @@ _cmd_key() {
   exit 0
 }
 
+# ------------------------------------------------------------------- wait
+_cmd_wait() {
+  local file ttl=0 start now deadline abs step rc inotify=0
+  local poll="${R5_LOCK_WAIT_POLL:-15}"
+  [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=15
+  if [[ -n "$LOCK_OPT" ]]; then
+    # a file name in .claude/, never a path: nothing outside the lock dir
+    if [[ ! "$LOCK_OPT" =~ ^r5-[A-Za-z0-9._-]+\.lock$ || "$LOCK_OPT" == *..* ]]; then
+      printf 'r5-lock: --lock takes a lock file name in %s, such as r5-merge-<repo>.lock\n' "$LOCK_DIR" >&2
+      exit 1
+    fi
+    file="$LOCK_DIR/$LOCK_OPT"
+    [[ "$LOCK_OPT" == r5-supervisor-* ]] && ttl=1
+  else
+    if [[ -z "$TARGET_OPT" ]]; then
+      printf 'r5-lock: wait needs --repo <member> --target <bead> (a gate lock) or --lock <file name>\n' >&2
+      exit 1
+    fi
+    _resolve_repo || exit 1
+    _set_paths "$TARGET_OPT"
+    file="$LOCK_FILE"; ttl=1
+  fi
+  if [[ -n "$TIMEOUT_OPT" && ! "$TIMEOUT_OPT" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'r5-lock: --timeout takes a whole number of seconds, not "%s"\n' "$TIMEOUT_OPT" >&2
+    exit 1
+  fi
+  [[ -z "${R5_LOCK_WAIT_NO_INOTIFY:-}" ]] && command -v inotifywait >/dev/null 2>&1 && inotify=1
+  start=$(date -u +%s)
+  while :; do
+    if [[ ! -f "$file" ]]; then
+      printf 'r5-lock: %s is free\n' "${file##*/}" >&2
+      exit 0
+    fi
+    now=$(date -u +%s)
+    deadline=$(( $(_epoch "$(_lock_get refreshed_at "$file")") + LEASE_SECONDS ))
+    if (( ttl )); then
+      abs=$(( $(_epoch "$(_lock_get acquired_at "$file")") + ABSOLUTE_TTL_SECONDS ))
+      (( abs < deadline )) && deadline=$abs
+    fi
+    if (( now >= deadline )); then
+      # released between the existence check and the reads (an empty field
+      # reads as epoch 0): free, not stale
+      [[ -f "$file" ]] || continue
+      printf 'r5-lock: %s lease is stale; acquire will reclaim it\n' "${file##*/}" >&2
+      exit 4
+    fi
+    if [[ -n "$TIMEOUT_OPT" ]] && (( now - start >= TIMEOUT_OPT )); then
+      printf 'r5-lock: %s still held after %ss\n' "${file##*/}" "$TIMEOUT_OPT" >&2
+      exit 5
+    fi
+    step=$(( deadline - now ))
+    (( step > poll )) && step=$poll
+    [[ -n "$TIMEOUT_OPT" ]] && (( start + TIMEOUT_OPT - now < step )) && step=$(( start + TIMEOUT_OPT - now ))
+    (( step < 1 )) && step=1
+    if (( inotify )); then
+      inotifywait -qq -t "$step" -e delete -e moved_from -e moved_to -e close_write -e create \
+        "$LOCK_DIR" >/dev/null 2>&1
+      rc=$?
+      (( rc == 1 )) && sleep "$step"   # could not watch: sleep instead
+    else
+      sleep "$step"
+    fi
+  done
+}
+
 # Dispatch.
 case "$SUBCMD" in
   acquire)    _cmd_acquire "${POS[@]:-}" ;;
@@ -569,6 +659,7 @@ case "$SUBCMD" in
   status)     _cmd_status ;;
   state-path) _cmd_state_path ;;
   key)        _cmd_key "${POS[@]:-}" ;;
+  wait)       _cmd_wait ;;
   *)
     cat >&2 <<EOF
 usage: r5-lock.sh <subcommand> [args] --repo <member> [--target <bead>]
@@ -578,6 +669,8 @@ usage: r5-lock.sh <subcommand> [args] --repo <member> [--target <bead>]
   status                                 (--target: the gate's lock; else the repo's, or every lock)
   state-path                             (--repo and --target)
   key [path]
+  wait [supervisor] [--timeout <s>]      (--repo and --target, or --lock <file name>;
+                                          exit 0 free, 4 stale lease, 5 timeout)
 
 session_id defaults to \$CLAUDE_CODE_SESSION_ID. One gate per session.
 Locks: $LOCK_DIR/r5-supervisor-<repo>--<target>.lock

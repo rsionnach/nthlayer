@@ -477,7 +477,9 @@ examples, generator-specific scripts.
     release is outside its range [opensrm-z1kq], or a range spans more
     than one major [opensrm-jz03].
 - `hooks/` — the R5 gate's workspace hooks, versioned here for the reason
-  `skills/` is (opensrm-uwvw): `r5-lock.sh` (the per-gate supervisor lock),
+  `skills/` is (opensrm-uwvw): `r5-lock.sh` (the per-gate supervisor lock; `wait`
+  blocks in the background until a gate lock, or with `--lock` the merge lock,
+  is freed, stale or timed out, opensrm-qk8w),
   `r5-parallel-block.sh` (one reviewer in flight per gate), the shims
   `r5-merge-gate.sh` and `r5-state-guard.sh`, and `lib/resolve-ecosystem-root.sh`,
   which finds the root from `$R5_ECOSYSTEM_ROOT` (the installed stub sets it),

@@ -144,7 +144,10 @@ folder is built:
 with `<floor>` read from `<repo>`'s `pyproject.toml`. A missing tag is a stop,
 never a fall back to main. A batch that bumps the floor pins the new floor.
 [opensrm-c6t8] If this gate's lock or
-state file is held by another session (the same bead claimed twice): wait (a background watcher, not a sleep loop), and if it
+state file is held by another session (the same bead claimed twice): wait, with
+`bash <ROOT>/.claude/hooks/r5-lock.sh wait --repo <repo> --target <batch> --timeout 7200`
+as one background command (exit 0 free, 4 stale lease, 5 timeout; then acquire,
+opensrm-qk8w), never a sleep loop or a scheduled poll, and if it
 looks abandoned, report it to the user with the evidence (last audit event,
 lock age) instead of touching it. A gate that escalates (a design question it
 cannot record as a decision, an unrunnable kill check, a non-converging pass)

@@ -92,6 +92,10 @@ jobs:
       # (opensrm-d7ky.6, .13). Throwaway roots of real git repos; needs jq.
       - name: install-hooks regression test
         run: bash test/test_install_hooks.sh
+      # r5-lock.sh wait watches with inotifywait (opensrm-qk8w); the runner
+      # image lacks it, and the sandbox fails under CI without it.
+      - name: Install inotify-tools
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends inotify-tools
       - name: R5 hooks sandbox
         run: bash test/test_r5_hooks.sh
 

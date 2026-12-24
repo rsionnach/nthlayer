@@ -109,7 +109,11 @@ if any fail:
    held by another supervisor (cross-session, a second gate in this
    session, or a nesting attempt) — abort the supervisor run with the helper's stderr
    message; do NOT retry, do NOT delete the lockfile without confirming
-   with the user. The lock keeps r5-supervise and epic-executor mutually
+   with the user. To wait for it instead, run
+   `bash <ECOSYSTEM_ROOT>/.claude/hooks/r5-lock.sh wait --repo <REPO> --target <bead-id> --timeout 7200`
+   as ONE background command (it blocks in the shell, costing no model
+   turns): exit 0 = the lock is gone, 4 = its lease went stale, 5 = the
+   timeout passed. Then acquire again; it is the only arbiter [opensrm-qk8w]. The lock keeps r5-supervise and epic-executor mutually
    exclusive across the whole repo.
 
 1. **bead exists and is reviewable.** Run `bd show <bead-id>` (from
