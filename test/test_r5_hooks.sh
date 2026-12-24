@@ -212,8 +212,16 @@ check "the front door's own copy, run outside any root, cannot place the lock" 3
 out="$(cd "$T" && R5_ECOSYSTEM_ROOT="$E" CLAUDE_CODE_SESSION_ID=S1 bash "$FD/hooks/r5-lock.sh" acquire r5-supervise x-1 --repo repoA 2>/dev/null)"; rc=$?
 check "...but R5_ECOSYSTEM_ROOT names one explicitly" 0 "$rc"
 [[ -f "$(lockfile repoA x-1)" ]] || fail "R5_ECOSYSTEM_ROOT did not place the lock"
-out="$(cd "$T" && R5_ECOSYSTEM_ROOT="$T/gatefolder" CLAUDE_CODE_SESSION_ID=S1 bash "$FD/hooks/r5-lock.sh" status 2>/dev/null)"; rc=$?
-check "an R5_ECOSYSTEM_ROOT with no .claude/ is refused" 3 "$rc"
+# W is a second root the walk up from PWD finds: the sentinel pyproject.toml,
+# a .claude/ and a member, as the real root has.
+W="$T/walk"; mkdir -p "$W/.claude" "$W/repoA"; git -C "$W/repoA" init -q
+printf '[project]\nname = "nthlayer-ecosystem"\n' > "$W/pyproject.toml"
+out="$(cd "$W/repoA" && CLAUDE_CODE_SESSION_ID=S1 bash "$FD/hooks/r5-lock.sh" acquire r5-supervise x-2 --repo repoA 2>/dev/null)"; rc=$?
+check "with no R5_ECOSYSTEM_ROOT, the walk up from PWD finds the root" 0 "$rc"
+[[ -f "$W/.claude/r5-supervisor-repoA--x-2.lock" ]] || fail "the walk-up did not place the lock in its root"
+out="$(cd "$W/repoA" && R5_ECOSYSTEM_ROOT="$T/gatefolder" CLAUDE_CODE_SESSION_ID=S1 bash "$FD/hooks/r5-lock.sh" acquire r5-supervise x-3 --repo repoA 2>/dev/null)"; rc=$?
+check "an R5_ECOSYSTEM_ROOT with no .claude/ is refused, not passed over for the walk-up" 3 "$rc"
+[[ ! -e "$W/.claude/r5-supervisor-repoA--x-3.lock" ]] || fail "a refused R5_ECOSYSTEM_ROOT fell through to the walk-up's root"
 [[ -z "$(ls -A "$T/decoy/.claude")" ]] || fail "something was written under NTHLAYER_ECOSYSTEM_ROOT's decoy"
 [[ ! -e "$T/gatefolder/.claude" ]] || fail "a .claude/ was made in the gate folder"
 

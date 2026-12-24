@@ -34,7 +34,8 @@ run() { rc=0; out="$(bash "$INSTALL" "$@" 2>&1)" || rc=$?; }
 fresh() {
     R="$WORK/$1"
     mkdir -p "$R/.claude" "$R/nthlayer/hooks/lib"
-    printf 'echo "a:$R5_ECOSYSTEM_ROOT:$*"\n' > "$R/nthlayer/hooks/a.sh"
+    # prints the root it was given, the argument count, then each argument bracketed
+    printf '%s\n' 'printf "a:%s:%s" "$R5_ECOSYSTEM_ROOT" "$#"; printf "[%s]" "$@"' > "$R/nthlayer/hooks/a.sh"
     printf 'echo lib\n' > "$R/nthlayer/hooks/lib/l.sh"
     printf 'not a hook\n' > "$R/nthlayer/hooks/README.md"
 }
@@ -53,14 +54,14 @@ fresh fresh; run --root "$R"
 if (( rc == 0 )) && stubbed a.sh && grep -q '^installed  a.sh' <<<"$out"; then
     pass "a.sh installed as a stub (exit 0)"
 else fail "fresh install: rc=$rc out=$out"; fi
-if [[ ! -e "$R/.claude/hooks/README.md" && ! -e "$R/.claude/hooks/lib" ]]; then
-    pass "no lib/ and no non-.sh file installed"
+if [[ "$(ls -A "$R/.claude/hooks")" == "a.sh" ]]; then
+    pass "a.sh is the only file installed: no lib/, no non-.sh file"
 else fail "installed more than the hooks: $(ls -A "$R/.claude/hooks")"; fi
 [[ -z "$(find "$R/.claude/hooks" -name '.*.install.*')" ]] && pass "no temporary file left" || fail "temporary file left"
 
 echo "=== Test: the stub runs the hook with its own root, arguments intact ==="
 got="$(cd "$WORK" && NTHLAYER_ECOSYSTEM_ROOT="$WORK/decoy" bash "$R/.claude/hooks/a.sh" 'x y' z)"
-[[ "$got" == "a:$R:x y z" ]] && pass "R5_ECOSYSTEM_ROOT=$R, args passed" || fail "stub ran: $got"
+[[ "$got" == "a:$R:2[x y][z]" ]] && pass "R5_ECOSYSTEM_ROOT=$R, two arguments, boundaries kept" || fail "stub ran: $got"
 
 echo "=== Test: a second run leaves the stub alone ==="
 before="$(stat -c %i "$R/.claude/hooks/a.sh")"
@@ -85,10 +86,14 @@ else fail "dirlink: rc=$rc out=$out somedir=$(ls -A "$WORK/somedir")"; fi
 
 echo "=== Test: a stub for another front door is rewritten ==="
 fresh other; run --root "$R" --front-door "$WORK/fresh/nthlayer"
+before="$(stat -c %i "$R/.claude/hooks/a.sh")"
 run --root "$R"
 if (( rc == 0 )) && stubbed a.sh && grep -q '^rewrote    a.sh' <<<"$out"; then
     pass "stub now names this root's front door"
 else fail "other stub: rc=$rc out=$out"; fi
+if [[ "$(stat -c %i "$R/.claude/hooks/a.sh")" != "$before" && -z "$(find "$R/.claude/hooks" -name '.*.install.*')" ]]; then
+    pass "the rewrite is a new file renamed over the old (new inode, no temporary left)"
+else fail "the rewrite was not a rename over the target"; fi
 
 echo "=== Test: an identical real copy becomes the stub ==="
 fresh same; mkdir -p "$R/.claude/hooks"; cp "$R/nthlayer/hooks/a.sh" "$R/.claude/hooks/a.sh"
@@ -123,7 +128,13 @@ mkdir -p "$WORK/noclaude/nthlayer/hooks"
 run --root "$WORK/noclaude"; (( rc == 2 )) && pass "no .claude/: exit 2" || fail "no .claude/: rc=$rc"
 fresh nohooks; rm -rf "$R/nthlayer/hooks"
 run --root "$R"; (( rc == 2 )) && pass "no hooks/: exit 2" || fail "no hooks/: rc=$rc"
-run --bogus; (( rc == 2 )) && pass "unknown argument: exit 2" || fail "unknown argument: rc=$rc"
+fresh usage
+run --root "$R" --bogus
+(( rc == 2 )) && [[ ! -e "$R/.claude/hooks" ]] && pass "unknown argument: exit 2, nothing installed" || fail "unknown argument: rc=$rc"
+run --root "$R" --front-door
+(( rc == 2 )) && [[ ! -e "$R/.claude/hooks" ]] && pass "--front-door with no value: exit 2" || fail "--front-door no value: rc=$rc"
+run --front-door "$R/nthlayer" --root
+(( rc == 2 )) && [[ ! -e "$R/.claude/hooks" ]] && pass "--root with no value: exit 2" || fail "--root no value: rc=$rc"
 
 echo "=== Test: the real hooks, installed, take the lock in the stub's root ==="
 R="$WORK/real"; mkdir -p "$R/.claude" "$R/repoA" "$WORK/decoy/.claude"
@@ -134,6 +145,26 @@ rc2=0; (cd "$R" && NTHLAYER_ECOSYSTEM_ROOT="$WORK/decoy" CLAUDE_CODE_SESSION_ID=
 if (( rc == 0 && rc2 == 0 )) && [[ -f "$R/.claude/r5-supervisor-repoA--x-1.lock" && -z "$(ls -A "$WORK/decoy/.claude")" ]]; then
     pass "lock taken through the stub lands in its root, none in the decoy"
 else fail "real hooks: install rc=$rc, acquire rc=$rc2, out=$out"; fi
+
+echo "=== Test: the shims, through their stubs, run this front door's scripts ==="
+# A front door outside <root>/nthlayer, whose two scripts record how they were run.
+FD="$WORK/fd2"; mkdir -p "$FD/scripts"; cp -r "$HERE/../hooks" "$FD/"
+for s in r5_merge_check r5_state; do
+    printf 'import sys\nopen(%s, "w").write(" ".join(sys.argv[1:]) + "|" + sys.stdin.read())\n' \
+        "\"$WORK/ran-$s\"" > "$FD/scripts/$s.py"
+done
+R="$WORK/shims"; mkdir -p "$R/.claude" "$R/nthlayer/scripts"
+run --root "$R" --front-door "$FD"
+m='{"tool_name":"Bash","tool_input":{"command":"gh pr merge 5 -R a/b"}}'
+s='{"tool_name":"Write","tool_input":{"file_path":".claude/r5-active-x--y.json"}}'
+rc2=0; printf '%s' "$m" | env -u NTHLAYER_FRONT_DOOR bash "$R/.claude/hooks/r5-merge-gate.sh" >/dev/null 2>&1 || rc2=$?
+[[ $rc2 == 0 && "$(cat "$WORK/ran-r5_merge_check" 2>/dev/null)" == "hook --root $R|$m" ]] \
+    && pass "r5-merge-gate.sh ran $FD's r5_merge_check.py with --root $R and the payload" \
+    || fail "merge gate: rc=$rc2 ran=$(cat "$WORK/ran-r5_merge_check" 2>/dev/null)"
+rc2=0; printf '%s' "$s" | env -u NTHLAYER_FRONT_DOOR bash "$R/.claude/hooks/r5-state-guard.sh" >/dev/null 2>&1 || rc2=$?
+[[ $rc2 == 0 && "$(cat "$WORK/ran-r5_state" 2>/dev/null)" == "hook|$s" ]] \
+    && pass "r5-state-guard.sh ran $FD's r5_state.py with the payload" \
+    || fail "state guard: rc=$rc2 ran=$(cat "$WORK/ran-r5_state" 2>/dev/null)"
 
 echo "=== Test: a stub whose hook is missing refuses: 2, or 3 for r5-lock.sh ==="
 FD="$WORK/fd"; mkdir -p "$FD"; cp -r "$HERE/../hooks" "$HERE/../scripts" "$FD/"
