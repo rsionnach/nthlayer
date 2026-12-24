@@ -499,17 +499,24 @@ that is the provenance pass's kill check.
   admits it (opensrm-pu5l); and PreToolUse hooks get the session's
   environment, not a variable a Bash call exported.
   `eco-worktree.sh` runs no front-door script.
-- **No pull guard.** `scripts/r5_pull_check.py` and its hook
-  `r5-pull-gate.sh` (opensrm-pt22) refused a pull of a main checkout while
-  another session's gate read it. A gate in a gate folder reads no main
-  checkout, so the guard retires with per-gate locks (opensrm-d7ky.6): the
-  per-gate install unregisters the hook, and from then on a main checkout is
-  pulled whenever you like. The script and its test stay until that install
-  has run, because the live hook runs main's copy and refuses every git
-  command when it is missing; opensrm-z92k deletes them.
+- **No pull guard.** `r5-pull-gate.sh` and `scripts/r5_pull_check.py`
+  (opensrm-pt22) refused a pull of a main checkout while another session's
+  gate read it. A gate in a gate folder reads no main checkout, so the guard
+  retired with per-gate locks (opensrm-d7ky.6) and the script was deleted
+  (opensrm-z92k): pull a main checkout whenever you like.
+- **Where the hooks live.** The four hooks and the root resolver are the front
+  door's `hooks/`. `scripts/install-hooks.sh` writes a stub for each at
+  `<root>/.claude/hooks/<name>.sh` that runs the main checkout's copy with
+  `R5_ECOSYSTEM_ROOT` set to that root, and refuses with exit 2 when the copy
+  is missing, so a guard fails closed (opensrm-uwvw; decision
+  `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The resolver takes
+  `$R5_ECOSYSTEM_ROOT`, else the walk up from the working directory; never
+  `$NTHLAYER_ECOSYSTEM_ROOT`, which a gate folder sets to the folder
+  (opensrm-d7ky.13).
 - **Tests.** The lock and the hook are tested by
-  `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
-  touches nothing live; the state writer by `test/test_r5_state.py`, the transitions by
+  `test/test_r5_hooks.sh`, which installs the hooks into a throwaway ecosystem
+  and calls them through the stubs, touching nothing live, and the installer by
+  `test/test_install_hooks.sh`; the state writer by `test/test_r5_state.py`, the transitions by
   `test/test_r5_gate.py`, in the front door's CI. The sandbox covers two
   gates in one repo: both acquire, each writes only its own state, and a
   reviewer in flight in one does not block the other's dispatch.

@@ -345,15 +345,16 @@ examples, generator-specific scripts.
     only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
     `test/test_r5_merge_queue.py`, over real git merges, on the runner's
     Python and on 3.9.
-  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
-    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses a
-    git pull, merge, rebase, reset, checkout or switch aimed at a member's
-    main checkout while another session's live lock belongs to a repo whose
-    gate reads it. Retired by per-gate locks (opensrm-d7ky.6): their install
-    unregisters the hook, and opensrm-z92k then deletes the script and its
-    test, kept until then because the live hook refuses every git command
-    when the script is missing. Tests: `test/test_r5_pull_check.py`, on the
-    runner's Python and on 3.9.
+  - `install-hooks.sh` — writes one stub per hook under `hooks/` into the
+    ecosystem root's `.claude/hooks/` (opensrm-uwvw; decision
+    `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The stub runs the
+    front door's main-checkout hook with `R5_ECOSYSTEM_ROOT` set to its own
+    root, and exits 2 when that hook is missing, so a guard fails closed.
+    Absent is installed, the current stub left, another stub or any symlink
+    replaced, an identical real copy replaced, a differing real file refused
+    (exit 1) and kept, or moved to `.claude/hooks-preinstall/` under
+    `--migrate`; writes are a rename over the target. Tests:
+    `test/test_install_hooks.sh`, run by `ci.yml`.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -475,6 +476,14 @@ examples, generator-specific scripts.
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
     than one major [opensrm-jz03].
+- `hooks/` — the R5 gate's workspace hooks, versioned here for the reason
+  `skills/` is (opensrm-uwvw): `r5-lock.sh` (the per-gate supervisor lock),
+  `r5-parallel-block.sh` (one reviewer in flight per gate), the shims
+  `r5-merge-gate.sh` and `r5-state-guard.sh`, and `lib/resolve-ecosystem-root.sh`,
+  which finds the root from `$R5_ECOSYSTEM_ROOT` (the installed stub sets it),
+  else the working directory, never from `$NTHLAYER_ECOSYSTEM_ROOT`
+  (opensrm-d7ky.13). Installed by `scripts/install-hooks.sh`; tested by
+  `test/test_r5_hooks.sh`, which runs them through installed stubs.
 - `skills/` — the procedure skills every session in the workspace runs,
   versioned and reviewed here because the ecosystem root, where Claude Code
   loads them, is in no repo (opensrm-pcb2). `skills/lane/SKILL.md` is
@@ -507,7 +516,7 @@ examples, generator-specific scripts.
   orchestrator, example OpenSRM specifications.
 - `.github/workflows/`:
   - `docs.yml` — docs site build + GitHub Pages deploy.
-  - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
+  - `ci.yml` — `bash -n` across `demo/`, `test/`, `scripts/` and `hooks/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
     (opensrm-u5dw.1), `eval/` (opensrm-pf17.2) and `sim/` (opensrm-ukja);
     the `test_eco_doctor.sh` regression suite
@@ -521,7 +530,7 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
-    `test/test_r5_pull_check.py` (opensrm-pt22, until opensrm-z92k);
+    `test/test_install_hooks.sh` and `test/test_r5_hooks.sh` (opensrm-uwvw);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
     `test/test_r5_gate.py` (opensrm-d7ky.5);
@@ -707,8 +716,8 @@ hub with implementation drift.
    all linted by `ci.yml`) were drift against it, and workspace tooling
    had nowhere to live but the ecosystem root — which is not a git repo
    (rule 5), so anything there is unversioned, untested, and lost with
-   the directory. `eco-worktree.sh` and the r5-lock hooks still sit
-   there for that reason.
+   the directory. `eco-worktree.sh` still sits there for that reason
+   (the r5 hooks moved to `hooks/` under opensrm-uwvw).
 
    The widening buys version control and CI for tooling whose job is
    catching silent failure. Judging it worth the cost is a decision, not
