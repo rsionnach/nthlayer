@@ -596,7 +596,7 @@ _cmd_key() {
 
 # ------------------------------------------------------------------- wait
 _cmd_wait() {
-  local file ttl=0 start now deadline abs step rc inotify=0
+  local file ttl=0 start now deadline abs step rc inotify=0 refreshed acquired
   local poll="${R5_LOCK_WAIT_POLL:-15}"
   [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=15
   if [[ -n "$LOCK_OPT" ]]; then
@@ -628,9 +628,13 @@ _cmd_wait() {
       exit 0
     fi
     now=$(_clock)
-    deadline=$(( $(_epoch "$(_lock_get refreshed_at "$file")") + LEASE_SECONDS ))
+    # both stamps from one read, so a release and re-acquire between two
+    # reads cannot pair one lock's refresh with another's acquire
+    refreshed=""; acquired=""
+    read -r refreshed acquired < <(jq -r '"\(.refreshed_at // "") \(.acquired_at // "")"' "$file" 2>/dev/null)
+    deadline=$(( $(_epoch "$refreshed") + LEASE_SECONDS ))
     if (( ttl )); then
-      abs=$(( $(_epoch "$(_lock_get acquired_at "$file")") + ABSOLUTE_TTL_SECONDS ))
+      abs=$(( $(_epoch "$acquired") + ABSOLUTE_TTL_SECONDS ))
       (( abs < deadline )) && deadline=$abs
     fi
     # strictly past, as acquire reclaims only when the age is OVER the lease
