@@ -13,8 +13,9 @@
 # guesses it, and never from $NTHLAYER_ECOSYSTEM_ROOT, which a gate folder sets
 # to the folder (opensrm-d7ky.13). It runs the front door's MAIN checkout, so
 # pulling main updates every hook. When that file is missing (the checkout moved
-# or was removed) the stub refuses with exit 2: a PreToolUse hook that cannot
-# run must block, and a symlink would have left bash's 127, which lets the call
+# or was removed) the stub refuses with exit 2 (3 for r5-lock.sh): a PreToolUse
+# hook that cannot run must block, every call it matches until the checkout is
+# back, which is the price of failing closed; and a symlink would have left bash's 127, which lets the call
 # through (opensrm-oqzp edge-cases review). Stubs are written to a temporary
 # name and renamed over the target, so a hook running meanwhile never finds the
 # file missing.
@@ -73,15 +74,20 @@ FRONT_DOOR="$(cd "$FRONT_DOOR" && pwd)"
 DEST="$ROOT/.claude/hooks"
 ASIDE="$ROOT/.claude/hooks-preinstall"
 
-# stub <front-door hook path>: the stub's text on stdout.
+# stub <front-door hook path>: the stub's text on stdout. A missing hook
+# exits 2, the code a PreToolUse hook blocks on; r5-lock.sh, which is called,
+# not registered, exits 3, its own "could not run" (its 2 means "held by
+# another session", which a supervisor waits on).
 stub() {
+    local missing=2
+    [[ "$(basename "$1")" == r5-lock.sh ]] && missing=3
     printf '#!/usr/bin/env bash\n%s\n' "$MARKER"
-    printf '_hook=%q\n' "$1"
+    printf '_hook=%q\n_missing=%s\n' "$1" "$missing"
     cat <<'EOF'
 _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [[ ! -f "$_hook" ]]; then
   echo "r5 hook stub: refused: $_hook is missing (the front-door checkout must be present; re-run nthlayer/scripts/install-hooks.sh)" >&2
-  exit 2
+  exit "$_missing"
 fi
 R5_ECOSYSTEM_ROOT="$_root" exec bash "$_hook" "$@"
 EOF
@@ -90,7 +96,7 @@ EOF
 # put <name> <text>: write the stub at a temporary name, then rename it over the target.
 put() {
     local tmp="$DEST/.$1.install.$$"
-    printf '%s\n' "$2" > "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$DEST/$1" \
+    printf '%s\n' "$2" > "$tmp" && chmod +x "$tmp" && mv -fT "$tmp" "$DEST/$1" \
         || { rm -f "$tmp"; return 1; }
 }
 

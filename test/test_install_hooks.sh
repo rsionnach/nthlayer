@@ -10,7 +10,8 @@
 # lib/ is never installed; a root with no .claude/ or a front door with no
 # hooks/ -> usage error. Then the stub itself: it runs the front door's hook
 # with its own root named, and when that hook is missing it exits 2, the code
-# a PreToolUse hook blocks on, never bash's 127, which lets the call through.
+# a PreToolUse hook blocks on, never bash's 127, which lets the call through
+# (3 for r5-lock.sh, whose 2 means "held").
 
 set -uo pipefail
 
@@ -75,6 +76,13 @@ if (( rc == 0 )) && stubbed a.sh && grep -q '^replaced   a.sh (was a link' <<<"$
     pass "broken link replaced by the stub"
 else fail "relink: rc=$rc out=$out"; fi
 
+echo "=== Test: a link to a directory is replaced, not written into ==="
+fresh dirlink; mkdir -p "$R/.claude/hooks" "$WORK/somedir"; ln -s "$WORK/somedir" "$R/.claude/hooks/a.sh"
+run --root "$R"
+if (( rc == 0 )) && stubbed a.sh && [[ -z "$(ls -A "$WORK/somedir")" ]]; then
+    pass "the link itself became the stub; the directory is untouched"
+else fail "dirlink: rc=$rc out=$out somedir=$(ls -A "$WORK/somedir")"; fi
+
 echo "=== Test: a stub for another front door is rewritten ==="
 fresh other; run --root "$R" --front-door "$WORK/fresh/nthlayer"
 run --root "$R"
@@ -127,16 +135,17 @@ if (( rc == 0 && rc2 == 0 )) && [[ -f "$R/.claude/r5-supervisor-repoA--x-1.lock"
     pass "lock taken through the stub lands in its root, none in the decoy"
 else fail "real hooks: install rc=$rc, acquire rc=$rc2, out=$out"; fi
 
-echo "=== Test: a stub whose hook is missing refuses with exit 2 ==="
+echo "=== Test: a stub whose hook is missing refuses: 2, or 3 for r5-lock.sh ==="
 FD="$WORK/fd"; mkdir -p "$FD"; cp -r "$HERE/../hooks" "$HERE/../scripts" "$FD/"
 R="$WORK/gone"; mkdir -p "$R/.claude"
 run --root "$R" --front-door "$FD"
 mv "$FD/hooks" "$FD/hooks.moved"
 for h in r5-merge-gate.sh r5-parallel-block.sh r5-state-guard.sh r5-lock.sh; do
+    want=2; [[ $h == r5-lock.sh ]] && want=3
     rc2=0
     printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr merge 5 -R a/b > .claude/r5-active-x--y.json"}}' \
         | bash "$R/.claude/hooks/$h" status >/dev/null 2>&1 || rc2=$?
-    (( rc == 0 && rc2 == 2 )) && pass "$h: exit 2" || fail "$h: install rc=$rc, stub rc=$rc2 (want 2)"
+    (( rc == 0 && rc2 == want )) && pass "$h: exit $want" || fail "$h: install rc=$rc, stub rc=$rc2 (want $want)"
 done
 
 echo
