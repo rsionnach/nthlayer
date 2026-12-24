@@ -687,6 +687,35 @@ def test_end_to_end_on_stub_writes_full_report(tmp_path):
     assert "sample-01" in markdown
 
 
+def test_report_names_a_case_whose_snapshot_carried_context(stub, tmp_path, monkeypatch):
+    # The report's wiring, through run_eval's own main: with the eval's
+    # manifest given a runbook (the annotation as opensrm/spec/v2/AUTHORING.md
+    # writes it), correlate puts it on the snapshot and the report names the
+    # case in both forms (opensrm-tko8.7).
+    from eval import harness, run_eval
+
+    plain = harness.service_manifest
+
+    def with_runbook(service):
+        manifest = plain(service)
+        manifest["metadata"]["annotations"] = {
+            "opensrm.nthlayer.io/runbook": "https://wiki.example.com/payment-api-runbook"}
+        return manifest
+
+    monkeypatch.setattr(harness, "service_manifest", with_runbook)
+    # main sets NTHLAYER_MODEL; this hands it back afterwards.
+    monkeypatch.setenv("NTHLAYER_MODEL", os.environ.get("NTHLAYER_MODEL", ""))
+    out = tmp_path / "reports"
+    assert run_eval.main(["--runs", "1", "--include-samples", "--cases", "sample-01",
+                          "--out", str(out)]) == 0
+    [json_path] = list(out.glob("*.json"))
+    report = json.loads(json_path.read_text())
+    assert report["context_cases"] == ["sample-01"]
+    [line] = [ln for ln in json_path.with_suffix(".md").read_text().splitlines()
+              if ln.startswith("**Manifest context**")]
+    assert "on the snapshot in sample-01, so" in line
+
+
 def test_repeated_case_id_is_refused(tmp_path):
     out = tmp_path / "reports"
     proc = _run_eval(["--runs", "1", "--include-samples", "--cases", "sample-01,sample-01"], out,
