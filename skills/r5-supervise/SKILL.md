@@ -1033,13 +1033,10 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
   ```
   Load it in each Bash call that runs the gated code or a front-door tool
   (round 0's steps, the provenance checks, tests after a fix, `r5-findings.sh`,
-  `r5-record.sh`): shell state does not persist. **Never in a call that runs
-  `r5-lock.sh`:** its root resolver takes `$NTHLAYER_ECOSYSTEM_ROOT` first,
-  so with the folder's value it looks for the lock in `$F/.claude`, reports
-  "you do not hold it", and leaves an empty `$F/.claude` that makes
-  `teardown` refuse (seen in this skill's first folder gate, opensrm-d7ky.4).
-  Run lock calls in a call of their own, or as `env -u NTHLAYER_ECOSYSTEM_ROOT
-  bash .../r5-lock.sh ...`. `F=<ECOSYSTEM_ROOT>/.gates/<BEAD>` below.
+  `r5-record.sh`): shell state does not persist. A lock call may run with it
+  loaded: `r5-lock.sh` finds the root from its own installed path and never
+  reads `$NTHLAYER_ECOSYSTEM_ROOT` (opensrm-d7ky.13). Still run each lock call
+  as its own Bash call, never beside a state write. `F=<ECOSYSTEM_ROOT>/.gates/<BEAD>` below.
   The gated checkout is now `$F/<REPO>`: every path this skill names for the
   gated checkout (tests, commits, `git status`, the reviewer briefs) means it.
   git checks a branch out in one worktree at a time, so before `build`, the
