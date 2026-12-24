@@ -91,8 +91,14 @@ the top.
 ## Reading a report
 
 `<UTC time>-<model>.json` holds the config, the version and commit of
-nthlayer-common, -core and -workers, every run's raw result and score, and
-the aggregates. `<UTC time>-<model>.md` is the readable form:
+nthlayer-common, -core and -workers, every run's raw result and score, the
+aggregates, and `context_cases`. `<UTC time>-<model>.md` is the readable form:
+
+- **Manifest context**: the cases in which a run's snapshot carried a
+  runbook, documentation or SLO query from the manifest, which respond's
+  agents are shown (opensrm-tko8). The eval's manifests declare none, so this
+  says "none"; a case that ever does is named, since its runs are not
+  comparable with runs without context.
 
 - **Headline**: cases where a change caused the incident and the pipeline
   named it in a majority of runs, and cases where none did and it declined.
