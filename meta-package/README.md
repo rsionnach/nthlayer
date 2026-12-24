@@ -26,13 +26,16 @@ major of any tier needs a new meta-package release.
 `pip install nthlayer` now installs nthlayer-workers 7.x. It matters only with
 `RESPOND_APPROVED_ACTIONS` on (default off):
 
-- **workers 7:** an approved action whose call succeeded now resolves its
-  incident only when its `verify_after` check passes. A failed, empty or
-  missing check escalates it (`verification_failed`), a `{{variable}}`
-  nothing fills refuses the call (`execution_failed`), and the packaged
-  `rollback` is a stub that escalates (`stub_binding`). Write verify queries
-  as boolean comparisons (`< bool 0.01`)
-  ([upgrading to 7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md)).
+- **workers 7:** an approved action whose call succeeded resolves its
+  incident only when its `verify_after` check passes
+  ([upgrading to 7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md)):
+  - a failed, empty or missing check escalates it (`verification_failed`);
+  - an unfilled `{{variable}}` refuses the call (`execution_failed`);
+  - the packaged `rollback` is a stub that escalates (`stub_binding`);
+  - variables in a URL are percent-encoded, and each call sends
+    `Idempotency-Key: <approval id>`.
+
+  Write verify queries as boolean comparisons (`< bool 0.01`).
 - Not ready? Pin `nthlayer<5`, which keeps workers 6.x.
 
 Details: the release notes for
