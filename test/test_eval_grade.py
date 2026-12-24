@@ -30,7 +30,7 @@ from eval.grade import (  # noqa: E402
     normalize_action,
 )
 from eval.harness import RunResult  # noqa: E402
-from eval.run_eval import render_markdown  # noqa: E402
+from eval.run_eval import context_cases, render_markdown  # noqa: E402
 
 CAUSE_ID = "chg-0000c0de"
 DECOY_IDS = {"decoy-1": "chg-0000dec1", "decoy-2": "chg-0000dec2"}
@@ -342,7 +342,8 @@ def test_report_cause_tables_show_each_split(visible, not_visible):
              "runs": [{"score": {"cause": s.cause}} for s in scores[c.id]]} for c in cases]
     config = {"model": "m", "llm_stub": False, "runs": 5, "root_cause_threshold": 0.7,
               "lookback_seconds": 1800.0, "generated_at": "t"}
-    markdown = render_markdown({"config": config, "aggregate": agg, "cases": rows}, cases)
+    markdown = render_markdown({"config": config, "aggregate": agg, "cases": rows,
+                                "context_cases": []}, cases)
     headline, post = markdown.split("## Published after the model's cutoff")
     post = post.split("## Other scores")[0]
 
@@ -357,6 +358,43 @@ def test_report_cause_tables_show_each_split(visible, not_visible):
     # After the 2025-01-01 cutoff: case-02 (visible) and case-03 (not visible).
     assert row(post, "Cause visible") == ("1", "40%", "0")
     assert row(post, "Cause not visible") == ("1", "60%", "1")
+
+
+def _context_row(case_id, *contexts):
+    # One report row, a run per context; None is a run with no snapshot.
+    runs = [{"result": {"snapshot": None if c is None else {"data": {"context": c}}}}
+            for c in contexts]
+    return {"case_id": case_id, "runs": runs}
+
+
+def test_context_cases_names_each_case_a_run_carried_context_in():
+    # A context item as correlate writes it (nthlayer-workers correlate/context.py).
+    item = {"kind": "runbook", "title": "Runbook", "ref": "https://r.example/x",
+            "source": "manifest:ownership.runbook", "applies_to": {"service": "x", "slo": None}}
+    rows = [
+        _context_row("none", [], []),
+        _context_row("second-run", [], [item]),
+        _context_row("no-snapshot", None),
+        _context_row("both", [item], [item]),
+    ]
+    assert context_cases(rows) == ["second-run", "both"]
+
+
+def test_report_says_which_cases_carried_context(visible, not_visible):
+    cases, scores = _cases_and_scores(visible, not_visible)
+    agg = aggregate(cases, scores, cutoff=dt.date(2025, 1, 1))
+    rows = [{"case_id": c.id, "sample": c.sample, "cause_visible": c.answer_key["cause_visible"],
+             "runs": [{"score": {"cause": s.cause}} for s in scores[c.id]]} for c in cases]
+    config = {"model": "m", "llm_stub": False, "runs": 5, "root_cause_threshold": 0.7,
+              "lookback_seconds": 1800.0, "generated_at": "t"}
+    report = {"config": config, "aggregate": agg, "cases": rows}
+    none = render_markdown({**report, "context_cases": []}, cases)
+    some = render_markdown({**report, "context_cases": [cases[0].id, cases[2].id]}, cases)
+    assert "Manifest context: none." in none
+    assert "**Manifest context**" not in none
+    [line] = [ln for ln in some.splitlines() if ln.startswith("**Manifest context**")]
+    assert f"in {cases[0].id}, {cases[2].id}:" in line
+    assert "Manifest context: none." not in some
 
 
 def test_sample_cases_excluded(visible, not_visible):

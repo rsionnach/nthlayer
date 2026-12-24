@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         "versions": _versions(),
         "cases": results,
         "aggregate": aggregate(cases, scores, entry["cutoff"]),
+        "context_cases": context_cases(results),
         "tokens": None,  # not captured in v1 (spec, "Left to the Builder")
     }
 
@@ -137,6 +138,26 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def context_cases(results: list[dict]) -> list[str]:
+    """The cases in which a run's snapshot carried manifest context.
+
+    Correlate puts a breached service's runbook, documentation and SLO queries
+    on the snapshot's ``context`` and respond shows them to its agents
+    (opensrm-tko8.4, tko8.5). The eval's manifests declare none of them
+    (``harness.service_manifest``), so its prompts are those of a release
+    without context; a case that does carry some is no longer comparable with
+    one that does not, and the report says which (opensrm-tko8.7).
+    """
+    found = []
+    for row in results:
+        for run in row["runs"]:
+            snapshot = run["result"].get("snapshot") or {}
+            if (snapshot.get("data") or {}).get("context"):
+                found.append(row["case_id"])
+                break
+    return found
+
+
 def render_markdown(report: dict, cases) -> str:
     """The human report: headline, score tables, subset, attribution, cases.
     Provenance stays out, except each case's source URL (spec, "Report")."""
@@ -149,6 +170,7 @@ def render_markdown(report: dict, cases) -> str:
     lines += [
         f"{cfg['runs']} runs per case; root cause threshold {cfg['root_cause_threshold']}; "
         f"change lookback {cfg['lookback_seconds']:.0f} s; generated {cfg['generated_at']}.", "",
+        _context_note(report["context_cases"]), "",
         "## Cause (headline score)", "",
         *_cause_table(agg["headline"]),
     ]
@@ -192,6 +214,13 @@ def render_markdown(report: dict, cases) -> str:
             f"{_pct(rates_row['action'])} | {source} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def _context_note(case_ids: list[str]) -> str:
+    if not case_ids:
+        return "Manifest context: none. No case's manifest declares any, so the agents' prompts carry none."
+    return (f"**Manifest context** reached the agents' prompts in {', '.join(case_ids)}: "
+            "those runs are not comparable with runs without it.")
 
 
 def _headline(headline: dict, runs: int) -> str:
