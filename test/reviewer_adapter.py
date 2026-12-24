@@ -341,8 +341,9 @@ def outcome_window(manifest: Path) -> datetime.timedelta:
     read through nthlayer-common's manifest parser (``load_manifest``; the
     signal is ``SLODefinition.measurement.outcome_signal`` since common 6.2.1,
     opensrm-ecna), so the adapter accepts exactly the manifests NthLayer does.
-    SystemExit, naming the manifest, when the parser refuses it or it holds
-    no such window."""
+    SystemExit when the parser refuses the manifest or it holds no such
+    window (each naming the manifest), and when the installed common is
+    older than 6.2.1 (naming the floor)."""
     # only here: the decision path needs no nthlayer-common
     from nthlayer_common.manifest import ManifestLoadError, load_manifest
 
@@ -354,10 +355,11 @@ def outcome_window(manifest: Path) -> datetime.timedelta:
     if len(found) != 1:
         raise SystemExit(f"[reviewer-adapter] {manifest} declares {len(found)} outcomes "
                          "judgment SLOs; the outcome window needs one")
-    if found[0].measurement is not None and not hasattr(found[0].measurement, "outcome_signal"):
+    measurement = found[0].measurement
+    if measurement is not None and not hasattr(measurement, "outcome_signal"):
         raise SystemExit("[reviewer-adapter] nthlayer-common is too old to read outcome_signal; "
                          "install nthlayer-common>=6.2.1,<7 (opensrm-ecna)")
-    signal = found[0].measurement.outcome_signal if found[0].measurement else None
+    signal = measurement.outcome_signal if measurement is not None else None
     try:
         return parse_duration(signal.window if signal else None)
     except ValueError as exc:

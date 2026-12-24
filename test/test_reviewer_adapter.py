@@ -820,7 +820,7 @@ def test_the_window_is_the_manifest_s_outcome_signal_window(tmp_path):
     assert A.outcome_window(path) == datetime.timedelta(days=3)
 
 
-def test_a_manifest_the_parser_refuses_is_refused_naming_the_parser(tmp_path, monkeypatch):
+def test_a_manifest_the_parser_refuses_is_refused(tmp_path):
     # The window is well formed; only the parser can refuse this manifest
     # (opensrm-j9wk: the adapter accepts exactly what NthLayer loads).
     path = _manifest(tmp_path, [_outcomes_item(window="3d")])
