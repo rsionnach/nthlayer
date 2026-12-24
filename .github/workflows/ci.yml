@@ -229,6 +229,14 @@ jobs:
       - name: three-tier-refs tests (Python 3.9)
         run: uv run --no-project --python 3.9 --with pytest pytest -q test/test_three_tier_refs.py
 
+      # canary_watch's tests (opensrm-nzs2.10): the consumer canary and
+      # floor-script watcher behind canary-watch.yml, with gh stubbed
+      # (in-process and as a script on PATH); no network.
+      - name: canary-watch tests
+        run: uv run --no-project --with pytest --with pyyaml pytest -q test/test_canary_watch.py
+      - name: canary-watch tests (Python 3.9)
+        run: uv run --no-project --python 3.9 --with pytest --with pyyaml pytest -q test/test_canary_watch.py
+
       # The meta-package's next release tag, as release-please builds and reads
       # it (opensrm-j6ou): meta-v<version>, not meta-vv<version>, matched by
       # release.yml.

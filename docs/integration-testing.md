@@ -31,7 +31,9 @@ test. Decided 2026-12-23; every check keeps its ref.
 Not in the table: `error-budget-seam.yml` and `demo-specs.yml` test the
 published packages; `integration-three-tier.yml` runs a `main` leg and a
 `released` leg (`scripts/three_tier_refs.py`); `r5-record-curamoir.yml`
-pins cúramóir and runs its `main` only nightly.
+pins cúramóir and runs its `main` only nightly; `canary-watch.yml` reads
+the consumers' own canaries and floor scripts on `main` through the API,
+testing nothing itself (opensrm-nzs2.10).
 
 When one goes red because a sibling's `main` moved, the answer is a bead in
 that sibling's lane (or in the front door, if the harness is what drifted),
