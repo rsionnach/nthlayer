@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from eval.cases import DECOY_WINDOW_SECONDS, Case, case_from_mapping
@@ -132,7 +133,10 @@ def make_incident(n: int, seed: int, cluster: Cluster, shape: str, clarity: str)
         raise ValueError(f"shape {shape!r} cannot be {clarity!r}")
     rng = random.Random(f"incident:{seed}:{n}:{cluster.name}")
     builder = _Builder(cluster, rng)
-    getattr(builder, shape.replace("-", "_"))(clarity)
+    if shape in ABSENT_SHAPES:
+        _ABSENT_BUILDERS[shape](builder)
+    else:
+        _CAUSE_BUILDERS[shape](builder, clarity)
     case_id = f"night-{n:04d}"
     raw = builder.case(case_id, shape, clarity)
     return Incident(n=n, seed=seed, cluster=cluster.name, shape=shape, clarity=clarity,
@@ -178,7 +182,7 @@ class _Builder:
         self._breach(scored, self.anchor)
         self._cause(dependency, "config", clarity)
 
-    def out_of_reach(self, clarity: str) -> None:
+    def out_of_reach(self) -> None:
         if self.rng.random() < 0.5:
             # Two hops: a change on the leaf breaks the head, whose searched
             # services are itself and mid.
@@ -195,7 +199,7 @@ class _Builder:
             self._change(self.rng.choice(self._searched()), self._any_type(), at, cause=True)
         self._decoys(latest=self.anchor - EDGE_SECONDS)
 
-    def no_cause(self, clarity: str) -> None:
+    def no_cause(self) -> None:
         self._scored(self.rng.choice([s["name"] for s in self.cluster.services]))
         self._breach(self.scored, 0)
         self._decoys(latest=self.anchor - EDGE_SECONDS)
@@ -287,3 +291,24 @@ class _Builder:
                 "rationale": f"Night Shift generated: shape {shape}, clarity {clarity}.",
             },
         }
+
+
+# Shape -> how its incident is built, checked against SHAPES and
+# ABSENT_SHAPES at import. A shape with a cause in correlate's reach is built
+# clear or contested; an absent shape takes no clarity, since its cause is
+# either out of reach (out-of-reach) or missing (no-cause).
+_CAUSE_BUILDERS: dict[str, Callable[[_Builder, str], None]] = {
+    "own-deploy": _Builder.own_deploy,
+    "dependency-config": _Builder.dependency_config,
+    "dependency-flag": _Builder.dependency_flag,
+    "ai-quality": _Builder.ai_quality,
+    "cascade": _Builder.cascade,
+}
+_ABSENT_BUILDERS: dict[str, Callable[[_Builder], None]] = {
+    "out-of-reach": _Builder.out_of_reach,
+    "no-cause": _Builder.no_cause,
+}
+if _ABSENT_BUILDERS.keys() != ABSENT_SHAPES or _CAUSE_BUILDERS.keys() != SHAPES.keys() - ABSENT_SHAPES:
+    raise AssertionError(f"shape builders out of step with SHAPES and ABSENT_SHAPES: "
+                         f"{sorted((_CAUSE_BUILDERS.keys() | _ABSENT_BUILDERS.keys()) ^ SHAPES.keys())}, "
+                         f"absent {sorted(_ABSENT_BUILDERS)} vs {sorted(ABSENT_SHAPES)}")

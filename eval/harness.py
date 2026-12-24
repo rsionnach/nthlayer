@@ -256,7 +256,7 @@ def _catalogue(case: Case, specs: Path) -> ManifestCatalogue:
     """
     specs.mkdir(parents=True, exist_ok=True)
     for service in case.topology:
-        (specs / f"{service['name']}.yaml").write_text(yaml.safe_dump(_manifest(service), sort_keys=False))
+        (specs / f"{service['name']}.yaml").write_text(yaml.safe_dump(service_manifest(service), sort_keys=False))
     catalogue = ManifestCatalogue(specs)
     loaded = set(catalogue.load())
     missing = sorted({s["name"] for s in case.topology} - loaded)
@@ -265,7 +265,7 @@ def _catalogue(case: Case, specs: Path) -> ManifestCatalogue:
     return catalogue
 
 
-def _manifest(service: dict) -> dict:
+def service_manifest(service: dict) -> dict:
     """A v2 ServiceManifest, dependencies named as the spec does
     (``component:default/<name>``; opensrm/spec/v2/examples/services/worker.yaml)."""
     spec: dict[str, Any] = {

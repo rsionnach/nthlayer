@@ -126,6 +126,17 @@ def test_fleet_manifests_load_in_core_with_indicator_queries(tmp_path):
         assert slos[0].indicator_query, name
 
 
+def test_fleet_manifests_extend_the_eval_s_public_builder():
+    from eval.harness import service_manifest
+
+    for cluster in FLEET:
+        for service in cluster.services:
+            base, doc = service_manifest(service), manifest(service)
+            assert {k: doc[k] for k in ("apiVersion", "kind")} == {k: base[k] for k in ("apiVersion", "kind")}
+            assert {k: v for k, v in doc["spec"].items() if k != "slo"} == base["spec"], service["name"]
+            assert {k: v for k, v in doc["metadata"].items() if k != "annotations"} == base["metadata"]
+
+
 def test_pointers_are_built_from_the_name_alone():
     for cluster in FLEET:
         for service in cluster.services:
