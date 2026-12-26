@@ -18,8 +18,28 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 5.x, workers 7.x, bench 1.x, generate 7.x). A new
+current major version (core 5.x, workers 8.x, bench 1.x, generate 7.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 6.0.0: workers 8 removes `nthlayer-respond serve`
+
+`pip install nthlayer` now installs nthlayer-workers 8.x. It removes a command
+and changes which approvals count:
+
+- **workers 8:** `nthlayer-respond serve`, an approval server on
+  `0.0.0.0:8090` with no authentication, is removed. Approve or reject in the
+  Bench instead ([upgrading to 8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md)).
+- With `RESPOND_APPROVED_ACTIONS` on (default off), an approval counts only
+  when core stamped it with the principal that made it (`recorded_by`). Run
+  core with a tokens file and give the people who approve an `operator`
+  token: `NTHLAYER_CORE_TOKEN=<token> nthlayer-bench`. Without a tokens file,
+  anyone who can reach core can approve.
+- An approval stored before core stamped records no longer counts: approve it
+  again in the Bench.
+- Not ready? Pin `nthlayer<6`, which keeps workers 7.x.
+
+Details: the release notes for
+[nthlayer-workers 8.0.0](https://github.com/rsionnach/nthlayer-workers/releases/tag/v8.0.0).
 
 ## ⚠️ Upgrading to 5.0.0: workers 7 escalates an approved action it cannot verify
 
