@@ -63,7 +63,7 @@ An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `
 
 ### Who can approve
 
-Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting, so approve it again in bench.
+Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting. Bench cannot approve the same proposal twice, so reject it there and handle that incident by hand.
 
 This holds only when core runs with a tokens file (`NTHLAYER_CORE_TOKENS_FILE`; see [core's authentication reference](https://github.com/rsionnach/nthlayer-core/blob/main/docs/deploying.md#authentication)). Without one, every caller is `anonymous` with every role, so anyone who can reach core can approve. Give workers a `writer` token, never `operator`, so it cannot approve its own proposal.
 
