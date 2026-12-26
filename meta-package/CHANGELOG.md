@@ -1,5 +1,16 @@
 # Changelog
 
+## [6.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v5.0.0...meta-v6.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer installs nthlayer-workers 8.x, which removes the nthlayer-respond serve approval server and counts an approval only when core stamped who made it. Pin nthlayer<6 to keep workers 7.x.
+
+### Features
+
+* meta-package installs nthlayer-workers 8.x (opensrm-qi59) ([982cbaa](https://github.com/rsionnach/nthlayer/commit/982cbaa695e7753ae8ca13ba4dc69d2227d0991a))
+
 ## [5.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v4.0.0...meta-v5.0.0) (2026-12-24)
 
 
