@@ -90,6 +90,20 @@ def _counter_value(counter, **labels) -> float:
     return counter.labels(**labels)._value.get()
 
 
+async def _read_from_core(verdict_id: str) -> dict:
+    """The verdict as ``GET /verdicts/{id}`` serves it.
+
+    Not ``store.get``: core records an override as a child verdict and derives
+    the outcome in effect on read, so the stored row stays ``pending``
+    (opensrm-ynu3)."""
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=server.app), base_url="http://core-stub",
+    ) as client:
+        resp = await client.get(f"/verdicts/{verdict_id}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
 def _wire_asgi_transport(sidecar_app, core_url: str) -> None:
     """Replace the sidecar's CoreAPIClient transport with an in-process ASGI link.
 
@@ -108,7 +122,7 @@ def _wire_asgi_transport(sidecar_app, core_url: str) -> None:
 
 @pytest.mark.asyncio
 async def test_sidecar_override_binds_to_core_verdict(tmp_path):
-    """End-to-end: sidecar override → core POST → verdict mutated → counter incremented."""
+    """End-to-end: sidecar override → core POST → verdict reads overridden → counter incremented."""
     # 1. Real core with a pending verdict.
     store = Store(str(tmp_path / "core.db"))
     store.put(_make_verdict("dec-smoke-1"))
@@ -145,15 +159,13 @@ async def test_sidecar_override_binds_to_core_verdict(tmp_path):
     assert data["bindings"]["dec-smoke-1"]["core"] == "ok", data["bindings"]
     assert data["bindings"]["dec-smoke-1"]["otel"] == "ok", data["bindings"]
 
-    # (b) Core's verdict is mutated in real SQLite.
+    # (b) Core serves the verdict as overridden.
     # Spec § 7: sidecar applies privacy ONCE; core stores the hashed reviewer.
     # The default OverridePrivacyConfig hashes the reviewer before sending to core.
     from nthlayer_common.overrides import hash_reviewer
-    v = store.get("dec-smoke-1")
-    assert v is not None
-    assert v.outcome.status == "overridden"
-    assert v.outcome.override is not None
-    assert v.outcome.override.by == hash_reviewer("operator-hash")
+    outcome = (await _read_from_core("dec-smoke-1"))["outcome"]
+    assert outcome["status"] == "overridden"
+    assert outcome["override"]["by"] == hash_reviewer("operator-hash")
 
     # (a) Counter incremented by exactly 1.
     after = _counter_value(binding_total, result="success", reason="ok")
@@ -206,7 +218,7 @@ async def test_plaintext_reviewer_is_hashed_at_sidecar_boundary(tmp_path):
 
     Regression test for the privacy leak fixed in the cross-cutting review.
     Posts a clearly-plaintext reviewer through the full sidecar → core path and
-    asserts the stored override.by is hash_reviewer(plaintext), not the plaintext
+    asserts the override.by core serves is hash_reviewer(plaintext), not the plaintext
     itself. This test FAILS on the pre-fix code (where bind_to_core received the
     un-masked original event) and PASSES after the fix.
     """
@@ -241,14 +253,18 @@ async def test_plaintext_reviewer_is_hashed_at_sidecar_boundary(tmp_path):
     assert data["accepted"] == ["dec-privacy-1"]
     assert data["bindings"]["dec-privacy-1"]["core"] == "ok", data["bindings"]
 
-    # 4. Core must have stored the SHA-256 hash, not the plaintext.
-    v = store.get("dec-privacy-1")
+    # 4. Core must serve the SHA-256 hash, not the plaintext.
+    by = (await _read_from_core("dec-privacy-1"))["outcome"]["override"]["by"]
     expected_hash = hash_reviewer("alice@example.com")
-    assert v.outcome.override.by == expected_hash, (
-        f"Privacy leak: core stored {v.outcome.override.by!r}, "
-        f"expected hash {expected_hash!r}"
+    assert by == expected_hash, (
+        f"Privacy leak: core stored {by!r}, expected hash {expected_hash!r}"
     )
-    # Belt-and-suspenders: the plaintext string must not appear in stored data.
-    assert "alice@example.com" not in v.outcome.override.by
+    # Belt-and-suspenders: the plaintext string is nowhere in core's database,
+    # the override child and the write-ahead log included. Finding the hash there
+    # first shows the search reads the files that hold the override.
+    files = sorted(tmp_path.glob("core.db*"))
+    assert files, "no core database to search"
+    assert any(expected_hash.encode() in f.read_bytes() for f in files)
+    assert not any(b"alice@example.com" in f.read_bytes() for f in files)
 
     server.set_store(None)
