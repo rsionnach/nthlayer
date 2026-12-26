@@ -69,7 +69,8 @@ def _core_logs_to_stderr():
 
     Core runs in this process, and structlog prints to stdout by default. In
     the real run core is another process, so nothing it logs can reach a
-    command's KEY=value output (opensrm-hgve)."""
+    command's KEY=value output (opensrm-hgve). test_three_tier_content.py has the
+    same fixture."""
     structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=sys.stderr))
     yield
     structlog.reset_defaults()

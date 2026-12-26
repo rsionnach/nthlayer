@@ -28,20 +28,28 @@ and changes which approvals count:
 
 - **workers 8:** `python -m nthlayer_workers.respond serve` (it called itself
   `nthlayer-respond serve`), an approval server on `0.0.0.0:8090` with no
-  authentication, is removed. Approve or reject in the Bench instead
-  ([upgrading to 8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md)).
-- With `RESPOND_APPROVED_ACTIONS` on (default off), an approval counts only
-  when core stamped it with the principal that made it (`recorded_by`). Run
-  core with a tokens file and give the people who approve an `operator`
-  token: `NTHLAYER_CORE_TOKEN=<token> nthlayer-bench`. Give the workers a
-  `writer` token the same way, never `operator`; without one they refuse to
-  start. Without a tokens file, anyone who can reach core can approve.
+  authentication, is removed. If you ran it, decide its incidents with
+  `python -m nthlayer_workers.respond approve <incident>` or
+  `reject <incident> --reason <why>`. The Bench shows only the incidents
+  `nthlayer-workers serve` opened in core.
+- With `RESPOND_APPROVED_ACTIONS` on (default off), `nthlayer-workers serve`
+  counts an approval only when core stamped it with the principal that made it
+  (`recorded_by`):
+  - Core with a tokens file (`NTHLAYER_CORE_TOKENS_FILE`,
+    [format](https://github.com/rsionnach/nthlayer-core/blob/main/docs/deploying.md#authentication))
+    takes approvals only from an `operator` token. Give one to each person who
+    approves: `NTHLAYER_CORE_TOKEN=<token> nthlayer-bench`. Set the same
+    variable for the workers, which refuse to start without it, to a `writer`
+    token, never `operator`.
+  - Core without one lets anyone who can reach it approve.
 - An approval stored before core stamped records no longer counts, and the
-  Bench cannot approve the same proposal twice. Reject the proposal in the
-  Bench (`x`) and handle that incident by hand.
+  Bench cannot approve the same proposal twice, whatever the workers guide
+  says. Reject the proposal in the Bench (`x`) and handle that incident by hand.
 - Not ready? Pin `nthlayer<6`, which keeps workers 7.x.
 
-Details: the release notes for
+Details: the workers guide,
+[upgrading to 8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md),
+and the release notes for
 [nthlayer-workers 8.0.0](https://github.com/rsionnach/nthlayer-workers/releases/tag/v8.0.0).
 
 ## ⚠️ Upgrading to 5.0.0: workers 7 escalates an approved action it cannot verify

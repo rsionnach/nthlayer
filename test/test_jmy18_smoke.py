@@ -253,14 +253,15 @@ async def test_plaintext_reviewer_is_hashed_at_sidecar_boundary(tmp_path):
     assert data["accepted"] == ["dec-privacy-1"]
     assert data["bindings"]["dec-privacy-1"]["core"] == "ok", data["bindings"]
 
-    # 4. Core must have stored the SHA-256 hash, not the plaintext.
+    # 4. Core must serve the SHA-256 hash, not the plaintext.
     by = (await _read_from_core("dec-privacy-1"))["outcome"]["override"]["by"]
     expected_hash = hash_reviewer("alice@example.com")
     assert by == expected_hash, (
         f"Privacy leak: core stored {by!r}, expected hash {expected_hash!r}"
     )
     # Belt-and-suspenders: the plaintext string is nowhere in core's database,
-    # the override child and the write-ahead log included.
+    # the override child and the write-ahead log included. Finding the hash there
+    # first shows the search reads the files that hold the override.
     files = sorted(tmp_path.glob("core.db*"))
     assert files, "no core database to search"
     assert any(expected_hash.encode() in f.read_bytes() for f in files)
