@@ -158,7 +158,19 @@ TOAST [information] : Proposal approved. Nothing runs from the Bench. Respond ru
 "metadata": {..., "custom": {"reviewer": "2bd806c9...", "proposed_action": "scale_up", "target": "checkout-api", "case_id": "case-2"}},
 ```
 
-What happens next is respond's: it runs the action only when `RESPOND_APPROVED_ACTIONS` is on (off by default), then resolves the case. A reject that lands before the run starts still wins. See [Workers](workers.md). Because the id is fixed per proposal, a second approval (a retry, or another operator) gets 409 from core and writes nothing.
+Core stores an approval only from a principal with the `operator` role, and stamps it with that principal as `recorded_by`. That stamp, not the name in `--operator`, is who respond records as the approver. So when core runs with a tokens file, start bench with an operator token:
+
+```bash
+NTHLAYER_CORE_TOKEN=<operator token> nthlayer-bench --core-url http://localhost:8000 --operator alice
+```
+
+With a `writer` token instead, core refuses the approval and nothing is written (with no token, the reason is `unauthorized: token_sent=False`):
+
+```
+TOAST [error] : Core refused the approval. Nothing was written; the proposal still waits and can be rejected. Core said: forbidden: required_roles=['operator']
+```
+
+What happens next is respond's. It runs the action only when `RESPOND_APPROVED_ACTIONS` is on (off by default, and not for production yet). It resolves the case only when the action ran and its verify check passed; otherwise it escalates, and the case stays in the queue for you with the reason in respond's newest verdict. A reject that lands before the run starts still wins. See [What counts as success](workers.md#what-counts-as-success). Because the id is fixed per proposal, a second approval (a retry, or another operator) gets 409 from core and writes nothing.
 
 ## Talking to core
 
@@ -185,7 +197,8 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 - **The note queue is in memory**: notes still queued when you quit are lost (opensrm-09d3). It drains one note at a time (opensrm-055e).
 - **The case queue is rebuilt on every refresh**, so the cursor resets every 5 seconds: move to a case and press `enter` within one refresh (opensrm-8545).
 - **The connection indicator is not visible** (opensrm-8545). Bench polls `GET /health` with backoff (5 s, doubling to 60 s), but the indicator sits on the app's base screen, under the case queue. You see core trouble through each panel's inline error.
-- **Approve runs nothing** unless respond's `RESPOND_APPROVED_ACTIONS` is on.
+- **Approve runs nothing** unless respond's `RESPOND_APPROVED_ACTIONS` is on, and every packaged action is still a stub, so with it on an approval escalates. See [Workers](workers.md#respond-proposes-you-approve).
+- **Bench does not show who core says you are.** The header shows the `--operator` name, not the token's principal (opensrm-hz6y).
 
 ## Sources
 
@@ -198,6 +211,7 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 - nthlayer-bench tests: `tests/test_screens_case_bench.py`, `tests/test_screens_case_detail.py`, `tests/test_screens_reject_proposal.py`, `tests/test_screens_approve_proposal.py`, `tests/test_sre_remediation_reject.py`, `tests/test_sre_remediation_approve.py`, `tests/test_sre_operator_identity.py`, `tests/test_app.py`, `tests/test_cli.py`
 - nthlayer-common: `src/nthlayer_common/api_client.py:192` (`submit_verdict`), `:245-272` (`apply_override`), `:373` (`resolve_case`)
 - nthlayer-core: `src/nthlayer_core/server.py:481-515` (override child), `:559-646` (`POST /verdicts/{id}/override`)
-- nthlayer-workers: `src/nthlayer_workers/respond/approval.py:93` (`read_decision`), `src/nthlayer_workers/respond/worker.py:117` (`RESPOND_APPROVED_ACTIONS`)
+- nthlayer-workers: `src/nthlayer_workers/respond/approval.py` (`read_decision`), `src/nthlayer_workers/respond/worker.py:144` (`RESPOND_APPROVED_ACTIONS`), `:970-1074` (`_run_approved`)
 - Real output: published nthlayer-bench 1.12.1 and nthlayer-core 4.6.1, run 2026-12-20
-- Beads: opensrm-o6c5, opensrm-09d3, opensrm-055e
+- Refused approval: published nthlayer-bench 1.12.1 (its `approve` call, with a `writer` token) against published nthlayer-core 5.6.5 with a tokens file, run 2026-12-26
+- Beads: opensrm-o6c5, opensrm-09d3, opensrm-055e, opensrm-hz6y
