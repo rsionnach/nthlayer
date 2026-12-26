@@ -33,10 +33,12 @@ and changes which approvals count:
 - With `RESPOND_APPROVED_ACTIONS` on (default off), an approval counts only
   when core stamped it with the principal that made it (`recorded_by`). Run
   core with a tokens file and give the people who approve an `operator`
-  token: `NTHLAYER_CORE_TOKEN=<token> nthlayer-bench`. Without a tokens file,
-  anyone who can reach core can approve.
-- An approval stored before core stamped records no longer counts: approve it
-  again in the Bench.
+  token: `NTHLAYER_CORE_TOKEN=<token> nthlayer-bench`. Give the workers a
+  `writer` token the same way, never `operator`; without one they refuse to
+  start. Without a tokens file, anyone who can reach core can approve.
+- An approval stored before core stamped records no longer counts, and the
+  Bench cannot approve the same proposal twice. Reject the proposal in the
+  Bench (`x`) and handle that incident by hand.
 - Not ready? Pin `nthlayer<6`, which keeps workers 7.x.
 
 Details: the release notes for
