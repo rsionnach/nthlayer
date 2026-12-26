@@ -82,14 +82,13 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
         ("display", "a message for an SLO _is_objective already turned away"),
     ("nthlayer-generate", "nthlayer_generate/core/slo_kind.py", "slo_kind"):
         ("classifier", "generate's kind function; every call to it is scanned"),
+    ("nthlayer-generate", "nthlayer_generate/core/slo_queries.py", "budget_skip_reason"):
+        ("never_judgment", "compares slo_kind to latency only"),
     ("nthlayer-generate", "nthlayer_generate/generators/sloth.py",
      "_convert_slo_definition_to_sloth"):
         ("caller_guarded", "called only for SLOs sloth_skip_reason passed"),
     ("nthlayer-generate", "nthlayer_generate/generators/sloth.py", "_canned_events"):
         ("caller_guarded", "called only for SLOs sloth_skip_reason passed"),
-    ("nthlayer-generate", "nthlayer_generate/recording_rules/manifest_builder.py",
-     "budget_skip_reason"):
-        ("never_judgment", "compares slo_kind to latency only"),
     ("nthlayer-generate", "nthlayer_generate/recording_rules/manifest_builder.py",
      "ManifestRecordingRuleBuilder._build_standard_slo_rules"):
         ("caller_guarded", "called per SLO of get_standard_slos()"),
