@@ -37,7 +37,8 @@ normally a 409. What a 409 means has to be decided per record.
    again next cycle. It does not continue on the unstored answer.
 4. **A remediation adopted this way always waits for a person,** including an
    action that needs no approval. The worker that stored it may have run it
-   already, and nothing records which.
+   already, and nothing records which. One that proposes no action has nothing
+   to approve and does not wait.
 5. **Incident ids lose their timestamp** (`INC-<SERVICE>-<16 hex>`). The
    snapshot and fallback paths know different times for one breach, and must
    reach one id. The case carries `created_at`.
