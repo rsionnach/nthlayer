@@ -18,7 +18,7 @@ normally a 409. What a 409 means has to be decided per record.
 | Record | Id derived from | On a 409 |
 |---|---|---|
 | Incident, and so its case | service and the trigger: the first breach id, else the snapshot id | Already open: carry on with it (as the case path does today) |
-| Correlation snapshot | service, environment and the first breach id, else the earliest event id | Already stored: drop it (as today) |
+| Correlation snapshot | service, environment and the first quality breach, else the first infrastructure breach, else the earliest event | Already stored: drop it (as today) |
 | respond's agent verdicts | incident id, role, pipeline step, and the judgment's action | **Read the stored verdict and adopt it** (below) |
 | respond's approval-result verdicts | approval id, else the remediation verdict id, and the result | Already recorded: carry on |
 
@@ -45,6 +45,13 @@ normally a 409. What a 409 means has to be decided per record.
 The step stands in for the chain position because investigation and
 communication run at once, so their order in the chain varies. The action is
 an input because a degraded verdict can follow the same step's normal one.
+
+A window read again after a takeover may hold newer events. If its first
+breach is new, the snapshot has a new id and core takes it. If not, it is
+dropped with any later breach in it: respond's fallback opens an incident for
+a quality breach, and observe reports an ongoing infrastructure breach every
+cycle, so a later window has it. An infrastructure breach that starts and ends
+inside such a window is lost.
 
 ## Not covered
 
