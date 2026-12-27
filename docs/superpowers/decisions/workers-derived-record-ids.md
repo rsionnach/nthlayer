@@ -19,12 +19,14 @@ normally a 409. What a 409 means has to be decided per record.
 |---|---|---|
 | Incident, and so its case | service and the trigger: the first breach id, else the snapshot id | Already open: carry on with it (as the case path does today) |
 | Correlation snapshot | service, environment and the first breach id, else the earliest event id | Already stored: drop it (as today) |
-| respond's agent verdicts | incident id, role, and the verdict's place in the chain | **Read the stored verdict and adopt it** (below) |
+| respond's agent verdicts | incident id, role, pipeline step, and the judgment's action | **Read the stored verdict and adopt it** (below) |
 | respond's approval-result verdicts | approval id, else the remediation verdict id, and the result | Already recorded: carry on |
 
 1. **The stored verdict wins.** When an agent's verdict id is taken, respond
    reads that verdict, puts its id in the chain, and continues from its
-   judgment, not from the answer it just got.
+   judgment, not from the answer it just got. The verdict carries the agent's
+   whole result in `metadata.custom.result` for this. One without a readable
+   result becomes a degraded verdict, so a person takes over.
 2. **What runs is what was approved.** respond runs the action it holds in
    memory (`_run_approved`), while the operator approves the stored
    remediation verdict. With derived ids those can differ after a takeover.
@@ -33,9 +35,16 @@ normally a 409. What a 409 means has to be decided per record.
    are missing or differ from what it holds.
 3. **If the stored verdict cannot be read,** the incident waits and tries
    again next cycle. It does not continue on the unstored answer.
-4. **Incident ids lose their timestamp** (`INC-<SERVICE>-<12 hex>`). The
+4. **A remediation adopted this way always waits for a person,** including an
+   action that needs no approval. The worker that stored it may have run it
+   already, and nothing records which.
+5. **Incident ids lose their timestamp** (`INC-<SERVICE>-<16 hex>`). The
    snapshot and fallback paths know different times for one breach, and must
    reach one id. The case carries `created_at`.
+
+The step stands in for the chain position because investigation and
+communication run at once, so their order in the chain varies. The action is
+an input because a degraded verdict can follow the same step's normal one.
 
 ## Not covered
 
