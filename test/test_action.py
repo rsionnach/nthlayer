@@ -53,7 +53,7 @@ if not os.path.exists(base + ".code"):
     sys.exit(99)
 code = int(open(base + ".code").read())
 if key == "apply" and code == 0:
-    # A stand-in for the files a successful apply writes (5.0.14 writes none
+    # A stand-in for the files a successful apply writes (7.2.3 writes none
     # when it fails), named per call so a test can tell runs apart.
     outdir = args[args.index("--output-dir") + 1]
     os.makedirs(outdir, exist_ok=True)
@@ -348,7 +348,7 @@ def test_unsupported_command_fails(tmp_path, command):
 @pytest.mark.parametrize("command", ["plan", "validate", "apply"])
 @pytest.mark.parametrize("service", ["missing.yaml", ""])
 def test_missing_manifest_fails_even_with_fail_on_none(tmp_path, command, service):
-    # generate 5.0.14 would report a missing manifest as an ordinary failed
+    # generate 7.2.3 would report a missing manifest as an ordinary failed
     # check (exit 1); the action refuses before calling it, so nothing is
     # replayed. The "fail" fixtures are there only for a regression that calls.
     out, _, _ = run_action(

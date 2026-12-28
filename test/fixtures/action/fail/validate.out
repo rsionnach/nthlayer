@@ -6,5 +6,6 @@
 ✗ Invalid service definition
 
 Errors:
-  • spec.owner is required in v2 manifests
+  • Schema: spec: 'owner' is a required property
+  • Schema: spec: 'service' is a required property
 

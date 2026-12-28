@@ -3,7 +3,7 @@
 # fake `nthlayer` [opensrm-crpf]. The fixtures must come from the release
 # action.yml pins, never be written by hand: re-run this when the pin moves.
 #
-#   bash test/fixtures/action/record.sh 5.0.14
+#   bash test/fixtures/action/record.sh 7.2.3
 #
 # Each scenario directory holds, per invocation key, <key>.out (stdout),
 # <key>.err (stderr) and <key>.code (exit code). Keys: plan-json, plan-sarif,
