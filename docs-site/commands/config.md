@@ -92,7 +92,16 @@ nthlayer config set grafana.profiles.prod.api_key grafana/prod_api_key
 
 `config show` prints `****` for a configured secret; `--reveal-secrets` resolves it and prints its first 8 and last 4 characters.
 
-`config set --secret` only prompts for the value instead of taking it on the command line. Whatever you type is still written into `config.yaml` as the secret's name, so do not use it to enter the secret itself (opensrm-pjs8).
+`config set --secret` does both in one step: it stores the value in the secrets backend and points the key at it. Leave the value off and it prompts, which keeps it out of your shell history:
+
+```bash
+nthlayer config set --secret grafana.profiles.prod.api_key
+```
+
+```
+Secret stored: grafana/prod/api_key
+Updated grafana.profiles.prod.api_key
+```
 
 ## Exit codes
 
@@ -104,13 +113,12 @@ nthlayer config set grafana.profiles.prod.api_key grafana/prod_api_key
 ## Limits
 
 - `apply` and the generators ignore this file (above).
-- The `config set` help text suggests `grafana.url`, which is not a settable key; use `grafana.profiles.<name>.url`.
 - There is no `NTHLAYER_PROFILE` variable or `--profile` flag.
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `--help` for `config`, `config show`, `config set`, `config init`, `secrets set`; `config show`, `config set grafana.url ...` (refused, key list), `config set grafana.profiles.prod.url ...`, `config set grafana.default prod`, `config set grafana.profiles.prod.api_key grafana/prod_api_key`, run with an empty `HOME`; the resulting `config.yaml` inspected
-- nthlayer-generate: `src/nthlayer_generate/demo.py:743-756` (parsers; `grafana.url` in help), `:1119-1134` (dispatch)
-- nthlayer-generate: `src/nthlayer_generate/config/cli.py:45-113` (show, secret redaction), `:165-215` (settable keys; secret keys write `*_secret`), `:263-320` (set: errors return 1, `--secret` prompts, strict load, save), `:323-470` (init wizard)
-- nthlayer-generate: `src/nthlayer_generate/config/loader.py:149-180` (search order), `:246-248`, `:340-342`, `:440-480` (load and save use the found path, else home)
-- nthlayer-generate: `load_config` is called only from `cli/setup.py` and `config/`; `orchestration/handlers.py:360-361` (`apply --push-grafana` reads env vars); `grep -rn NTHLAYER_PROFILE src/` finds nothing
+- nthlayer-generate 7.2.3, run 2026-12-28: `--help` for `config`, `config show`, `config set`, `config init`, `secrets set`; `config show`, `config set grafana.url ...` (refused, key list), `config set grafana.profiles.prod.url ...`, `config set grafana.default prod`, `config set grafana.profiles.prod.api_key grafana/prod_api_key`, `config set --secret grafana.profiles.prod.api_key <value>`, run with an empty `HOME`; the resulting `config.yaml` inspected
+- nthlayer-generate: `src/nthlayer_generate/demo.py:777-796` (parsers), `:1170-1185` (dispatch)
+- nthlayer-generate: `src/nthlayer_generate/config/cli.py:46-114` (show, secret redaction), `:166-236` (settable keys; secret keys write `*_secret`), `:284-376` (set: errors return 1, `--secret` stores the value, strict load, save), `:379-533` (init wizard)
+- nthlayer-generate: `src/nthlayer_generate/config/loader.py:149-180` (search order), `:246-248`, `:340-342`, `:438-478` (load and save use the found path, else home)
+- nthlayer-generate: `load_config` is called only from `cli/setup.py` and `config/`; `orchestration/handlers.py:384-386` (`apply --push-grafana` reads env vars); `grep -rn NTHLAYER_PROFILE src/` finds nothing

@@ -116,8 +116,8 @@ Once Prometheus evaluates the recording rules, `nthlayer-workers serve` (nthlaye
 
 ## Sources
 
-- Excerpts: `recording-rules.yaml`, `sloth/checkout-api.yaml`, `alerts.yaml` from `nthlayer apply docs-site/examples/checkout-api.yaml`, published nthlayer-generate 5.0.14
+- Excerpts: `recording-rules.yaml`, `sloth/checkout-api.yaml`, `alerts.yaml` from `nthlayer apply docs-site/examples/checkout-api.yaml`, published nthlayer-generate 7.2.3, run 2026-12-28
 - nthlayer-common: `src/nthlayer_common/manifest/slo_series.py:1-17` (the budget is the shared series; which SLO kinds get one), `:65-71` (`ERROR_BUDGET_REMAINING`, labels, sign)
-- nthlayer-generate: `src/nthlayer_generate/recording_rules/manifest_builder.py:1237-1270` (budget rule from `ERROR_BUDGET_REMAINING`), `src/nthlayer_generate/generators/sloth.py:692-752` (Sloth alerting block), `src/nthlayer_generate/generators/slo_not_evaluable_alerts.py:1-30` (`SLONotEvaluable`)
+- nthlayer-generate: `src/nthlayer_generate/recording_rules/manifest_builder.py:1180-1213` (budget rule from `ERROR_BUDGET_REMAINING`), `src/nthlayer_generate/generators/sloth.py:693-753` (Sloth alerting block), `src/nthlayer_generate/generators/slo_not_evaluable_alerts.py:1-30` (`SLONotEvaluable`)
 - nthlayer-workers: `src/nthlayer_workers/measure/adapters/prometheus.py:249` (measure), `src/nthlayer_workers/correlate/prometheus.py:70` (correlate, `bottomk(1, ...)`), `src/nthlayer_workers/observe/drift/analyzer.py:165,201` (drift)
 - opensrm: `spec/v2/AUTHORING.md` §4.3 (lines 289-355)

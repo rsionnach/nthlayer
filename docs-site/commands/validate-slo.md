@@ -1,13 +1,14 @@
 # nthlayer validate-slo
 
-`nthlayer validate-slo` (from nthlayer-generate) reads a manifest, takes the PromQL of each SLO, extracts the metric names, and asks Prometheus whether each metric returns any series. It catches an SLO built on a metric your service does not export, before the alerts built on it sit silent.
+`nthlayer validate-slo` (from nthlayer-generate) reads a manifest, takes the PromQL behind each SLO, extracts the metric names, and asks Prometheus whether each metric returns any series. It catches an SLO built on a metric your service does not export, before the alerts built on it sit silent.
 
-Read the [limits](#limits) first: without a reachable Prometheus it reports every metric as found.
+It needs a Prometheus to ask: without a URL, or when Prometheus cannot be queried, it exits 2 rather than pass.
 
 ## Usage
 
 ```
-usage: nthlayer validate-slo [-h] [--env ENVIRONMENT] [--format {table,json}]
+usage: nthlayer validate-slo [-h] [--ref-root DIR] [--env ENVIRONMENT]
+                             [--format {table,json}]
                              [--prometheus-url PROMETHEUS_URL] [--demo]
                              service_file
 
@@ -16,6 +17,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --env, --environment ENVIRONMENT
                         Environment name (dev, staging, prod)
   --format, -f {table,json}
@@ -25,7 +28,7 @@ options:
   --demo                Show demo output with sample data
 ```
 
-The query it checks is the SLO's indicator query or, for an OpenSLO `ratioMetric`, good (or total minus bad) over total. For each metric it sends `GET <url>/api/v1/query?query=<metric>` with no authentication. `--env` has no effect on an srm/v2 manifest. `--demo` ignores the file and prints sample results for a made-up `payment-api`.
+The query it checks is the SLO's own: its indicator query or, for an OpenSLO `ratioMetric`, good (or total minus bad) over total. For an SLO that declares none, it checks the series generate's recording rules use for that SLO instead, selected on `service="<name>"`. The JSON's `source` says which: `own` or `canned`. For each metric it sends `GET <url>/api/v1/query?query=<metric>` with no authentication. `--env` has no effect on an srm/v2 manifest. `--demo` ignores the file and prints sample results for a made-up `payment-api`.
 
 ## Example
 
@@ -41,60 +44,54 @@ nthlayer validate-slo examples/checkout-api.yaml --prometheus-url http://127.0.0
   "results": [
     {
       "slo_name": "checkout-api-checkout-availability",
-      "query": "",
-      "metrics": [],
+      "query": "sum(increase(http_requests_total{service=\"checkout-api\"}[30d]))\n...",
+      "metrics": [
+        "http_requests_total"
+      ],
       "found_metrics": [],
       "missing_metrics": [],
-      "all_found": true,
-      "error": "No metrics found in query"
+      "all_found": false,
+      "error": "Could not query Prometheus at http://127.0.0.1:9",
+      "source": "canned"
     },
     {
       "slo_name": "checkout-api-checkout-latency-p99",
       "query": "(sum(rate(http_request_duration_seconds_bucket{service=\"checkout-api\",le=\"0.3\"}[5m]))) / (sum(rate(http_request_duration_seconds_count{service=\"checkout-api\"}[5m])))",
       "metrics": [
-        "http_request_duration_seconds_count",
-        "http_request_duration_seconds_bucket"
+        "http_request_duration_seconds_bucket",
+        "http_request_duration_seconds_count"
       ],
-      "found_metrics": [
-        "http_request_duration_seconds_count",
-        "http_request_duration_seconds_bucket"
-      ],
+      "found_metrics": [],
       "missing_metrics": [],
-      "all_found": true,
-      "error": null
+      "all_found": false,
+      "error": "Could not query Prometheus at http://127.0.0.1:9",
+      "source": "own"
     }
   ],
-  "all_valid": true
+  "all_valid": false
 }
 ```
 
-Nothing listens at that address, which is why both latency metrics show as found: see the limits. In CI, gate on `missing_metrics`, not on `all_valid`:
-
-```bash
-nthlayer validate-slo services/checkout-api.yaml --format json \
-  | jq -e '[.results[].missing_metrics[]] | length == 0'
-```
-
-The table format shows the same results, one row per SLO, ending `2/2 SLOs have valid metrics`.
+Nothing listens at that address, so nothing was checked and the exit code is `2`. In CI the exit code is enough. The table format shows the same results, one row per SLO, ending `0/2 SLOs have valid metrics` here.
 
 ## Exit codes
 
 | Code | When |
 |---|---|
-| 0 | Every SLO's metrics were found, or the manifest has no SLOs |
+| 0 | Every SLO that has a query was checked, and all its metrics were found |
 | 1 | At least one metric missing |
-| 2 | The manifest does not load (a missing URL is not an error) |
+| 2 | Not checked: no URL, Prometheus could not be queried, the manifest does not load or has no SLOs, or none of its SLOs has a query |
 
 ## Limits
 
-- **No Prometheus, no check.** With neither `--prometheus-url` nor `PROMETHEUS_URL`, every extracted metric is reported as found. If Prometheus cannot be reached or answers with an error, the metric is also counted as found. A green result therefore proves nothing unless Prometheus answered (opensrm-zpc2).
-- **SLOs without a query count as valid.** An SLO with no indicator query (inline OpenSLO without `ratioMetric`, and every judgment SLO in `examples/refund-approver.yaml`) shows `No metrics found in query` and still counts toward `all_valid`.
+- **Judgment SLOs are not checked.** Both of `examples/refund-approver.yaml`'s show `No query to check`, and do not affect the exit code.
+- A metric of an `own` query is looked up by name alone, so another service exporting the same metric counts as found. A `canned` one must carry this service's `service` label.
 - It reads `PROMETHEUS_URL`, not the `NTHLAYER_PROMETHEUS_URL` that `slo collect` and `apply` read, and sends no credentials.
 
 Checking that a running service meets its contracts is a runtime job for workers: see [nthlayer-workers](../runtime/workers.md).
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer validate-slo --help`; runs on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml` with no URL and with an unreachable `--prometheus-url`, table and JSON, and `--demo`
-- nthlayer-generate: `src/nthlayer_generate/cli/validate_slo.py:148-158` (JSON fields), `:245-278` (query per metric, no auth, any exception counts as found), `:281-300` (query from indicator or ratio), `:307-355` (no query: `all_found=True`; no URL: all found), `:383-438` (demo, load error returns 2, `PROMETHEUS_URL`, exit codes), `:492-519` (flags)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer validate-slo --help`; runs on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml` with no URL and with an unreachable `--prometheus-url`, table and JSON, and `--demo`
+- nthlayer-generate: `src/nthlayer_generate/cli/validate_slo.py:160-170` (JSON fields), `:261-296` (query per metric, no auth, any exception is "could not ask"), `:299-318` (query from indicator or ratio), `:325-396` (found, missing, not checked), `:426-503` (demo, load error returns 2, `PROMETHEUS_URL`, canned series, exit codes), `:557-585` (flags)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:139-145` (`environment` applies to the legacy format only)

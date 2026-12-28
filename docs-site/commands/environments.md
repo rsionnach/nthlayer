@@ -1,7 +1,7 @@
 # Environments
 
 !!! warning "Environment overlays do not apply to srm/v2 manifests"
-    In nthlayer-generate 5.0.14, `--env` overlays are applied only to the legacy flat format (top-level `service:` and `resources:`). For an srm/v2 manifest the environment name is recorded and nothing is merged, so `nthlayer apply --env prod` and `nthlayer apply` produce the same output. The three commands on this page still run against a v2 manifest, but they only list files and report the unchanged manifest.
+    `--env` overlays are applied only to the legacy flat format (top-level `service:` and `resources:`). For an srm/v2 manifest the environment name is recorded and nothing is merged, so `nthlayer apply --env prod` and `nthlayer apply` produce the same output. The three commands on this page still run against a v2 manifest, but they only list files and report the unchanged manifest.
 
 nthlayer-generate has three commands for environment overlay files: `list-environments`, `diff-envs` and `validate-env`. They look for overlays at `environments/<service>-<env>.yaml`, `environments/<env>.yaml` and `.nthlayer/environments/<service>-<env>.yaml` next to the manifest.
 
@@ -11,9 +11,10 @@ nthlayer-generate has three commands for environment overlay files: `list-enviro
 usage: nthlayer list-environments [-h] [--service SERVICE_FILE]
                                   [--directory DIRECTORY]
 
-usage: nthlayer diff-envs [-h] [--show-all] service_file env1 env2
+usage: nthlayer diff-envs [-h] [--ref-root DIR] [--show-all]
+                          service_file env1 env2
 
-usage: nthlayer validate-env [-h] [--service SERVICE_FILE]
+usage: nthlayer validate-env [-h] [--service SERVICE_FILE] [--ref-root DIR]
                              [--directory DIRECTORY] [--strict]
                              environment
 ```
@@ -56,10 +57,9 @@ All three return `0` on success and `1` on an error (manifest or overlay that do
 ## Limits
 
 - Overlays apply to the legacy format only, and the overlay merges only its `service:` and `resources:` keys.
-- All three print the `NthLayer: List Environments` banner twice (the examples above leave it out).
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `--help` for `list-environments`, `diff-envs`, `validate-env`; each run on a copy of `docs-site/examples/checkout-api.yaml` with an `environments/prod.yaml` overlay; `apply` with and without `--env prod`, outputs compared with `diff -r`
-- nthlayer-generate: `src/nthlayer_generate/demo.py:658-685` (parsers); `src/nthlayer_generate/cli/environments.py:30-155` (list), `:158-259` (diff); the banner is printed twice at `:40-42`, `:170-172`, `:279-281`, `:262-454` (validate-env)
+- nthlayer-generate 7.2.3, run 2026-12-28: `--help` for `list-environments`, `diff-envs`, `validate-env`; each run on a copy of `docs-site/examples/checkout-api.yaml` with an `environments/prod.yaml` overlay; `apply` with and without `--env prod`, outputs compared with `diff -r`
+- nthlayer-generate: `src/nthlayer_generate/demo.py:683-712` (parsers); `src/nthlayer_generate/cli/environments.py:31-154` (list), `:164-273` (diff), `:276-472` (validate-env)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:139-145` (overlay for the legacy format only; overlay paths), `:239-262` (v2 branch applies no overlay; legacy branch does); `src/nthlayer_common/manifest/parser/legacy.py:104-120`, `:175-184` (overlay merges `service` and `resources` only)

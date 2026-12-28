@@ -17,7 +17,7 @@ Read the results with two facts in mind:
 
 ```console
 $ nthlayer simulate --help
-usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR]
+usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--ref-root DIR]
                          [--runs NUM_RUNS] [--horizon HORIZON_DAYS]
                          [--seed SEED] [--what-if WHAT_IF]
                          [--format {table,json}] [--min-p-sla MIN_P_SLA]
@@ -32,6 +32,8 @@ options:
   --manifests-dir MANIFESTS_DIR
                         Directory containing additional manifest files for
                         dependencies
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --runs, -n NUM_RUNS   Number of Monte Carlo iterations (default: 10000)
   --horizon HORIZON_DAYS
                         Simulation horizon in days (default: 90)
@@ -57,14 +59,14 @@ $ nthlayer simulate checkout-api.yaml --seed 42
 │ 10,000 runs, 90-day horizon                                            │
 ╰────────────────────────────────────────────────────────────────────────╯
 
-  Target SLA:     100.0% availability
+  Target SLA:     99.95% availability
   P(meeting SLA): 59.5%
 
   Weakest link:   checkout-api (contributes 100% of downtime)
 
-  Error budget forecast:
-    Median exhaustion:      day 0 of 90
-    Worst case (p95):       day 1 of 90
+  Error budget left at day 90:
+    Median run:             25%
+    p75 / p95 of runs (higher is more left): 100% / 100%
 
                           Per-Service Results
 ┏━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━┓
@@ -76,10 +78,7 @@ $ echo $?
 1
 ```
 
-Two lines in the table output are wrong in 5.0.14:
-
-- **"Target SLA"** is rounded to one decimal place, so 99.95% prints as `100.0%`. The per-service table shows the real target (opensrm-pjs8).
-- **"Error budget forecast"** prints a fraction of budget remaining (between -1 and 1) as if it were a day number. "day 0" here means about 25% of the budget is left at the median. Use the JSON instead.
+"Error budget left" is the share of the target's budget unspent at the end of the horizon: half the runs end with 25% or less.
 
 The same run as JSON:
 
@@ -112,7 +111,7 @@ $ nthlayer simulate checkout-api.yaml --seed 42 --format json
 }
 ```
 
-`error_budget_forecast` holds the remaining-budget fraction at each percentile.
+`error_budget_forecast` holds the same figures as fractions: the budget left at each percentile of the runs. Below zero means overspent.
 
 ## What-if scenarios
 
@@ -146,18 +145,17 @@ With `--min-p-sla X`, a completed run exits 0 if P(meeting SLA) is at least X an
 
 ## Limits
 
-- **The target service is chosen for you.** The report is about the most downstream service among all loaded manifests, not necessarily the file you passed. With `--manifests-dir examples/`, `simulate checkout-api.yaml` reports on `refund-approver`, an unrelated service from the same directory. Point `--manifests-dir` at a directory holding only the service's dependencies.
+- **`--manifests-dir` loads every manifest in the directory**, not only the service's dependencies. The report is about the file you passed, but an unrelated service in the directory still appears in the table and can be named the weakest link: with `--manifests-dir examples/`, `simulate checkout-api.yaml` names `refund-approver`. Point it at a directory holding only the service's dependencies.
 - Every v2 dependency is simulated as non-critical, and only when its manifest is loaded.
 - Mean repair time is fixed at 1 hour; there is no flag for it.
-- The "Target SLA" and "Error budget forecast" lines of the table are wrong as described above.
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/simulate.py:23-134` (flow, `--demo`, what-if errors, `--min-p-sla`), `:257-317` (flags)
+- nthlayer-generate: `src/nthlayer_generate/cli/simulate.py:30-154` (flow, target is the named manifest, `--demo`, what-if errors, `--min-p-sla`), `:295-356` (flags)
 - nthlayer-generate: `src/nthlayer_generate/simulate/graph.py:25-66` (availability SLO selection), `:69-100` (fixed 1 h repair time, dependency edges, `critical`)
 - nthlayer-generate: `src/nthlayer_generate/simulate/models.py:220-247` (MTBF from target), `:65-72` (degradation factor 0.99)
-- nthlayer-generate: `src/nthlayer_generate/simulate/engine.py:296-327` (critical and non-critical dependencies), `:375-413` (forecast is a remaining fraction), `:500-505` (exit codes), `:557-563` (target service by topological order)
-- nthlayer-generate: `src/nthlayer_generate/simulate/output.py:17`, `:34` (one-decimal target), `:48-58` (forecast printed as days)
+- nthlayer-generate: `src/nthlayer_generate/simulate/engine.py:296-327` (critical and non-critical dependencies), `:375-413` (forecast is a remaining fraction), `:495-500` (exit codes), `:556-562` (target service)
+- nthlayer-generate: `src/nthlayer_generate/simulate/output.py:12-28` (target and budget figures), `:69-78` (budget left)
 - nthlayer-generate: `src/nthlayer_generate/simulate/what_if.py:15-80`
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1211-1223` (`criticality`, not in the v2 schema)
-- Real output: `nthlayer simulate` 5.0.14 against `docs-site/examples/`
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1338-1348` in 6.6.0 (`criticality` refused)
+- Real output: `nthlayer simulate`, nthlayer-generate 7.2.3, run 2026-12-28, against `docs-site/examples/`

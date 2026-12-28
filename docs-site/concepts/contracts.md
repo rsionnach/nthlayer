@@ -61,7 +61,7 @@ Registered contracts: 2
 
 The check that applies to v2 manifests: a dependency whose `expected_availability` is higher than the weakest `promise.availability` among the dependency's contracts gets a warning. Here neither dependency has a manifest in the directory, so there is nothing to compare and no warning.
 
-Two more checks in the registry, a critical dependency with no contract and whether the critical dependency chain can support the service's own promise, only look at dependencies marked critical. The v2 parser marks one critical only from a `criticality` key the v2 schema does not define, so for a manifest written to the schema they do not run.
+Two more checks in the registry, a critical dependency with no contract and whether the critical dependency chain can support the service's own promise, only look at dependencies marked critical. v2 has no way to mark a dependency critical (the parser refuses `criticality`), so for a v2 manifest they do not run.
 
 All registry findings are warnings, not errors. A file in the directory that does not load is reported as a warning, and its contracts are not in the registry.
 
@@ -91,10 +91,10 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 ## Sources
 
 - opensrm: `spec/v2/AUTHORING.md` §4.6-4.7 (lines 428-492), §6.1; `spec/v2/schema.json` (`Contract`, `Dependency`: no `critical` or `criticality`); `OPENSRM-CORE-v2.md` §6 (lines 514-597)
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1180-1245` (dependencies; name from entity ref at `:1193`, `critical` only from `criticality` at `:1211-1222`)
-- nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-175` (`ContractRegistry`, warnings only), `:220-255` (expectation vs promise), `:258-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:612` (`--registry-dir`)
-- nthlayer-generate: `src/nthlayer_generate/specs/validator.py:263-271` (registry warnings added to validate's output)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1299-1371` in 6.6.0 (dependencies; `critical` is always false)
+- nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-183` (`ContractRegistry`, warnings only), `:228-263` (expectation vs promise), `:266-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:636` (`--registry-dir`)
+- nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `:403,449-500` (dependency guarantee check)
 - nthlayer-core: `src/nthlayer_core/catalogue.py:176-183` (dependencies served without expectations), `src/nthlayer_workers/cli.py:56,149` (interval, default 3600)
 - nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
-- `validate --registry-dir` output and label excerpts: published nthlayer-generate 5.0.14 on `docs-site/examples/`
+- `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`

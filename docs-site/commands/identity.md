@@ -1,7 +1,7 @@
 # nthlayer identity
 
 !!! warning "Demo data only, apart from `normalize`"
-    In nthlayer-generate 5.0.14, `nthlayer identity` has no data source. Outside `--demo`, `resolve` and `list` start from an empty registry, so they find nothing, and `add-mapping` lasts only for the one command. The only subcommand that does real work on your input is `normalize`.
+    `nthlayer identity` has no data source. Outside `--demo`, `resolve` and `list` start from an empty registry, so they find nothing, and `add-mapping` lasts only for the one command. The only subcommand that does real work on your input is `normalize`.
 
 `nthlayer identity` (from nthlayer-generate) is meant to map the different names a service has across tools (`payment-svc`, `payment-api-prod`, a Kubernetes deployment, a Backstage component) to one canonical name. It does not read manifests.
 
@@ -93,6 +93,6 @@ External IDs:
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer identity --help` and `--help` for each subcommand; `resolve checkout-api`, `list`, `normalize checkout-api-prod -v`, `normalize payment-service-prod`, `add-mapping checkout checkout-api`, `resolve payment-svc --demo`, `list --demo`
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer identity --help` and `--help` for each subcommand; `resolve checkout-api`, `list`, `normalize checkout-api-prod -v`, `normalize payment-service-prod`, `add-mapping checkout checkout-api`, `resolve payment-svc --demo`, `list --demo`
 - nthlayer-generate: `src/nthlayer_generate/cli/identity.py:150-189` (resolve: empty `IdentityResolver()` outside demo, exit codes), `:244-280` (list), `:325-365` (normalize), `:396-446` (add-mapping, in-memory only), `:452-551` (flags), `:554-586` (dispatch, no subcommand returns 2)
 - nthlayer-common: `src/nthlayer_common/identity/normalizer.py:24-50` (rules), `:53-93` (lowercase, separators)

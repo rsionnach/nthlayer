@@ -685,9 +685,10 @@ examples, generator-specific scripts.
     one issue kept open while red; on PRs touching the script, its test or
     the workflow, only the tests run (opensrm-nzs2.10).
   - `action-smoke.yml` — the GitHub Action run as consumers run it
-    (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
-    manifest passes and one the parser refuses fails the action; nightly
-    and on PRs touching `action.yml` (opensrm-crpf).
+    (`uses: ./`) against the nthlayer-generate release it pins: `plan` passes a
+    valid v2 manifest and fails one the parser refuses, `validate` passes
+    the valid one and fails one only the v2 schema refuses; nightly and on
+    PRs touching `action.yml` (opensrm-crpf, opensrm-3r0b).
   - `docs-drift.yml` — `test/test_docs_drift.py` and
     `scripts/docs_drift.py check` over this repo's citations, every member
     checked out at `main` side by side; nightly and on PRs (opensrm-wwfc.5).

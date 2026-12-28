@@ -30,7 +30,15 @@ uvx --from nthlayer-bench==1.12.1 nthlayer-bench --core-url http://127.0.0.1:184
 | `--plaintext-operator` | off | Record your name in core as given. Without it, core gets the SHA-256 hex of the name. The role label `operator` is never hashed. |
 | `-V`, `--version` | | Print the version. |
 
-The header shows `operator: alice (hashed)` when core gets a hash. The hash is unsalted and of the name exactly as typed, the same hash the [override adapter](override-adapter.md) uses, so one person shows up the same way in both only if they give the same string.
+The header of every screen shows the connection to core, then the operator:
+
+```
+NthLayer Bench — Connected to core · operator: alice (hashed)
+```
+
+The connection reads `Checking core`, `Connected to core`, `Degraded core, data may be stale` (core answered `/health` with an error) or `No connection to core`; the title changes colour for the last two. Bench asks every 5 seconds, and backs off to 60 seconds while core does not answer.
+
+`(hashed)` means core gets a hash of the name, not the name. The hash is unsalted and of the name exactly as typed, the same hash the [override adapter](override-adapter.md) uses, so one person shows up the same way in both only if they give the same string.
 
 ## Screens and keys
 
@@ -57,6 +65,8 @@ P1
   case-1  checkout-api  [pending]  age=9m — checkout-api availability breached
   case-2  checkout-api  [pending]  age=9m — checkout-api availability breached
 ```
+
+The list refreshes in place: the cursor stays on its case when others arrive or close.
 
 With nothing open it says `No active cases.`; with core down, `Core unreachable — retrying.`
 
@@ -194,18 +204,16 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 ## Limits
 
 - **Case actions do not take the case lease**, so two operators can act on one case at once (opensrm-o6c5).
-- **The note queue is in memory**: notes still queued when you quit are lost (opensrm-09d3). It drains one note at a time (opensrm-055e).
-- **The case queue is rebuilt on every refresh**, so the cursor resets every 5 seconds: move to a case and press `enter` within one refresh (opensrm-8545).
-- **The connection indicator is not visible** (opensrm-8545). Bench polls `GET /health` with backoff (5 s, doubling to 60 s), but the indicator sits on the app's base screen, under the case queue. You see core trouble through each panel's inline error.
+- **The note queue is in memory**: notes still queued when you quit are lost (opensrm-09d3).
 - **Approve runs nothing** unless respond's `RESPOND_APPROVED_ACTIONS` is on, and every packaged action is still a stub, so with it on an approval escalates. See [Workers](workers.md#respond-proposes-you-approve).
 - **Bench does not show who core says you are.** The header shows the `--operator` name, not the token's principal (opensrm-hz6y).
 
 ## Sources
 
 - nthlayer-bench: `src/nthlayer_bench/cli.py:20-74` (flags, `--case-id` guard), `src/nthlayer_bench/sre/operator_identity.py:1-87` (operator name, env, hashing, refusal)
-- nthlayer-bench: `src/nthlayer_bench/app.py:35-39` (poll cadences), `:45-48` (toast colours), `:56-57`, `:76-133` (`ConnectionStatus`, backoff), `:150-152` (`q` quit), `:235-245` (base screen), `:247-275` (queue pushed on mount, `--case-id`, timers)
+- nthlayer-bench: `src/nthlayer_bench/app.py:35-39` (poll cadences), `:45-48` (toast colours), `ConnectionState`, `ConnectionStatus` (states, backoff), `BenchApp` (`q` quit, header text and colours, queue pushed on mount, `--case-id`, timers)
 - nthlayer-bench: `src/nthlayer_bench/screens/case_bench.py:28-30`, `screens/situation_board.py:23-26`, `screens/case_detail.py:1-15`, `:76-82` (keys), `:161-333` (reject and approve flows, retries), `screens/case_review.py:22-25`, `screens/reject_proposal.py:22`, `:41-62`, `screens/approve_proposal.py:22`, `:41-64`
-- nthlayer-bench: `src/nthlayer_bench/widgets/case_bench.py:35`, `:106-149` (5 s refresh, list cleared and rebuilt), `widgets/situation_board.py:31`, `widgets/case_brief.py:29-40`, `widgets/reasoning_capture.py:1-10`, `:104`
+- nthlayer-bench: `src/nthlayer_bench/widgets/case_bench.py` (`_show_rows`: 5 s refresh, cursor kept), `widgets/situation_board.py:31`, `widgets/case_brief.py:29-40`, `widgets/reasoning_capture.py:1-10`, `:104`
 - nthlayer-bench: `src/nthlayer_bench/sre/case_bench.py:1-11`, `:31`, `:73-87`; `sre/situation_board.py:1-21`, `:55`, `:153`, `:219`; `sre/brief.py:1-25`; `sre/post_incident.py:1-16`; `sre/escalation.py:1-27`, `:48`; `sre/write_queue.py:1-27`
 - nthlayer-bench: `src/nthlayer_bench/sre/remediation_proposal.py:28-33` (`nthlayer-respond`, `nthlayer-bench`), `respond_proposal`; `sre/remediation_reject.py:1-29`, `:169-198` (override body), `:238-265` (override then resolve), `:320-352` (messages, retryable); `sre/remediation_approve.py:1-34`, `:79-80`, `:159-200` (approval verdict), `:223-234`, `:295-307`
 - nthlayer-bench tests: `tests/test_screens_case_bench.py`, `tests/test_screens_case_detail.py`, `tests/test_screens_reject_proposal.py`, `tests/test_screens_approve_proposal.py`, `tests/test_sre_remediation_reject.py`, `tests/test_sre_remediation_approve.py`, `tests/test_sre_operator_identity.py`, `tests/test_app.py`, `tests/test_cli.py`
@@ -214,4 +222,5 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 - nthlayer-workers: `src/nthlayer_workers/respond/approval.py` (`read_decision`), `src/nthlayer_workers/respond/worker.py:144` (`RESPOND_APPROVED_ACTIONS`), `:970-1074` (`_run_approved`)
 - Real output: published nthlayer-bench 1.12.1 and nthlayer-core 4.6.1, run 2026-12-20
 - Refused approval: published nthlayer-bench 1.12.1 (its `approve` call, with a `writer` token) against published nthlayer-core 5.6.5 with a tokens file, run 2026-12-26
-- Beads: opensrm-o6c5, opensrm-09d3, opensrm-055e, opensrm-hz6y
+- Header and cursor: published nthlayer-bench 1.12.5 against published nthlayer-core 5.6.5, driven headlessly with a case added while it ran and core then stopped, run 2026-12-27
+- Beads: opensrm-o6c5, opensrm-09d3, opensrm-hz6y

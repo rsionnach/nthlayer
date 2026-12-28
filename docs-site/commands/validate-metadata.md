@@ -63,7 +63,7 @@ Files to validate: 1
 Mode: strict
 
 ✗ alerts.yaml
-  ✗  (SLONotEvaluable) Missing required annotation: runbook_url
+  ✗ [hasRequiredAnnotations] (SLONotEvaluable) Missing required annotation: runbook_url
       → Add 'runbook_url' annotation to the rule
   ...
 
@@ -71,7 +71,7 @@ Rules checked: 4
 ✗ 4 errors, 0 warnings
 ```
 
-Exit code `2`: the `SLONotEvaluable` alerts that generate writes carry no `runbook_url`, so `--strict` fails on generate's own output (opensrm-riz4). The `checkout-api` output fails the same way on its 2 rules.
+Exit code `2`: the `SLONotEvaluable` alerts that generate writes carry no `runbook_url`, so `--strict` fails on generate's own output. The `checkout-api` output fails the same way on its 2 rules.
 
 ## Exit codes
 
@@ -87,7 +87,7 @@ The validators are in `nthlayer_generate.validation.metadata`; `MetadataValidato
 
 ## Limits
 
-- `--strict` fails on generated `SLONotEvaluable` alerts until they carry a `runbook_url` (opensrm-riz4).
+- `--strict` fails on generated `SLONotEvaluable` alerts, which carry no `runbook_url`.
 
 ## See also
 
@@ -96,7 +96,6 @@ The validators are in `nthlayer_generate.validation.metadata`; `MetadataValidato
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer validate-metadata --help`; default and `--strict` runs on the generated `alerts.yaml` for `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`
-- nthlayer-generate: `src/nthlayer_generate/cli/validate_metadata.py:47-60` (missing path, directory glob, no YAML), `:86-90` (promruval only if available), `:107-115` (exit codes), `:143-173` (flags)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer validate-metadata --help`; default and `--strict` runs on the generated `alerts.yaml` for `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`
+- nthlayer-generate: `src/nthlayer_generate/cli/validate_metadata.py:47-60` (missing path, directory glob, no YAML), `:86-90` (promruval only if available), `:107-115` (exit codes), `:145-175` (flags)
 - nthlayer-generate: `src/nthlayer_generate/validation/metadata.py:103-480` (validator classes), `:193` (valid severities), `:527-550` (default and strict sets)
-- opensrm beads: opensrm-riz4

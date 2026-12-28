@@ -345,12 +345,12 @@ Every active repo has a CI workflow under `.github/workflows/` that runs unit an
 | `nthlayer-common` | `ci.yml` |
 | `nthlayer-core` | `ci.yml` |
 | `nthlayer-generate` | `ci.yml` |
-| `nthlayer` (front-door) | `ci.yml` (shell `bash -n` + ruff lint on 5 root helpers; no pytest suite) |
-| `nthlayer-workers` | `test.yml` |
-| `nthlayer-bench` | `test.yml` |
+| `nthlayer` (front-door) | `ci.yml` (shell `bash -n`, ruff, and the tests of its own scripts), plus separate workflows for the seams, the demo, the action, docs drift and the canary watch |
+| `nthlayer-workers` | `ci.yml` |
+| `nthlayer-bench` | `ci.yml` |
 | `nthlayer-override-adapter` | `test.yml` |
 
-Treat the table above as ground truth and the filename as a per-repo detail rather than a prescription. Each workflow uses `uv` for dependency management and `ruff` for linting alongside `pytest` for tests (front-door has no pytest suite at root — see above).
+Treat the table above as ground truth and the filename as a per-repo detail rather than a prescription. Each workflow uses `uv` for dependency management and `ruff` for linting alongside `pytest` for tests. The front door has no package to test: its `ci.yml` runs each script's test file by name.
 
 E2E tests run separately, either manually or in scheduled CI jobs (nightly is typical), since their runtime makes them unsuitable for every-push execution.
 

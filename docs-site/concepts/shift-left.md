@@ -2,7 +2,7 @@
 
 Shift left means catching a reliability problem before deploy instead of during an incident. With NthLayer the build-time part is nthlayer-generate's CLI, `nthlayer`. It needs no running services: it checks the manifest and the rules it compiles. The runtime check before a deploy is the [deployment gate](deployment-gates.md), which needs core.
 
-Commands below are from nthlayer-generate 5.0.14.
+Commands below are from nthlayer-generate 7.2.3.
 
 ## `nthlayer validate`: the manifest
 
@@ -10,21 +10,26 @@ Commands below are from nthlayer-generate 5.0.14.
 nthlayer validate refund-approver.yaml
 ```
 
-Loads the manifest through nthlayer-common's parser, the same one generate, core and workers use, and exits `1` if it does not load. That catches, for example, a judgment SLO on a service that is not an `ai-gate`, a missing target field, an unknown tier, or a percentage where the spec wants a ratio:
+Checks the manifest against the OpenSRM v2 JSON schema, then loads it through nthlayer-common's parser, the same one generate, core and workers use. It exits `1` if either fails. That catches, for example, a judgment SLO on a service that is not an `ai-gate`, a missing target field, an unknown tier, or a percentage in a judgment SLO, where the spec wants a ratio:
 
 ```
 ✗ Invalid service definition
 
 Errors:
-  • Judgment SLO spec.judgment_slo[0] 'refund-approver-reversal_rate':
-'maximum_reversal_rate' must be a ratio in [0, 1] (opensrm v2 types it as
-Ratio), got 5.0. A percentage here is complemented into a negative target that
-no validator flags.
+  • Schema: spec/judgment_slo/0: matches no allowed form: '$ref' is a required
+property; Additional properties are not allowed ('breach_actions',
+'judgment_type', 'measurement', 'service', 'target' were unexpected);
+target/maximum_reversal_rate: 5 is greater than the maximum of 1
 ```
 
 It also checks contracts, and with `--registry-dir` checks this service's dependency expectations against the contracts other services declare. The file name must be `<service>.yaml` or end in `.reliability.yaml`.
 
-**Limit:** it does not check the manifest against the OpenSRM JSON schema. A misspelled top-level key (`instrumentaton:`) passes. Run the schema check from [AUTHORING.md §8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#8-validating-your-manifest) as well.
+The last part of a schema error is usually the cause: the entry could have been a `$ref` or an SLO, and the message gives what is wrong with each.
+
+**Limits:**
+
+- A misspelled optional key passes almost everywhere (`instrumentaton:` under `spec`, `breach_action:` for `breach_actions:` in a judgment SLO), because the schema allows keys it does not know as extensions (opensrm-vquh). A `judgment_threshold` entry is the exception: an unknown key there is refused. Check that `nthlayer plan` lists what you expect.
+- An OpenSLO target is not range-checked. `target: 99.95` instead of `0.9995` passes, and the generated rules are wrong (opensrm-3fk1). Targets are ratios.
 
 ## `nthlayer lint`: the generated alerts
 
@@ -32,7 +37,7 @@ It also checks contracts, and with `--registry-dir` checks this service's depend
 nthlayer lint generated/refund-approver/alerts.yaml
 ```
 
-Runs [pint](https://github.com/cloudflare/pint) over generated alert rules. pint must be installed; without it the command exits `1` with install instructions. `nthlayer apply --lint` runs the same check as part of generation, but if pint is missing it prints `pint not installed - skipping alert validation` and still exits `0`, so install pint on the CI runner or the check never runs.
+Runs [pint](https://github.com/cloudflare/pint) over generated alert rules. pint must be installed; without it the command exits `1` with install instructions. `nthlayer apply --lint` runs the same check as part of generation, and also exits `1` if pint is missing.
 
 ## `nthlayer validate-metadata`: labels and annotations
 
@@ -44,9 +49,9 @@ Checks alert rules' labels, annotations and URLs. The default mode passed every 
 
 ## `nthlayer validate-spec`: OPA policies
 
-Evaluates a manifest against Rego policies (`--policy-dir`, default `policies/`).
+Evaluates a manifest against Rego policies (`--policy-dir`, default the ones it ships).
 
-**Limit:** the policies it ships read only the legacy flat format. Given the srm/v2 `refund-approver.yaml` it fails with `service section is required` and `resources section is required`, and given a directory of srm/v2 manifests it reports `No service spec files found` and exits `0`, checking nothing. Do not rely on it for srm/v2 manifests yet.
+**Limit:** it reads only the legacy flat format. Given an srm/v2 manifest, or a directory of them, it says there is no legacy spec to check and exits `2`. Use `nthlayer validate` for srm/v2.
 
 ## In CI
 
@@ -64,7 +69,6 @@ An srm/v1 manifest must be upgraded first: `nthlayer migrate-manifest` converts 
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer --help`, and `--help` for `validate`, `lint`, `validate-metadata`, `validate-spec`, `apply`; each command run on `docs-site/examples/refund-approver.yaml` (or its generated `alerts.yaml`), and `validate` on copies with a ratio of 5, `type: api`, `tier: platinum`, a misspelled target field and a misspelled top-level key
-- nthlayer-generate: `src/nthlayer_generate/cli/validate.py:30-110`, `src/nthlayer_generate/specs/validator.py:195-298` (loads through nthlayer-common, contract checks, file name rule)
-- opensrm: `spec/v2/AUTHORING.md:1434-1470` (§8, schema validation)
-- Audit: `docs/superpowers/specs/2026-12-20-docs-site-audit.md` ("Product gaps": `validate-spec` passes a v2 directory vacuously)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer --help`, and `--help` for `validate`, `lint`, `validate-metadata`, `validate-spec`, `apply`; each command run on `docs-site/examples/refund-approver.yaml` (or its generated `alerts.yaml`), and `validate` on copies with a ratio of 5, `type: api`, `tier: platinum`, a misspelled target field, a misspelled key under `spec` and in a judgment SLO, and an OpenSLO target of 5
+- nthlayer-generate: `src/nthlayer_generate/cli/validate.py:28-111`, `src/nthlayer_generate/specs/validator.py:184-206` (schema), `:291-404` (loads through nthlayer-common, contract checks, file name rule)
+- opensrm beads: opensrm-vquh, opensrm-3fk1

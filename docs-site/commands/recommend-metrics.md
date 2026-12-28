@@ -19,6 +19,7 @@ usage: nthlayer recommend-metrics [-h] [--prometheus-url PROMETHEUS_URL]
                                   [--level {required,recommended,all}]
                                   [--check] [--show-code] [--env ENVIRONMENT]
                                   [--selector-label SELECTOR_LABEL]
+                                  [--ref-root DIR]
                                   service_file
 
 Recommend metrics following OpenTelemetry Semantic Conventions
@@ -41,6 +42,8 @@ options:
   --selector-label SELECTOR_LABEL
                         Prometheus label for service selection (default:
                         service)
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
 ```
 
 - `--check` needs a Prometheus URL, from `--prometheus-url` or `NTHLAYER_PROMETHEUS_URL`. Without one it exits 2. It looks for series whose `--selector-label` (default `service`) equals `metadata.name`.
@@ -119,7 +122,7 @@ Run with --check to validate against live Prometheus
 }
 ```
 
-The JSON is not alone on stdout: the "Metric Recommendations" banner and the service lines are printed before it. Strip everything before the first `{` before you parse it.
+Only the JSON goes to stdout, so it can be piped straight into `jq`.
 
 A check against a Prometheus that cannot be reached:
 
@@ -127,7 +130,7 @@ A check against a Prometheus that cannot be reached:
 $ nthlayer recommend-metrics checkout-api.yaml --check -p http://127.0.0.1:9
 ...
 ℹ Discovering metrics from http://127.0.0.1:9...
-... [error    ] Error querying Prometheus series: [Errno 111] Connection refused
+... [warning  ] Failed to discover metrics: Could not query Prometheus series at http://127.0.0.1:9/api/v1/series: [Errno 111] Connection refused
 ℹ Discovered 0 metrics
 ...
 SUMMARY
@@ -151,14 +154,13 @@ A connection error counts as zero metrics found, so it reads as "everything miss
 
 - The recommendations come from the service type only, not from the manifest's declared instrumentation.
 - No runtime metrics for v2 manifests.
-- `--format json` output needs the banner stripped before parsing (opensrm-pjs8).
 - An unreachable Prometheus is indistinguishable from missing metrics.
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/recommend_metrics.py:29-126` (flow, `NTHLAYER_PROMETHEUS_URL` at `:91`, exit codes at `:120-126`), `:239-245` (`--show-code`), `:324-331` (JSON via the console), `:334-397` (flags)
+- nthlayer-generate: `src/nthlayer_generate/cli/recommend_metrics.py:30-138` (flow, `NTHLAYER_PROMETHEUS_URL` at `:101`, exit codes at `:132-138`), `:263` (`--show-code`), `:343-350` (JSON), `:353-418` (flags)
 - nthlayer-generate: `src/nthlayer_generate/metrics/recommender.py:65-68` (fallback to `api`)
 - nthlayer-generate: `src/nthlayer_generate/metrics/templates/registry.py:22-43`
 - nthlayer-generate: `src/nthlayer_generate/metrics/models.py:112-127` (JSON shape)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py` (sets no `language`); `manifest/parser/loader.py:139-143` (environment applies to legacy only)
-- Real output: `nthlayer recommend-metrics` 5.0.14 against `docs-site/examples/`
+- Real output: `nthlayer recommend-metrics`, nthlayer-generate 7.2.3, run 2026-12-28, against `docs-site/examples/`

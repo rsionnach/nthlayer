@@ -6,15 +6,15 @@
 |---|---|
 | `show` | Lists the effective rules for a manifest |
 | `test` | Pretends a share of each SLO's budget is spent and shows which rules would fire |
-| `evaluate` | Meant to check the rules against real budgets; see the limit below |
+| `evaluate` | Meant to check the rules against real budgets; today it always exits 2, see below |
 
 These are build-time checks on one manifest. They do not write rule files (that is [generate-alerts](generate-alerts.md) and [apply](apply.md)) and they do not alert at run time (that is the measure module in [nthlayer-workers](../runtime/workers.md)).
 
-**`alerts evaluate` does not read Prometheus in 5.0.14** (opensrm-zpc2). It accepts `--prometheus-url` and `NTHLAYER_PROMETHEUS_URL`, but never queries them. With no measurements every budget is 0% spent, so every service reports `HEALTHY` and the command exits 0. Do not use it as a CI gate. For a deploy gate against real budgets, see [Deployment gates](../concepts/deployment-gates.md).
+**`alerts evaluate` cannot evaluate anything yet.** generate does not read live budgets, so it reports every service as `not evaluated` and exits 2. For a deploy gate against real budgets, see [Deployment gates](../concepts/deployment-gates.md); to see what a given burn would fire, use `alerts test`.
 
 ## Where the rules come from
 
-A v2 manifest has no `alerting` block, so the rules are the tier defaults, one set per classical SLO. From `TIER_DEFAULT_RULES`:
+A v2 manifest has no `alerting` block, so the rules are the tier defaults, one set per SLO with an error budget. From `TIER_DEFAULT_RULES`:
 
 | Tier | `budget-warning` | `budget-critical` | `burn-rate-warning` | `budget-exhaustion` |
 |---|---|---|---|---|
@@ -32,14 +32,15 @@ $ nthlayer alerts --help
 usage: nthlayer alerts [-h] {evaluate,show,test} ...
 
 Run alert evaluation against service specs. Exit codes: 0=healthy, 1=warning,
-2=critical.
+2=critical or not evaluated.
 ...
 $ nthlayer alerts show --help
-usage: nthlayer alerts show [-h] [--format {table,json,yaml}] service_file
+usage: nthlayer alerts show [-h] [--ref-root DIR] [--format {table,json,yaml}]
+                            service_file
 ...
 $ nthlayer alerts test --help
-usage: nthlayer alerts test [-h] [--prometheus-url PROMETHEUS_URL]
-                            [--simulate-burn SIMULATE_BURN] [--no-notify]
+usage: nthlayer alerts test [-h] [--ref-root DIR]
+                            [--simulate-burn SIMULATE_BURN]
                             service_file
 ...
   --simulate-burn SIMULATE_BURN
@@ -47,15 +48,14 @@ usage: nthlayer alerts test [-h] [--prometheus-url PROMETHEUS_URL]
                         80)
 ...
 $ nthlayer alerts evaluate --help
-usage: nthlayer alerts evaluate [-h] [--prometheus-url PROMETHEUS_URL]
-                                [--dry-run] [--no-notify]
-                                [--format {table,json}] [--path PATH]
+usage: nthlayer alerts evaluate [-h] [--format {table,json}] [--path PATH]
+                                [--ref-root DIR]
                                 [service_file]
 ...
   --path PATH           Evaluate all manifests in directory
 ```
 
-Three flags have no effect in 5.0.14: `--prometheus-url` (on `test` and `evaluate`), `--no-notify` and `--dry-run`. Notifications were removed from this pipeline, so the "Notifications" column is always 0.
+`--prometheus-url`, `--no-notify` and `--dry-run`, which had no effect, are gone. Notifications are not sent from here, so the "Notifications" column is always 0.
 
 ## Examples
 
@@ -98,7 +98,7 @@ $ echo $?
 2
 ```
 
-`evaluate --path` over the examples directory, showing the limit above:
+`evaluate --path` over the examples directory:
 
 ```console
 $ nthlayer alerts evaluate --path examples/
@@ -106,33 +106,45 @@ $ nthlayer alerts evaluate --path examples/
 ┏━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━┓
 ┃ Service         ┃ SLOs ┃ Rules ┃ Alerts ┃ Notifications ┃ Status  ┃
 ┡━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━┩
-│ checkout-api    │    2 │     8 │      0 │             0 │ HEALTHY │
-│ refund-approver │    2 │     8 │      0 │             0 │ HEALTHY │
+│ checkout-api    │    0 │     8 │      0 │             0 │ HEALTHY │
+│ refund-approver │    0 │     8 │      0 │             0 │ HEALTHY │
 └─────────────────┴──────┴───────┴────────┴───────────────┴─────────┘
+
+Errors:
+  checkout-api: not evaluated: no SLI measurements were given (generate does not read live budgets)
+  refund-approver: not evaluated: no SLI measurements were given (generate does not read live
+budgets)
+
+$ echo $?
+2
 ```
+
+The Status column still says `HEALTHY`. Go by the errors and the exit code.
 
 `evaluate --format json` prints one object per service with `service`, `budgets_evaluated`, `rules_evaluated`, `alerts_triggered`, `notifications_sent`, `explanations`, `events`, `errors` and `budgets`.
 
 ## Judgment SLOs
 
-`evaluate` and `test` leave judgment SLOs out: a judgment SLO's target bounds a decision rate, not an error budget. `show` does not leave them out. For `refund-approver.yaml`, `show` lists 16 rules (four SLOs) while `evaluate` counts 2 SLOs and 8 rules. Judgment SLOs are measured at run time by workers; see [Judgment SLOs](../concepts/judgment-slos.md).
+All three subcommands leave judgment SLOs out: a judgment SLO's target bounds a decision rate, not an error budget. `refund-approver.yaml` has four SLOs, two of them judgment SLOs, so `show` lists 8 rules. Judgment SLOs are measured at run time by workers; see [Judgment SLOs](../concepts/judgment-slos.md).
 
 ## Exit codes
 
-From the worst severity across all services: 0 healthy, 1 a warning rule fired, 2 a critical rule fired. `show` always exits 0. Because `evaluate` never reads real budgets, in practice only `test` returns 1 or 2.
+| Code | When |
+|---|---|
+| 0 | `show` printed; `test`: no rule would fire |
+| 1 | `test`: a warning rule would fire, and no critical one |
+| 2 | `test`: a critical rule would fire; `evaluate`: always, as nothing is evaluated; any of them: the manifest does not load |
+
+`evaluate --path` also exits 2 when the path is not a directory or a manifest in it fails to load.
 
 ## Limits
 
-- `evaluate` never queries Prometheus and always reports healthy. Filed as opensrm-zpc2.
-- `--prometheus-url`, `--no-notify` and `--dry-run` are accepted and ignored.
-- `evaluate --path` reports a file that fails to load as `HEALTHY` and exits 0, and a path that does not exist also exits 0 (opensrm-tdxn).
-- `show` lists rules for judgment SLOs that `evaluate` and `test` never check.
+- `evaluate` never reads live budgets, so it always exits 2, with `HEALTHY` in the Status column.
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/alerts.py:38-71` (evaluate), `:74-105` (show, all SLOs), `:108-166` (test), `:174-211` (`--path`), `:283-291` (exit codes), `:299-361` (flags)
-- nthlayer-generate: `src/nthlayer_generate/slos/pipeline.py:88-97` (`prometheus_url` stored, never read; notifications off), `:117-131` (judgment SLOs left out), `:144-165`, `:212-242` (simulated budget, burn rate = percent / 50)
-- nthlayer-generate: `src/nthlayer_generate/slos/calculator.py:21-55` (no measurements, nothing burned)
+- nthlayer-generate 7.2.3: `src/nthlayer_generate/cli/alerts.py:34-67` (evaluate), `:70-104` (show), `:107-162` (test), `:183-226` (`--path`), `:229-266` (table, errors), `:298-312` (exit codes), `:320-368` (flags)
+- nthlayer-generate: `src/nthlayer_generate/slos/pipeline.py:84-106` (which SLOs get rules; judgment SLOs left out), `:126` (notifications off), `:161-169` (not evaluated), `:172-193`, `:240-270` (simulated budget, burn rate = percent / 50)
 - nthlayer-generate: `src/nthlayer_generate/specs/alerting.py:74`, `:89-110` (tier defaults), `:113-161`, `:178-186`
 - nthlayer-generate: `src/nthlayer_generate/slos/alerts.py:110-275` (what each rule type compares)
-- Real output: `nthlayer alerts show|test|evaluate` 5.0.14 against `docs-site/examples/`
+- Real output: `nthlayer alerts show|test|evaluate`, nthlayer-generate 7.2.3, run 2026-12-28, against `docs-site/examples/`, and `evaluate --path` on a missing directory

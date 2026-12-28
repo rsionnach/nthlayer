@@ -58,9 +58,11 @@ Skip when:
 | [gate-folders.md](gate-folders.md) | Decided 2026-12-18 | Gates test pinned inputs in their own folder; parallel gates per repo, serial merges through a queue |
 | [dependency-pinning-and-release-cadence.md](dependency-pinning-and-release-cadence.md) | Decided 2026-12-22 | Consumer CI tests the nthlayer-common its floor declares; a canary tests common main; common releases on demand |
 | [workers-derived-record-ids.md](workers-derived-record-ids.md) | Decided 2026-12-27 | Incident, snapshot and respond verdict ids come from their inputs; when one is taken, the stored record wins, and only the approved action runs |
+| [workers-module-leases.md](workers-module-leases.md) | Decided 2026-12-27 | Each workers process takes one lease per module, restores after taking it, throws the module away on losing it, and confirms it before an approved action runs |
 | [canary-alerting-and-floor-script.md](canary-alerting-and-floor-script.md) | Decided 2026-12-22 | One front-door watcher reports red or stale consumer canaries; consumers copy core's floor-tag script byte for byte |
 | [r5-hooks-in-front-door.md](r5-hooks-in-front-door.md) | Decided 2026-12-24 | The R5 hooks live in the front door's `hooks/`, run from the root by stubs that name it and fail closed; never from `NTHLAYER_ECOSYSTEM_ROOT` |
 | [v2-dependency-type.md](v2-dependency-type.md) | Decided 2026-12-22 | v2 dependencies have no `type`; the ref kind carries it; common warns, then refuses, after generate reads `service_ref` |
+| [v2-parser-schema-divergences.md](v2-parser-schema-divergences.md) | Decided 2026-12-23 | Six v2 parser/schema divergences (xktw): schema declares `outcomes` and restricts owner and dependency ref kinds; parser refuses `observability`, a missing service name and untyped metrics |
 
 ## Linking from code
 

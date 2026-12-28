@@ -4,11 +4,11 @@ Every console script the published NthLayer packages install, with every subcomm
 
 `nthlayer` is nthlayer-generate's CLI only. The runtime has its own commands, one per package. `pip install nthlayer` (the meta-package) installs the four tiers' scripts but not the override adapter's; see [Installation](../getting-started/installation.md). nthlayer-common installs no script.
 
-The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 5.0.14, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2.
+The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2.
 
 | Package | Console script | Commands |
 |---|---|---|
-| nthlayer-generate 5.0.14 | `nthlayer` | `plan`, `apply`, `generate-slo`, `generate-alerts`, `generate-backstage`, `generate-docs`, `validate`, `lint`, `setup-pagerduty`, `init`, `list-templates`, `list-environments`, `diff-envs`, `validate-env`, `generate-dashboard`, `generate-recording-rules`, `config`, `secrets`, `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `grafana`, `prometheus-alerts`, `slo`, `setup`, `generate-loki-alerts`, `validate-metadata`, `validate-spec`, `topology`, `ownership`, `identity`, `validate-slo`, `recommend-metrics`, `alerts`, `migrate`, `migrate-manifest`, `simulate` |
+| nthlayer-generate 7.2.3 | `nthlayer` | `plan`, `apply`, `generate-slo`, `generate-alerts`, `generate-backstage`, `generate-docs`, `validate`, `lint`, `setup-pagerduty`, `init`, `list-templates`, `list-environments`, `diff-envs`, `validate-env`, `generate-dashboard`, `generate-recording-rules`, `config`, `secrets`, `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `grafana`, `prometheus-alerts`, `slo`, `setup`, `generate-loki-alerts`, `validate-metadata`, `validate-spec`, `topology`, `ownership`, `identity`, `validate-slo`, `recommend-metrics`, `alerts`, `migrate`, `migrate-manifest`, `simulate` |
 | nthlayer-core 4.6.1 | `nthlayer-core` | `serve` |
 | nthlayer-workers 5.7.1 | `nthlayer-workers` | `serve`, `gate` |
 | nthlayer-workers 5.7.1 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
@@ -16,7 +16,7 @@ The tables below were generated from each command's argparse parser in the publi
 | nthlayer-bench 1.12.1 | `nthlayer-bench` | (none) |
 | nthlayer-override-adapter 0.4.2 | `nthlayer-override-adapter` | `serve` |
 
-## nthlayer-generate 5.0.14: `nthlayer`
+## nthlayer-generate 7.2.3: `nthlayer`
 
 The compiler. Installs two console scripts, `nthlayer` and `nthlayer-generate`, which run the same program (`nthlayer_generate.demo:main`): every command below works under either name. Top-level options: `-V`/`--version` prints the version; with no command it prints a welcome screen.
 
@@ -35,8 +35,8 @@ Preview what resources would be generated (dry-run).
 Page: [nthlayer apply and nthlayer plan](../commands/apply.md), [exit codes](../commands/apply.md#exit-codes).
 
 ```
-usage: nthlayer plan [-h] [--env ENV] [--format {table,json,sarif,junit,markdown}]
-                     [--output OUTPUT] [-v]
+usage: nthlayer plan [-h] [--env ENV] [--ref-root DIR]
+                     [--format {table,json,sarif,junit,markdown}] [--output OUTPUT] [-v]
                      service_yaml
 ```
 
@@ -44,6 +44,7 @@ usage: nthlayer plan [-h] [--env ENV] [--format {table,json,sarif,junit,markdown
 |---|---|---|
 | `service_yaml` | Positional. Path to service YAML file |  |
 | `--env ENV` | Environment (dev, staging, prod) |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--format, -f {table,json,sarif,junit,markdown}` | Output format (default: table) | `table` |
 | `--output, -o OUTPUT` | Write output to file instead of stdout |  |
 | `-v, --verbose` | Show detailed information |  |
@@ -55,9 +56,10 @@ Generate all resources for a service.
 Page: [nthlayer apply and nthlayer plan](../commands/apply.md), [exit codes](../commands/apply.md#exit-codes).
 
 ```
-usage: nthlayer apply [-h] [--env ENV] [--output-dir OUTPUT_DIR] [--dry-run]
-                      [--skip SKIP [SKIP ...]] [--only ONLY [ONLY ...]] [--force] [-v]
-                      [--output {text,json}] [--push-grafana] [--push-ruler] [--lint]
+usage: nthlayer apply [-h] [--env ENV] [--ref-root DIR] [--output-dir OUTPUT_DIR] [--dry-run]
+                      [--skip {slos,recording-rules,backstage,alerts,dashboard,pagerduty} [{slos,recording-rules,backstage,alerts,dashboard,pagerduty} ...]]
+                      [--only {slos,recording-rules,backstage,alerts,dashboard,pagerduty} [{slos,recording-rules,backstage,alerts,dashboard,pagerduty} ...]]
+                      [-v] [--output {text,json}] [--push-grafana] [--push-ruler] [--lint]
                       [--prometheus-url PROMETHEUS_URL]
                       service_yaml
 ```
@@ -66,15 +68,15 @@ usage: nthlayer apply [-h] [--env ENV] [--output-dir OUTPUT_DIR] [--dry-run]
 |---|---|---|
 | `service_yaml` | Positional. Path to service YAML file |  |
 | `--env ENV` | Environment (dev, staging, prod) |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output-dir OUTPUT_DIR` | Output directory for generated files |  |
 | `--dry-run` | Preview without writing files |  |
-| `--skip SKIP [SKIP ...]` | Resource types to skip (e.g., alerts pagerduty) |  |
-| `--only ONLY [ONLY ...]` | Only generate specific resource types |  |
-| `--force` | Force regeneration, ignore cache |  |
+| `--skip {slos,recording-rules,backstage,alerts,dashboard,pagerduty} [{slos,recording-rules,backstage,alerts,dashboard,pagerduty} ...]` | Resource types to skip (e.g., alerts pagerduty) |  |
+| `--only {slos,recording-rules,backstage,alerts,dashboard,pagerduty} [{slos,recording-rules,backstage,alerts,dashboard,pagerduty} ...]` | Only generate these resource types; one this manifest has nothing for is an error |  |
 | `-v, --verbose` | Show detailed progress |  |
 | `--output {text,json}` | Output format | `text` |
 | `--push-grafana` | Push dashboard to Grafana via API (requires NTHLAYER_GRAFANA_URL) |  |
-| `--push-ruler` | Push alerts to Mimir/Cortex Ruler API (requires MIMIR_RULER_URL) |  |
+| `--push-ruler` | Push recording rules and alerts to Mimir/Cortex Ruler API (requires MIMIR_RULER_URL) |  |
 | `--lint` | Validate generated alerts with pint (requires pint to be installed) |  |
 | `--prometheus-url, -p PROMETHEUS_URL` | Prometheus URL for metric discovery (or set NTHLAYER_PROMETHEUS_URL) |  |
 
@@ -85,7 +87,7 @@ Generate SLOs from service definition.
 Page: [nthlayer generate-slo](../commands/generate-slo.md), [exit codes](../commands/generate-slo.md#exit-codes).
 
 ```
-usage: nthlayer generate-slo [-h] [--output OUTPUT_DIR] [--format {sloth,prometheus,openslo}]
+usage: nthlayer generate-slo [-h] [--ref-root DIR] [--output OUTPUT_DIR] [--format {sloth}]
                              [--env ENVIRONMENT] [--auto-env] [--dry-run]
                              service_file
 ```
@@ -93,8 +95,9 @@ usage: nthlayer generate-slo [-h] [--output OUTPUT_DIR] [--format {sloth,prometh
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output OUTPUT_DIR` | Output directory | `generated` |
-| `--format {sloth,prometheus,openslo}` | Output format | `sloth` |
+| `--format {sloth}` | Output format (sloth) | `sloth` |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
 | `--dry-run` | Preview without writing files |  |
@@ -106,8 +109,8 @@ Generate alerts from awesome-prometheus-alerts.
 Page: [nthlayer generate-alerts](../commands/generate-alerts.md), [exit codes](../commands/generate-alerts.md#exit-codes).
 
 ```
-usage: nthlayer generate-alerts [-h] [--output OUTPUT] [--env ENVIRONMENT] [--auto-env]
-                                [--dry-run] [--runbook-url RUNBOOK_URL]
+usage: nthlayer generate-alerts [-h] [--ref-root DIR] [--output OUTPUT] [--env ENVIRONMENT]
+                                [--auto-env] [--dry-run] [--runbook-url RUNBOOK_URL]
                                 [--notification-channel NOTIFICATION_CHANNEL]
                                 [--grafana-url GRAFANA_URL]
                                 service_file
@@ -116,6 +119,7 @@ usage: nthlayer generate-alerts [-h] [--output OUTPUT] [--env ENVIRONMENT] [--au
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output, -o OUTPUT` | Output file path (default: generated/alerts/{service}.yaml) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
@@ -129,14 +133,15 @@ usage: nthlayer generate-alerts [-h] [--output OUTPUT] [--env ENVIRONMENT] [--au
 Generate Backstage entity JSON from service definition.
 
 ```
-usage: nthlayer generate-backstage [-h] [--output OUTPUT] [--env ENVIRONMENT] [--auto-env]
-                                   [--dry-run] [--prometheus-url PROMETHEUS_URL]
+usage: nthlayer generate-backstage [-h] [--ref-root DIR] [--output OUTPUT] [--env ENVIRONMENT]
+                                   [--auto-env] [--dry-run] [--prometheus-url PROMETHEUS_URL]
                                    service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output, -o OUTPUT` | Output directory (default: generated/{service}/) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
@@ -148,14 +153,15 @@ usage: nthlayer generate-backstage [-h] [--output OUTPUT] [--env ENVIRONMENT] [-
 Generate service documentation from reliability manifest.
 
 ```
-usage: nthlayer generate-docs [-h] [--output OUTPUT] [--env ENVIRONMENT] [--include-adr]
-                              [--include-api] [--dry-run]
+usage: nthlayer generate-docs [-h] [--ref-root DIR] [--output OUTPUT] [--env ENVIRONMENT]
+                              [--include-adr] [--include-api] [--dry-run]
                               service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output, -o OUTPUT` | Output directory (default: generated/{service}/) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--include-adr` | Generate ADR scaffold |  |
@@ -169,7 +175,7 @@ Validate service definition.
 Page: [Validation overview](../validate/index.md), [exit codes](../validate/index.md#exit-codes).
 
 ```
-usage: nthlayer validate [-h] [--env ENVIRONMENT] [--auto-env] [--strict]
+usage: nthlayer validate [-h] [--ref-root DIR] [--env ENVIRONMENT] [--auto-env] [--strict]
                          [--registry-dir REGISTRY_DIR] [--policies POLICIES]
                          service_file
 ```
@@ -177,6 +183,7 @@ usage: nthlayer validate [-h] [--env ENVIRONMENT] [--auto-env] [--strict]
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
 | `--strict` | Treat warnings as errors |  |
@@ -204,14 +211,15 @@ usage: nthlayer lint [-h] [--config CONFIG] [-v] file_path
 Setup PagerDuty integration.
 
 ```
-usage: nthlayer setup-pagerduty [-h] [--api-key API_KEY] [--env ENVIRONMENT] [--auto-env]
-                                [--dry-run]
+usage: nthlayer setup-pagerduty [-h] [--ref-root DIR] [--api-key API_KEY] [--env ENVIRONMENT]
+                                [--auto-env] [--dry-run]
                                 service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--api-key API_KEY` | PagerDuty API key (or use PAGERDUTY_API_KEY env var) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
@@ -222,8 +230,6 @@ usage: nthlayer setup-pagerduty [-h] [--api-key API_KEY] [--env ENVIRONMENT] [--
 Initialize new NthLayer service.
 
 Page: [nthlayer init](../commands/init.md), [exit codes](../commands/init.md#exit-codes).
-
-**Note:** Writes the legacy format, not v2 (opensrm-riz4).
 
 ```
 usage: nthlayer init [-h] [--team TEAM] [--template TEMPLATE] [--no-interactive] [service_name]
@@ -241,8 +247,6 @@ usage: nthlayer init [-h] [--team TEAM] [--template TEMPLATE] [--no-interactive]
 List available service templates.
 
 Page: [nthlayer init](../commands/init.md), [exit codes](../commands/init.md#exit-codes).
-
-**Note:** Prints `No templates available`: the wheel ships no templates (opensrm-ekx5).
 
 ```
 usage: nthlayer list-templates [-h]
@@ -276,7 +280,7 @@ Page: [Environments](../commands/environments.md), [exit codes](../commands/envi
 **Note:** Environment overlays apply only to the legacy format.
 
 ```
-usage: nthlayer diff-envs [-h] [--show-all] service_file env1 env2
+usage: nthlayer diff-envs [-h] [--ref-root DIR] [--show-all] service_file env1 env2
 ```
 
 | Argument | Description | Default |
@@ -284,6 +288,7 @@ usage: nthlayer diff-envs [-h] [--show-all] service_file env1 env2
 | `service_file` | Positional. Path to service YAML file |  |
 | `env1` | Positional. First environment name |  |
 | `env2` | Positional. Second environment name |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--show-all` | Show all fields, not just differences |  |
 
 ### `nthlayer validate-env`
@@ -295,7 +300,8 @@ Page: [Environments](../commands/environments.md), [exit codes](../commands/envi
 **Note:** Environment overlays apply only to the legacy format.
 
 ```
-usage: nthlayer validate-env [-h] [--service SERVICE_FILE] [--directory DIRECTORY] [--strict]
+usage: nthlayer validate-env [-h] [--service SERVICE_FILE] [--ref-root DIR]
+                             [--directory DIRECTORY] [--strict]
                              environment
 ```
 
@@ -303,6 +309,7 @@ usage: nthlayer validate-env [-h] [--service SERVICE_FILE] [--directory DIRECTOR
 |---|---|---|
 | `environment` | Positional. Environment name to validate |  |
 | `--service SERVICE_FILE` | Service file to test against |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--directory DIRECTORY` | Directory containing environments |  |
 | `--strict` | Treat warnings as errors |  |
 
@@ -313,19 +320,19 @@ Generate Grafana dashboard from service spec.
 Page: [nthlayer generate-dashboard](../commands/generate-dashboard.md), [exit codes](../commands/generate-dashboard.md#exit-codes).
 
 ```
-usage: nthlayer generate-dashboard [-h] [--output OUTPUT] [--env ENVIRONMENT] [--auto-env]
-                                   [--dry-run] [--full] [--prometheus-url PROMETHEUS_URL]
+usage: nthlayer generate-dashboard [-h] [--ref-root DIR] [--output OUTPUT] [--env ENVIRONMENT]
+                                   [--auto-env] [--dry-run] [--prometheus-url PROMETHEUS_URL]
                                    service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output, -o OUTPUT` | Output file path (default: generated/dashboards/{service}.json) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
 | `--dry-run` | Print dashboard JSON without writing file |  |
-| `--full` | Include all template panels (default: overview only) |  |
 | `--prometheus-url, -p PROMETHEUS_URL` | Prometheus URL for metric discovery (or set NTHLAYER_PROMETHEUS_URL) |  |
 
 ### `nthlayer generate-recording-rules`
@@ -335,14 +342,15 @@ Generate Prometheus recording rules from service spec.
 Page: [nthlayer generate-recording-rules](../commands/generate-recording-rules.md), [exit codes](../commands/generate-recording-rules.md#exit-codes).
 
 ```
-usage: nthlayer generate-recording-rules [-h] [--output OUTPUT] [--env ENVIRONMENT] [--auto-env]
-                                         [--dry-run] [-v]
+usage: nthlayer generate-recording-rules [-h] [--ref-root DIR] [--output OUTPUT]
+                                         [--env ENVIRONMENT] [--auto-env] [--dry-run] [-v]
                                          service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--output, -o OUTPUT` | Output file path (default: generated/recording-rules/{service}.yaml) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--auto-env` | Auto-detect environment from context (CI/CD env vars) |  |
@@ -379,9 +387,9 @@ usage: nthlayer config set [-h] [--secret] key [value]
 
 | Argument | Description | Default |
 |---|---|---|
-| `key` | Positional. Configuration key (e.g., grafana.url) |  |
+| `key` | Positional. Configuration key (e.g., grafana.profiles.prod.url) |  |
 | `value` | Optional positional. Value to set |  |
-| `--secret` | Prompt for secret value |  |
+| `--secret` | Store the value (prompted if not given) as a secret; the key keeps its path |  |
 
 #### `nthlayer config init`
 
@@ -469,7 +477,7 @@ usage: nthlayer secrets migrate [-h] [--secrets SECRETS [SECRETS ...]] [--dry-ru
 
 List available services.
 
-**Note:** Demo only: reads `tests/fixtures/demo_data.yaml` from the current directory, which the wheel does not ship; elsewhere it exits 1 with `Demo data not found`.
+**Note:** Demo only: prints sample data that ships with the package.
 
 ```
 usage: nthlayer list-services [-h]
@@ -539,7 +547,7 @@ usage: nthlayer grafana [-h] [--base-url BASE_URL] [--token TOKEN] [--org-id ORG
 
 Show Prometheus alert templates.
 
-**Note:** Fails in 5.0.14 with `FileNotFoundError` on `nthlayer_generate/alerts/templates`. The bundled templates are listed on [Technology templates](../integrations/technologies.md).
+The bundled templates are listed on [Technology templates](../integrations/technologies.md).
 
 ```
 usage: nthlayer prometheus-alerts [-h] [--technology TECHNOLOGY] [--limit LIMIT]
@@ -563,36 +571,41 @@ Subcommands: `show`, `list`, `collect`.
 Show SLO details and budget.
 
 ```
-usage: nthlayer slo show [-h] [--file FILE] service
+usage: nthlayer slo show [-h] [--file FILE] [--ref-root DIR] service
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service` | Positional. Service name |  |
 | `--file FILE` | Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 #### `nthlayer slo list`
 
 List all SLOs.
 
 ```
-usage: nthlayer slo list [-h]
+usage: nthlayer slo list [-h] [--ref-root DIR]
 ```
 
-No arguments.
+| Argument | Description | Default |
+|---|---|---|
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 #### `nthlayer slo collect`
 
 Collect metrics and calculate error budget.
 
 ```
-usage: nthlayer slo collect [-h] [--file FILE] [--prometheus-url PROMETHEUS_URL] service
+usage: nthlayer slo collect [-h] [--file FILE] [--ref-root DIR] [--prometheus-url PROMETHEUS_URL]
+                            service
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service` | Positional. Service name |  |
 | `--file FILE` | Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--prometheus-url PROMETHEUS_URL` | Prometheus server URL (or set NTHLAYER_PROMETHEUS_URL) |  |
 
 ### `nthlayer setup`
@@ -619,7 +632,8 @@ Generate Loki LogQL alert rules for a service.
 Page: [nthlayer generate-loki-alerts](../commands/generate-loki-alerts.md), [exit codes](../commands/generate-loki-alerts.md#exit-codes).
 
 ```
-usage: nthlayer generate-loki-alerts [-h] [--output OUTPUT] [--dry-run] service_file
+usage: nthlayer generate-loki-alerts [-h] [--output OUTPUT] [--dry-run] [--ref-root DIR]
+                                     service_file
 ```
 
 | Argument | Description | Default |
@@ -627,6 +641,7 @@ usage: nthlayer generate-loki-alerts [-h] [--output OUTPUT] [--dry-run] service_
 | `service_file` | Positional. Path to service YAML file |  |
 | `--output, -o OUTPUT` | Output file path (default: generated/{service}/loki-alerts.yaml) |  |
 | `--dry-run` | Preview alerts without writing file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 ### `nthlayer validate-metadata`
 
@@ -653,7 +668,7 @@ Validate service.yaml against OPA policies.
 
 Page: [nthlayer validate-spec](../commands/validate-spec.md), [exit codes](../commands/validate-spec.md#exit-codes).
 
-**Note:** Legacy format only; a directory of v2 manifests passes with nothing checked (opensrm-0rnn).
+**Note:** Legacy format only; exits 2 on v2 manifests.
 
 ```
 usage: nthlayer validate-spec [-h] [--policy-dir POLICY_DIR] [--verbose] file_path
@@ -662,7 +677,7 @@ usage: nthlayer validate-spec [-h] [--policy-dir POLICY_DIR] [--verbose] file_pa
 | Argument | Description | Default |
 |---|---|---|
 | `file_path` | Positional. Path to service.yaml file or directory |  |
-| `--policy-dir POLICY_DIR` | Custom policy directory (default: policies/) |  |
+| `--policy-dir POLICY_DIR` | Custom policy directory (default: the policies shipped with nthlayer) |  |
 | `--verbose, -v` | Show detailed output |  |
 
 ### `nthlayer topology`
@@ -678,6 +693,7 @@ Export dependency topology.
 ```
 usage: nthlayer topology export [-h] [--format {json,mermaid,dot}] [--output OUTPUT_FILE]
                                 [--depth DEPTH] [--demo] [--prometheus-url PROMETHEUS_URL]
+                                [--ref-root DIR]
                                 [manifest_file]
 ```
 
@@ -689,6 +705,7 @@ usage: nthlayer topology export [-h] [--format {json,mermaid,dot}] [--output OUT
 | `--depth, -d DEPTH` | Maximum depth from root service |  |
 | `--demo` | Use demo data for sample output |  |
 | `--prometheus-url, -p PROMETHEUS_URL` | Prometheus server URL (or set NTHLAYER_PROMETHEUS_URL) |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 ### `nthlayer ownership`
 
@@ -697,7 +714,7 @@ Show service ownership attribution.
 Page: [nthlayer ownership](../commands/ownership.md), [exit codes](../commands/ownership.md#exit-codes).
 
 ```
-usage: nthlayer ownership [-h] [--env ENVIRONMENT] [--format {table,json}]
+usage: nthlayer ownership [-h] [--ref-root DIR] [--env ENVIRONMENT] [--format {table,json}]
                           [--backstage-url BACKSTAGE_URL] [--pagerduty-token PAGERDUTY_TOKEN]
                           [--k8s-namespace K8S_NAMESPACE] [--codeowners-root CODEOWNERS_ROOT]
                           [--demo]
@@ -707,11 +724,12 @@ usage: nthlayer ownership [-h] [--env ENVIRONMENT] [--format {table,json}]
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--format, -f {table,json}` | Output format (default: table) | `table` |
 | `--backstage-url BACKSTAGE_URL` | Backstage catalog URL (or set NTHLAYER_BACKSTAGE_URL) |  |
 | `--pagerduty-token PAGERDUTY_TOKEN` | PagerDuty API token (or set PAGERDUTY_API_KEY) |  |
-| `--k8s-namespace, --namespace K8S_NAMESPACE` | Kubernetes namespace to search |  |
+| `--k8s-namespace, --namespace K8S_NAMESPACE` | Kubernetes namespace to search (or set NTHLAYER_K8S_NAMESPACE); Kubernetes is queried only when one is named |  |
 | `--codeowners-root CODEOWNERS_ROOT` | Root directory for CODEOWNERS file (default: current dir) |  |
 | `--demo` | Show demo output with sample data |  |
 
@@ -791,7 +809,7 @@ Validate SLO metrics exist in Prometheus.
 Page: [nthlayer validate-slo](../commands/validate-slo.md), [exit codes](../commands/validate-slo.md#exit-codes).
 
 ```
-usage: nthlayer validate-slo [-h] [--env ENVIRONMENT] [--format {table,json}]
+usage: nthlayer validate-slo [-h] [--ref-root DIR] [--env ENVIRONMENT] [--format {table,json}]
                              [--prometheus-url PROMETHEUS_URL] [--demo]
                              service_file
 ```
@@ -799,6 +817,7 @@ usage: nthlayer validate-slo [-h] [--env ENVIRONMENT] [--format {table,json}]
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--env, --environment ENVIRONMENT` | Environment name (dev, staging, prod) |  |
 | `--format, -f {table,json}` | Output format (default: table) | `table` |
 | `--prometheus-url PROMETHEUS_URL` | Prometheus server URL (or set PROMETHEUS_URL env var) |  |
@@ -815,6 +834,7 @@ usage: nthlayer recommend-metrics [-h] [--prometheus-url PROMETHEUS_URL]
                                   [--format {table,json,yaml}]
                                   [--level {required,recommended,all}] [--check] [--show-code]
                                   [--env ENVIRONMENT] [--selector-label SELECTOR_LABEL]
+                                  [--ref-root DIR]
                                   service_file
 ```
 
@@ -828,6 +848,7 @@ usage: nthlayer recommend-metrics [-h] [--prometheus-url PROMETHEUS_URL]
 | `--show-code` | Show instrumentation code snippets |  |
 | `--env, -e ENVIRONMENT` | Environment for variable substitution |  |
 | `--selector-label SELECTOR_LABEL` | Prometheus label for service selection (default: service) | `service` |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 ### `nthlayer alerts`
 
@@ -842,31 +863,29 @@ Subcommands: `evaluate`, `show`, `test`.
 Full pipeline evaluation.
 
 ```
-usage: nthlayer alerts evaluate [-h] [--prometheus-url PROMETHEUS_URL] [--dry-run] [--no-notify]
-                                [--format {table,json}] [--path PATH]
+usage: nthlayer alerts evaluate [-h] [--format {table,json}] [--path PATH] [--ref-root DIR]
                                 [service_file]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Optional positional. Path to service YAML file |  |
-| `--prometheus-url, -p PROMETHEUS_URL` | Prometheus URL (or set NTHLAYER_PROMETHEUS_URL) |  |
-| `--dry-run` | No notifications |  |
-| `--no-notify` | Suppress notifications |  |
 | `--format {table,json}` | Output format (default: table) | `table` |
 | `--path PATH` | Evaluate all manifests in directory |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 #### `nthlayer alerts show`
 
 Show effective alert rules.
 
 ```
-usage: nthlayer alerts show [-h] [--format {table,json,yaml}] service_file
+usage: nthlayer alerts show [-h] [--ref-root DIR] [--format {table,json,yaml}] service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--format {table,json,yaml}` | Output format (default: table) | `table` |
 
 #### `nthlayer alerts test`
@@ -874,28 +893,23 @@ usage: nthlayer alerts show [-h] [--format {table,json,yaml}] service_file
 Simulate burn and show what would fire.
 
 ```
-usage: nthlayer alerts test [-h] [--prometheus-url PROMETHEUS_URL] [--simulate-burn SIMULATE_BURN]
-                            [--no-notify]
-                            service_file
+usage: nthlayer alerts test [-h] [--ref-root DIR] [--simulate-burn SIMULATE_BURN] service_file
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `service_file` | Positional. Path to service YAML file |  |
-| `--prometheus-url, -p PROMETHEUS_URL` | Prometheus URL (or set NTHLAYER_PROMETHEUS_URL) |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--simulate-burn SIMULATE_BURN` | Percentage of budget consumed to simulate (default: 80) | `80.0` |
-| `--no-notify` | Suppress sending notifications to configured channels |  |
 
 ### `nthlayer migrate`
 
-Migrate legacy NthLayer service.yaml to OpenSRM format.
+Migrate a legacy NthLayer service.yaml to an opensrm.nthlayer.io/v2 manifest.
 
-Page: [Migrating a manifest to v2](../commands/migrate.md#nthlayer-migrate-legacy-to-v1).
-
-**Note:** Converts the legacy format to srm/v1, which is deprecated (opensrm-h2zs).
+Page: [Migrating a manifest to v2](../commands/migrate.md#nthlayer-migrate-legacy-to-v2).
 
 ```
-usage: nthlayer migrate [-h] [--output OUTPUT] [--dry-run] [--force] service_yaml
+usage: nthlayer migrate [-h] [--output OUTPUT] [--dry-run] [--force] [--ref-root DIR] service_yaml
 ```
 
 | Argument | Description | Default |
@@ -904,6 +918,7 @@ usage: nthlayer migrate [-h] [--output OUTPUT] [--dry-run] [--force] service_yam
 | `--output, -o OUTPUT` | Output directory (default: same directory as input) |  |
 | `--dry-run` | Print migrated YAML without writing file |  |
 | `--force` | Overwrite existing files |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 
 ### `nthlayer migrate-manifest`
 
@@ -923,7 +938,7 @@ usage: nthlayer migrate-manifest [-h] [--output OUTPUT] [--dry-run] [--force] [-
 | `--output, -o OUTPUT` | Output path for the v2 manifest (default: alongside input as \*.v2.yaml) |  |
 | `--dry-run` | Print the v2 YAML to stdout without writing a file |  |
 | `--force` | Overwrite an existing output file |  |
-| `--allow-lossy` | Write the v2 manifest even though some opensrm/v1 fields have no v2 equivalent (they are listed) |  |
+| `--allow-lossy` | Write the v2 manifest even though some opensrm/v1 fields have no v2 equivalent (each one is listed in a warning) |  |
 | `--service-type SERVICE_TYPE` | spec.service.type to use when an opensrm/v1 manifest has no spec.type |  |
 
 ### `nthlayer simulate`
@@ -933,7 +948,7 @@ Run Monte Carlo SLO reliability simulation.
 Page: [nthlayer simulate](../commands/simulate.md), [exit codes](../commands/simulate.md#exit-codes).
 
 ```
-usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--runs NUM_RUNS]
+usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--ref-root DIR] [--runs NUM_RUNS]
                          [--horizon HORIZON_DAYS] [--seed SEED] [--what-if WHAT_IF]
                          [--format {table,json}] [--min-p-sla MIN_P_SLA] [--demo]
                          manifest_file
@@ -943,6 +958,7 @@ usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--runs NUM_RUNS]
 |---|---|---|
 | `manifest_file` | Positional. Path to the primary service manifest YAML file |  |
 | `--manifests-dir MANIFESTS_DIR` | Directory containing additional manifest files for dependencies |  |
+| `--ref-root DIR` | Load root: a v2 manifest inside DIR may $ref any file inside DIR (default: the manifest's directory) |  |
 | `--runs, -n NUM_RUNS` | Number of Monte Carlo iterations (default: 10000) | `10000` |
 | `--horizon HORIZON_DAYS` | Simulation horizon in days (default: 90) | `90` |
 | `--seed SEED` | Random seed for reproducibility |  |
@@ -1385,10 +1401,10 @@ usage: nthlayer-override-adapter serve [-h] [--config CONFIG] [--host HOST] [--p
 
 ## Sources
 
-- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 5.0.14, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
+- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
 - Console scripts: each package's installed entry points; in source, nthlayer-generate `pyproject.toml:128-130`, nthlayer-core `pyproject.toml:48-49`, nthlayer-workers `pyproject.toml:92-94`, nthlayer-bench `pyproject.toml:36-37`, nthlayer-override-adapter `pyproject.toml:37-38`. Meta-package contents: [Installation](../getting-started/installation.md).
-- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:425-855` (v5.0.14); nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
-- `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`: nthlayer-generate `src/nthlayer_generate/demo.py:77-84` (`tests/fixtures/demo_data.yaml`, exit 1), `:100-172`, `:235-262` (v5.0.14); run with nthlayer-generate 5.0.14 outside a source tree.
-- `grafana`: nthlayer-generate `src/nthlayer_generate/demo.py:298-345`, `:384-400` (v5.0.14).
-- `prometheus-alerts`: nthlayer-generate `src/nthlayer_generate/demo.py:350-370` (v5.0.14); `nthlayer prometheus-alerts --technology postgres --limit 2` with nthlayer-generate 5.0.14.
-- Notes on `init`, `list-templates`, `identity`, `validate-spec`, `migrate` and the environment commands: the linked command pages and their sources.
+- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
+- `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`: nthlayer-generate `src/nthlayer_generate/demo.py:79-86` (sample data), `:103-175`, `:238-265` (v7.2.3); run with nthlayer-generate 7.2.3 outside a source tree.
+- `grafana`: nthlayer-generate `src/nthlayer_generate/demo.py:301-348`, `:387-403` (v7.2.3).
+- `prometheus-alerts`: nthlayer-generate `src/nthlayer_generate/demo.py:353-373` (v7.2.3); `nthlayer prometheus-alerts --technology postgres --limit 2` with nthlayer-generate 7.2.3.
+- Notes on `identity`, `validate-spec` and the environment commands: the linked command pages and their sources.

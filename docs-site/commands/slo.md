@@ -46,7 +46,7 @@ SLO: checkout-latency-p99
 Total: 2 SLO(s) defined
 ```
 
-For `examples/refund-approver.yaml` it also lists the two [judgment SLOs](../concepts/judgment-slos.md), with the ratio complemented into an objective: `maximum_reversal_rate: 0.05` shows as `Objective: 95.0%`, `Window: 7d`. They are labeled `Indicator: availability`, which they are not.
+For `examples/refund-approver.yaml` it also lists the two [judgment SLOs](../concepts/judgment-slos.md), with the ratio complemented into an objective: `maximum_reversal_rate: 0.05` shows as `Objective: 95.0%`, `Window: 7d`. They are labeled `Indicator: judgment (reversal_rate)` and `judgment (high_confidence_failure)`.
 
 ## list
 
@@ -93,16 +93,15 @@ Nothing listened at that address. An SLO needs a query to be measured: here the 
 
 | Code | When |
 |---|---|
-| 0 | `show` and `list` printed; `collect` finished, **even if every SLO errored** |
-| 1 | No manifest found for the name, it does not load, it has no SLOs, or `collect` failed outright |
+| 0 | `show` printed; `list` printed and every manifest loaded; `collect` measured at least one SLO and every query it ran was answered |
+| 1 | No manifest found for the name, it does not load, or it has no SLOs; `list`: a manifest failed to load; `collect`: a query failed or returned no data, or no SLO was measured |
 
 ## Limits
 
-- `collect` exits `0` when Prometheus is unreachable for every SLO, so it is not a CI check (opensrm-zpc2).
-- `list` skips any manifest that fails to load without saying so (a `$ref` it cannot resolve, for example). When it finds nothing it suggests the legacy `resources: - kind: SLO` shape, and `show` on a manifest with no SLOs suggests srm/v1 and legacy shapes; write srm/v2 instead (see [SLOs](../concepts/slos.md)).
-- Judgment SLOs are shown as `Indicator: availability`.
+- `collect` reports an SLO with no query of its own but does not count it, so exit `0` means the SLOs it could query were answered, not that every SLO was measured, nor that their budgets are healthy.
+- `show` on a manifest with no SLOs suggests srm/v1 and legacy shapes; write srm/v2 instead (see [SLOs](../concepts/slos.md)).
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer slo --help` and each subcommand's `--help`; `show` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`, `show` without `--file`, `list` with and without `services/`, `collect` with the default URL and an unreachable one
-- nthlayer-generate: `src/nthlayer_generate/cli/slo.py:70-163` (show; `services/` and `examples/services/` at `:85-86`, not found or load error return 1 at `:91-101`, no SLOs: v1 and legacy hints and return 1 at `:105-119`), `:166-228` (list: load failures skipped at `:199-200`, legacy hint at `:204-211`), `:231-308` (collect: default URL at `:239`, returns 0 after printing results), `:457-480` (flags)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer slo --help` and each subcommand's `--help`; `show` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`, `show` without `--file`, `list` with and without `services/` and with a manifest that does not load, `collect` with the default URL and an unreachable one
+- nthlayer-generate: `src/nthlayer_generate/cli/slo.py:95-199` (show; `services/` and `examples/services/` at `:115-116`, not found or load error return 1 at `:121-133`, no SLOs: v1 and legacy hints and return 1 at `:137-151`), `:202-292` (list: load failures printed and exit 1 at `:255-258`, `:292`), `:295-396` (collect: default URL at `:308`, exit code at `:388-396`), `:545-571` (flags)

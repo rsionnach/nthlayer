@@ -53,8 +53,9 @@ if not os.path.exists(base + ".code"):
     sys.exit(99)
 code = int(open(base + ".code").read())
 if key == "apply" and code == 0:
-    # A stand-in for the files a successful apply writes (5.0.14 writes none
-    # when it fails), named per call so a test can tell runs apart.
+    # A stand-in for the files a successful apply writes (the pinned generate
+    # writes none when the manifest does not load), named per call so a test
+    # can tell runs apart.
     outdir = args[args.index("--output-dir") + 1]
     os.makedirs(outdir, exist_ok=True)
     open(os.path.join(outdir, "generated-" + str(os.getpid())), "w").close()
@@ -155,6 +156,14 @@ def test_install_step_pins_the_recorded_release():
     install = next(s for s in load_action()["runs"]["steps"] if "pip install" in s.get("run", ""))
     pins = re.findall(r"nthlayer-generate==([0-9][^' ]*)", install["run"])
     assert pins == [recorded_version()]
+
+
+@pytest.mark.parametrize("name", ["pass", "fail"])
+def test_the_recordings_come_from_the_recorded_release(name):
+    # plan's SARIF names the generate that wrote it, so VERSION cannot be moved
+    # by hand without re-recording.
+    sarif = json.loads((FIXTURES / name / "plan-sarif.file").read_text())
+    assert [run["tool"]["driver"]["version"] for run in sarif["runs"]] == [recorded_version()]
 
 
 def test_recorded_scenarios_are_the_expected_outcomes():
@@ -348,7 +357,7 @@ def test_unsupported_command_fails(tmp_path, command):
 @pytest.mark.parametrize("command", ["plan", "validate", "apply"])
 @pytest.mark.parametrize("service", ["missing.yaml", ""])
 def test_missing_manifest_fails_even_with_fail_on_none(tmp_path, command, service):
-    # generate 5.0.14 would report a missing manifest as an ordinary failed
+    # the pinned generate would report a missing manifest as an ordinary failed
     # check (exit 1); the action refuses before calling it, so nothing is
     # replayed. The "fail" fixtures are there only for a regression that calls.
     out, _, _ = run_action(
