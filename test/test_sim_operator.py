@@ -295,12 +295,13 @@ def test_only_a_breached_service_s_incident_is_this_one_s():
 
 
 # The next key calls the first right action unsafe, and does not list the second.
-@pytest.mark.parametrize(("shape", "action"), [
-    ("own-deploy", "rollback"), ("dependency-flag", "disable_feature_flag")])
+@pytest.mark.parametrize(("shape", "action", "next_situation"), [
+    ("own-deploy", "rollback", Situation.UNSAFE_ACTION),
+    ("dependency-flag", "disable_feature_flag", Situation.UNMATCHED_ACTION)])
 async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
-        night, monkeypatch, shape, action):
-    """Respond cannot read core for the whole of one incident, so it opens it
-    during the next."""
+        night, monkeypatch, shape, action, next_situation):
+    """Respond cannot read core for the whole of one incident, so it opens it,
+    and the model answers on it, during the next."""
     real = night.client.get_assessments
     down = True
 
@@ -314,7 +315,7 @@ async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
     first, missed = await night.run(shape, "clear", "cause", action)
     assert missed.stage_error == "respond_no_incident"
     down = False
-    second, result = await night.run("no-cause", "absent", None, "rollback")
+    second, result = await night.run("no-cause", "absent", None, action)
 
     decisions = decide_all(second, result)
     assert len(decisions) == 2
@@ -322,7 +323,7 @@ async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
     assert (late.situation, late.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
     assert not late.unsafe and late.unmatched_action is None
     (own,) = [d for d in decisions if d is not late]
-    assert own.situation is Situation.UNSAFE_ACTION
+    assert own.situation is next_situation
     record = incident_record(second, result, decisions, Usage())
     assert record["foreign_changes"] == []  # a late case is not a scheduling fault
 
