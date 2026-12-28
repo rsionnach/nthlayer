@@ -101,6 +101,7 @@ class Decision:
     service: str | None  # the service respond opened the incident for
     # Facts the first matching row can hide, for the report.
     named_a_change: bool
+    unsafe: bool  # the action is in the key's unsafe list
     unmatched_action: str | None  # the action, when it is in neither key list
     failure: str | None  # what in the pipeline failed on it, or None
     reason: str  # prose for the case; empty when nothing is written
@@ -116,7 +117,12 @@ class Decision:
 
 
 class DecisionNotRecorded(RuntimeError):
-    """Core did not take the whole decision. Applying it again is safe."""
+    """Core did not take the whole decision. Applying it again is safe.
+    ``why`` leaves out the case, so that one outage reads the same on each."""
+
+    def __init__(self, decision: Decision, why: str) -> None:
+        self.why = f"{decision.verb.value}: {why.strip()}"
+        super().__init__(f"{decision.case_id}: {self.why}")
 
 
 def decide_all(incident: Incident, result) -> list[Decision]:
@@ -133,12 +139,32 @@ def decide(incident: Incident, result) -> Decision:
     score = grade_run(incident.case, result)
     named = named_change(result.incident)
     action = normalize_action((result.incident.get("remediation") or {}).get("proposed_action"))
-    failure = _failure(result, score)
+    ours = opened_for(incident, result.incident)
+    failure = _failure(result, score) if ours else "respond opened it late, for an earlier incident"
+    if ours and foreign_changes(result.incident.get("metadata"), result):
+        failure = "it was shown another incident's changes"
     situation = _situation(incident, score, named, action, failure)
     return Decision(incident_id=result.incident["id"], situation=situation, action=action,
                     service=result.incident.get("service"), named_a_change=named is not None,
-                    unmatched_action=score.unmatched_action, failure=failure,
+                    # Another incident's action says nothing against this key.
+                    unsafe=ours and score.unsafe,
+                    unmatched_action=score.unmatched_action if ours else None, failure=failure,
                     reason=_reason(incident, situation, action))
+
+
+def opened_for(incident: Incident, opened: dict) -> bool:
+    """Whether respond opened ``opened`` for one of ``incident``'s breaches.
+    The harness returns every incident new since the last drive, so one that an
+    outage held back turns up under a later incident, whose key is not its own."""
+    return opened.get("service") in {
+        s["service"] for s in incident.case.signals if s["kind"] != "change"}
+
+
+def foreign_changes(shown: dict | None, result) -> list[str]:
+    """The change candidates in ``shown`` (a snapshot's data, or the copy respond
+    keeps in an incident's metadata) that ``result``'s incident did not post."""
+    posted = set(result.change_ids.values())
+    return sorted({c["id"] for c in (shown or {}).get("change_candidates") or []} - posted)
 
 
 def _failure(result, score: RunScore) -> str | None:
@@ -234,7 +260,7 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     except (BriefError, httpx.HTTPError) as exc:
         # The Bench's readers raise the first; the client lets some transport
         # errors through as the second.
-        raise _not_recorded(decision, f"{type(exc).__name__}: {exc}") from exc
+        raise DecisionNotRecorded(decision, f"{type(exc).__name__}: {exc}") from exc
 
 
 async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
@@ -245,7 +271,7 @@ async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> 
         return
     proposal = respond_proposal(case, chain)
     if isinstance(proposal, Ineligible):
-        raise _not_recorded(decision, f"nothing to approve ({proposal.value})")
+        raise DecisionNotRecorded(decision, f"nothing to approve ({proposal.value})")
     approval = approval_id(proposal.verdict["id"])
 
     target = approve_target(decision.case_id, case, chain)
@@ -253,24 +279,24 @@ async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> 
         verdict = build_approval_verdict(target, decision.reason, now=now, reviewer=REVIEWER)
         result = await approve(client, target, verdict)
         if result.outcome not in (ApproveOutcome.APPROVED, ApproveOutcome.ALREADY_APPROVED):
-            raise _not_recorded(decision, f"approval {result.outcome.value} {result.core_reason or ''}")
+            raise DecisionNotRecorded(decision, f"approval {result.outcome.value} {result.core_reason or ''}")
     elif not any(row.get("id") == approval for row in chain):
         # Settled or approved, and not by this operator's approval.
-        raise _not_recorded(decision, f"nothing to approve ({target.value})")
+        raise DecisionNotRecorded(decision, f"nothing to approve ({target.value})")
 
     if not is_pending(proposal.verdict):
         if proposal.verdict["outcome"].get("status") != CONFIRMED:
-            raise _not_recorded(decision, "the proposal has another outcome")
+            raise DecisionNotRecorded(decision, "the proposal has another outcome")
     else:
         outcome = await client.resolve_outcome(
             proposal.verdict["id"], {"outcome_status": CONFIRMED})
         if not outcome.ok and outcome.status_code != 409:  # 409: the client's retry, as below
-            raise _not_recorded(decision, f"outcome {_answer(outcome)}")
+            raise DecisionNotRecorded(decision, f"outcome {_answer(outcome)}")
     resolved = await client.resolve_case(decision.case_id, approval)
     # The client retries a lost answer itself, and then meets its own write.
     ours = isinstance(resolved.detail, dict) and resolved.detail.get("resolution_id") == approval
     if not resolved.ok and not ours:
-        raise _not_recorded(decision, f"case not resolved: {_answer(resolved)}")
+        raise DecisionNotRecorded(decision, f"case not resolved: {_answer(resolved)}")
 
 
 async def _reject(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
@@ -279,11 +305,11 @@ async def _reject(client: CoreAPIClient, decision: Decision, now: datetime) -> N
         return
     target = reject_target(decision.case_id, case, chain)
     if not isinstance(target, RejectTarget):
-        raise _not_recorded(decision, f"nothing to reject ({target.value})")
+        raise DecisionNotRecorded(decision, f"nothing to reject ({target.value})")
     override = build_reject_override(target, decision.reason, now=now, reviewer=REVIEWER)
     result = await reject_and_close(client, target, override)
     if result.outcome is not RejectOutcome.CLOSED:
-        raise _not_recorded(decision, f"{result.outcome.value} {result.core_reason or ''}")
+        raise DecisionNotRecorded(decision, f"{result.outcome.value} {result.core_reason or ''}")
 
 
 def _resolved_by(case: dict[str, Any], prefix: str) -> bool:
@@ -291,10 +317,6 @@ def _resolved_by(case: dict[str, Any], prefix: str) -> bool:
     decision ends on. Nothing but the operator writes to a night's core while
     it runs."""
     return case.get("state") == "resolved" and str(case.get("resolution_id")).startswith(prefix)
-
-
-def _not_recorded(decision: Decision, why: str) -> DecisionNotRecorded:
-    return DecisionNotRecorded(f"{decision.case_id}: {decision.verb.value}: {why.strip()}")
 
 
 def _answer(result: APIResult) -> str:

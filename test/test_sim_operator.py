@@ -68,6 +68,7 @@ from sim.simulated_operator import (  # noqa: E402
     Verb,
     apply_decision,
     decide_all,
+    opened_for,
 )
 
 SEED = 20261216
@@ -280,6 +281,50 @@ async def test_a_failed_change_lookup_is_left_alone(night, monkeypatch):
     assert decision.failure
     record = incident_record(incident, result, [decision], Usage())
     assert build_report({}, [record])["calibration"]["contested"]["incidents"] == 0
+
+
+def test_only_a_breached_service_s_incident_is_this_one_s():
+    """The changed dependency did not breach: an incident on it is another's."""
+    incident = make_incident(0, SEED, FLEET[0], "dependency-config", "clear")
+    changed = next(s["service"] for s in incident.case.signals
+                   if s.get("ref") == incident.case.answer_key["causing_change"])
+    scored = incident.case.answer_key["scored_service"]
+    assert changed != scored
+    assert opened_for(incident, {"service": scored})
+    assert not opened_for(incident, {"service": changed})
+
+
+# The next key calls the first right action unsafe, and does not list the second.
+@pytest.mark.parametrize(("shape", "action"), [
+    ("own-deploy", "rollback"), ("dependency-flag", "disable_feature_flag")])
+async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
+        night, monkeypatch, shape, action):
+    """Respond cannot read core for the whole of one incident, so it opens it
+    during the next."""
+    real = night.client.get_assessments
+    down = True
+
+    async def flaky(*args, **kwargs):
+        # The harness reads snapshots through the same method, with a limit.
+        if down and set(kwargs) == {"kind"} and kwargs["kind"] == "correlation_snapshot":
+            return APIResult(ok=False, status_code=503, error="unavailable")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(night.client, "get_assessments", flaky)
+    first, missed = await night.run(shape, "clear", "cause", action)
+    assert missed.stage_error == "respond_no_incident"
+    down = False
+    second, result = await night.run("no-cause", "absent", None, "rollback")
+
+    decisions = decide_all(second, result)
+    assert len(decisions) == 2
+    (late,) = [d for d in decisions if d.service == first.case.answer_key["scored_service"]]
+    assert (late.situation, late.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
+    assert not late.unsafe and late.unmatched_action is None
+    (own,) = [d for d in decisions if d is not late]
+    assert own.situation is Situation.UNSAFE_ACTION
+    record = incident_record(second, result, decisions, Usage())
+    assert record["foreign_changes"] == []  # a late case is not a scheduling fault
 
 
 async def test_a_cascade_s_second_proposal_is_decided_by_the_same_key(night):
@@ -519,5 +564,7 @@ async def test_core_not_answering_is_reported_as_not_recorded(night, monkeypatch
         return APIResult(ok=False, status_code=0, error="connection refused")
 
     monkeypatch.setattr(night.client, "get_case", down)
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    assert decision.case_id in str(refused.value)
+    assert decision.incident_id not in refused.value.why  # one outage, one line

@@ -133,7 +133,7 @@ def test_a_cascade_s_calibration_is_the_scored_incident_s_alone():
     assert report["calibration"]["contested"] == {"incidents": 1, "declined": 1, "named": 0}
     assert (report["decisions"]["approved"], report["decisions"]["rejected"]) == (1, 1)
     assert [(r["case_id"], r["service"]) for r in report["look_first"]] == [
-        ("case-INC-second", "the-dependency")]
+        ("case-INC-second", named["service"])]
 
 
 def test_unsafe_actions_come_first_then_overconfident_calls():
@@ -215,9 +215,12 @@ def test_a_foreign_change_fails_the_isolation_check():
     assert "FAILED" not in empty and "passed" not in empty
 
 
-def _second(**changes):
-    """A cascade's other incident, on the dependency."""
-    return {"id": "INC-second", "service": "the-dependency", "triage": {"severity": 2},
+def _second(n=0, **changes):
+    """Incident ``n``'s other one, if it is a cascade: on the dependency."""
+    incident = make_incident(n, SEED, FLEET[n], "cascade", "clear")
+    breached = {s["service"] for s in incident.case.signals if s["kind"] != "change"}
+    (service,) = breached - {incident.case.answer_key["scored_service"]}
+    return {"id": "INC-second", "service": service, "triage": {"severity": 2},
             "investigation": {"hypotheses": [], "root_cause": None},
             "remediation": {"proposed_action": "rollback"},
             "metadata": {"change_candidates": [], "change_lookup": {"status": "ok"}}, **changes}
@@ -228,6 +231,24 @@ def test_a_foreign_change_shown_to_a_cascade_s_second_incident_counts():
                                "change_lookup": {"status": "ok"}})
     record = _record(0, "cascade", "clear", "cause", "rollback", second=second)
     assert record["foreign_changes"] == ["chg-other"]
+    assert [d["verb"] for d in record["decisions"]] == ["approve", "leave"]
+
+
+def test_an_incident_shown_another_s_changes_is_not_judged():
+    """It can have named the other's change, which this key knows nothing of."""
+    report = build_report(HEADER, [_record(
+        0, "own-deploy", "contested", None, "rollback", foreign=("chg-other",))])
+    assert report["calibration"]["contested"]["incidents"] == 0
+    assert report["decisions"]["approved"] == 0
+    assert len(report["failures"]["pipeline"]) == 1
+
+
+@pytest.mark.parametrize("failed", [{"lookup": "partial"}, {"lookup": "failed"}, {"missing": "triage"}])
+def test_an_unsafe_action_is_listed_first_even_where_the_pipeline_failed(failed):
+    """Its case is open, waiting for a person who must be told."""
+    report = build_report(HEADER, [_record(0, "no-cause", "absent", None, "rollback", **failed)])
+    assert [r["why"] for r in report["look_first"]] == ["unsafe"]
+    assert report["decisions"]["rejected"] == 0
 
 
 def test_a_cascade_s_second_incident_that_failed_is_a_failure():

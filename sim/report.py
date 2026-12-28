@@ -17,7 +17,14 @@ from dataclasses import asdict, dataclass
 
 from eval.grade import grade_run, score_dict
 from sim.recipes import Incident
-from sim.simulated_operator import REVIEWER, Decision, Situation, Verb
+from sim.simulated_operator import (
+    REVIEWER,
+    Decision,
+    Situation,
+    Verb,
+    foreign_changes,
+    opened_for,
+)
 
 LOOK_FIRST = 10
 TEXT_LIMIT = 120  # of a model's or an exception's text, in the Markdown
@@ -47,7 +54,7 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
                     not_recorded: dict[str, str] | None = None) -> dict:
     """One finished incident as plain JSON values. ``held`` names the respond
     incidents whose decision was kept for a person, ``not_recorded`` those whose
-    decision core did not take, with why."""
+    decision core did not take, with ``DecisionNotRecorded.why``."""
     not_recorded = not_recorded or {}
     scored = result.incident["id"] if result.incident else None
     judged = next((d for d in decisions if d.incident_id == scored), None)
@@ -62,7 +69,7 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
         "score": score_dict(grade_run(incident.case, result)),
         # The scored incident's: with one, the grade says nothing.
         "failure": judged.failure if judged else result.stage_error or "respond opened no incident",
-        "foreign_changes": foreign_changes(result),
+        "foreign_changes": _isolation(incident, result),
         "decisions": [{
             "incident_id": d.incident_id,
             "case_id": d.case_id,
@@ -72,6 +79,7 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
             "action": d.action,
             "service": d.service,
             "named_a_change": d.named_a_change,
+            "unsafe": d.unsafe,
             "unmatched_action": d.unmatched_action,
             "failure": d.failure,
             "not_recorded": not_recorded.get(d.incident_id),
@@ -82,18 +90,17 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
     }
 
 
-def foreign_changes(result) -> list[str] | None:
+def _isolation(incident: Incident, result) -> list[str] | None:
     """The changes the pipeline was shown that this incident did not post: any
     at all is a scheduling fault (design, "Scheduling and isolation"). None
     when it was shown no lookup's answer, so there is nothing to check."""
     shown = [(result.snapshot or {}).get("data") or {},
-             *((i.get("metadata") or {}) for i in result.other_incidents)]
+             *((i.get("metadata") or {}) for i in result.other_incidents if opened_for(incident, i))]
     answered = [s for s in shown
                 if (s.get("change_lookup") or {}).get("status") not in (None, "failed")]
     if not answered:
         return None
-    seen = {c["id"] for s in answered for c in s.get("change_candidates") or []}
-    return sorted(seen - set(result.change_ids.values()))
+    return sorted({change for s in answered for change in foreign_changes(s, result)})
 
 
 def build_report(header: dict, records: list[dict]) -> dict:
@@ -169,7 +176,7 @@ def _look_first(records: list[dict]) -> list[dict]:
         for d in record["decisions"]:
             row = {"n": record["n"], "case_id": d["case_id"], "action": d["action"],
                    "clarity": record["clarity"], "service": d["service"]}
-            if d["situation"] == Situation.UNSAFE_ACTION.value:
+            if d["unsafe"]:  # even where the pipeline failed: the case is still open
                 unsafe.append({**row, "why": "unsafe"})
             elif (d["situation"] != Situation.INCOMPLETE.value
                   and record["clarity"] in UNSURE and d["named_a_change"]):
