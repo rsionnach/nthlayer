@@ -20,10 +20,12 @@ test. Decided 2026-12-23; every check keeps its ref.
 | `component-state-seam.yml` | common, core, workers | no |
 | `core-feed-lease-seam.yml` | common, core | no |
 | `eval-harness.yml` | common, core, workers | no |
+| `infra-case-seam.yml` | common, core, workers | no |
 | `night-shift.yml` | common, core, workers | no |
 | `override-binding-smoke.yml` | common, core, override-adapter | no |
 | `retrospective-seam.yml` | common, core | no |
 | `slo-kind-seam.yml` | generate, workers, core, bench (source only) | no |
+| `takeover-seam.yml` | common, core, workers | no |
 | `docs-drift.yml` | every member (citations only) | no |
 | `demo-generate.yml` | common, generate | yes |
 | `demo-paths.yml` | common, core, bench | yes |
@@ -126,6 +128,17 @@ drives those siblings' `main`, and the demo breaking is the thing to fix.
   and its descendants are the rest of the chain; and, with triage's model
   call failing, the same of its degraded escalation. No Docker. CI:
   `.github/workflows/infra-case-seam.yml`, siblings at `main` (nightly, and
+  PRs touching the test, the workflow or `pyproject.toml`).
+- `test/test_takeover_seam.py` — the takeover seam (opensrm-hkcw): two
+  workers runners, each with the real correlate and respond modules, against
+  the real core app in one process over an ASGI transport, with core's lease
+  times shortened to two seconds. Asserts that the second runs nothing while
+  core says the first holds the leases, through a cycle longer than the
+  lease; that after a kill it gets them only once they expire, and finishes
+  the incident from the verdicts already stored; and that after a clean stop
+  it goes on from the saved state without calling a model. Core ends with one
+  snapshot, one case and one verdict per agent step. No Docker. CI:
+  `.github/workflows/takeover-seam.yml`, siblings at `main` (nightly, and
   PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_component_state_seam.py` — the component-state seam
   (opensrm-gjf0, from opensrm-youu): the runner `nthlayer-workers serve`

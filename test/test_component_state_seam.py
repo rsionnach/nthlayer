@@ -15,9 +15,9 @@ own keys. This file runs the seam itself, core and workers in one process:
    runner's own shutdown save (``_persist_all_state``) PUTs every module's
    ``get_state()`` to core's app over an ASGI transport, into a real Store.
 3. A second ``main()`` builds fresh modules, and that runner's own restore
-   (``_restore_all_state``) GETs each state back from core and hands it to
-   ``restore_state``. Each fresh module's ``get_state()`` must then equal what
-   the first one saved.
+   (``_restore_module``, per module) GETs each state back from core and hands
+   it to ``restore_state``. Each fresh module's ``get_state()`` must then equal
+   what the first one saved.
 
 Each seed is shaped from its module's ``get_state()`` in nthlayer-workers
 (named per entry), not from what ``restore_state`` happens to accept; respond's
@@ -252,8 +252,8 @@ async def test_state_survives_a_restart_through_core(runners):
         result = await before.client.get_component_state(name)
         assert result.ok, f"{name}: core holds no state after the save ({result.status_code})"
 
-    await after._restore_all_state()
-    unrestored = sorted(reg.module.name for reg in after._modules if not reg.restored)
+    unrestored = [reg.module.name for reg in after._modules
+                  if not await after._restore_module(reg)]
     assert unrestored == [], f"the runner left these unrestored: {unrestored}"
     restored = {name: await module.get_state() for name, module in restoring.items()}
     for name in saving:

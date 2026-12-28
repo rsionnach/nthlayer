@@ -656,6 +656,12 @@ examples, generator-specific scripts.
     core, core and workers in one process, siblings at `main`; nightly, and on
     PRs/pushes touching the test, the workflow or `pyproject.toml`
     (opensrm-jxp4, from opensrm-czlx).
+  - `takeover-seam.yml` — `test/test_takeover_seam.py`: two workers runners
+    against the real core app in one process, siblings at `main`; the one
+    that stands by takes over when the other is killed or stops, and core
+    ends with one snapshot, one case and one verdict per agent step;
+    nightly, and on PRs/pushes touching the test, the workflow or
+    `pyproject.toml` (opensrm-hkcw).
   - `eval-harness.yml` — `test/test_eval_harness.py`,
     `test/test_eval_grade.py` and `test/test_eval_harness_drive.py`
     (cases on one core with shared modules, opensrm-tmws): the respond
