@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -34,12 +34,12 @@ import pytest
 from httpx import ASGITransport
 from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.cloudevents import wrap_verdict
-from nthlayer_common.verdicts import create, to_dict
 from nthlayer_core import server
 from nthlayer_core.catalogue import ManifestCatalogue
 from nthlayer_core.store import Store
 from nthlayer_workers.correlate.worker import CorrelateSessionModule
 from nthlayer_workers.leases import LeaseTimes
+from nthlayer_workers.measure.verdict_shape import slo_breach_verdict
 from nthlayer_workers.respond.config import RespondConfig
 from nthlayer_workers.respond.types import AgentRole, IncidentState
 from nthlayer_workers.respond.worker import RespondModule
@@ -122,17 +122,14 @@ async def _all_verdicts(client) -> dict:
 
 
 async def _post_breach(client) -> str:
-    breach = create(
-        subject={"type": "agent_output", "ref": SERVICE, "summary": "breach", "service": SERVICE},
-        judgment={"action": "flag", "confidence": 0.9, "reasoning": "over target"},
-        producer={"system": "nthlayer-measure"},
-        metadata={"custom": {"slo_name": "reversal_rate", "current_value": 0.2, "target": 0.05}})
-    breach.verdict_type = "quality_breach"
-    breach.service = SERVICE
-    breach.timestamp = datetime.now(UTC) - timedelta(seconds=30)
-    posted = await client.submit_verdict(wrap_verdict(to_dict(breach), component="measure"))
+    """The verdict measure writes when a judgment SLO starts to breach."""
+    breach = slo_breach_verdict(
+        verdict_id="vrd-breach-checkout-reversal_rate-0", service=SERVICE,
+        slo_name="reversal_rate", slo_key=f"{SERVICE}:reversal_rate", severity="high",
+        judgment_type="reversal_rate", target=98.5, current_value=92.0, evaluation_id=None)
+    posted = await client.submit_verdict(wrap_verdict(breach, component="measure"))
     assert posted.ok, posted
-    return breach.id
+    return breach["id"]
 
 
 async def test_repeated_work_leaves_one_snapshot_one_case_and_one_verdict_a_step(core):
