@@ -19,7 +19,7 @@ nthlayer --version
 ```
 
 ```
-nthlayer version 5.0.14
+nthlayer version 7.2.3
 ```
 
 Every `nthlayer` command on this site is this package's CLI.
@@ -64,7 +64,7 @@ There is no single repository to install in editable mode. Each package is its o
 
 - nthlayer: `meta-package/pyproject.toml:6-7` (name, version), `:11` (Python), `:44-49` (dependency ranges), `:57-60` (no scripts; scripts come from the tiers)
 - nthlayer: `README.md:82-91` (start with the compiler)
-- nthlayer-generate: `pyproject.toml:11` (Python), `:125-127` (`nthlayer` and `nthlayer-generate` both run `nthlayer_generate.demo:main`); `src/nthlayer_generate/demo.py:433` (`-V/--version`); version output from `nthlayer --version`, nthlayer-generate 5.0.14
+- nthlayer-generate: `pyproject.toml:11` (Python), `:125-127` (`nthlayer` and `nthlayer-generate` both run `nthlayer_generate.demo:main`); `src/nthlayer_generate/demo.py:436` (`-V/--version`); version output from `nthlayer --version`, nthlayer-generate 7.2.3, run 2026-12-28
 - nthlayer-core: `pyproject.toml:48-49`
 - nthlayer-workers: `pyproject.toml:88-90`
 - nthlayer-bench: `pyproject.toml:36-37`

@@ -48,7 +48,7 @@ Targets are ratios from 0 to 1, never percentages. `maximum_reversal_rate: 0.05`
 
 ## What generate builds
 
-`nthlayer apply refund-approver.yaml` (nthlayer-generate 5.0.14) writes a `refund-approver_judgment_metrics` recording rule group:
+`nthlayer apply refund-approver.yaml` (nthlayer-generate 7.2.3) writes a `refund-approver_judgment_metrics` recording rule group:
 
 ```yaml
 - name: refund-approver_judgment_metrics
@@ -108,7 +108,7 @@ From the `quality_breach` verdict, correlate and respond open an incident; see [
 
 - opensrm: `spec/v2/AUTHORING.md:356-427` (§4.4, §4.5), `:597-620` (§5), `:817-841` (§5.6 breach actions)
 - nthlayer docs: `docs-site/examples/refund-approver.yaml`
-- nthlayer-generate 5.0.14 output: `recording-rules.yaml`, `alerts.yaml`, `dashboard.json` from `nthlayer apply` on refund-approver.yaml
+- nthlayer-generate 7.2.3, run 2026-12-28, output: `recording-rules.yaml`, `alerts.yaml`, `dashboard.json` from `nthlayer apply` on refund-approver.yaml
 - nthlayer-generate: `src/nthlayer_generate/generators/judgment_threshold_alerts.py:1-21` (which threshold types get alerts)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:805-871` (judgment SLO loading), `src/nthlayer_common/manifest/target_validation.py:203-221` (ceiling to SLI floor)
 - nthlayer-workers: `src/nthlayer_workers/measure/adapters/prometheus.py:255-320` (queries by type)

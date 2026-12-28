@@ -82,7 +82,7 @@ The following resources will be created:
      └ Unknown (2 alerts)
 
   ✓ Dashboard    1 generated
-     └ checkout-api-dashboard (12+ panels)
+     └ checkout-api-dashboard (5 panels)
 
   ✓ Recording    15 rules
      └ checkout-api_slo_metrics (11 rules)
@@ -141,7 +141,7 @@ groups:
 
 `alerts.yaml` holds one `SLONotEvaluable` alert per SLO, which fires when the SLO's ratio is missing or NaN for an hour. The burn-rate alerts are declared in the Sloth spec (`page_alert` and `ticket_alert` under each SLO's `alerting:`), for Sloth to compile. The dashboard's uid is `checkout-api-overview`.
 
-Load the rule files into Prometheus and import the dashboard into Grafana. `apply --push-grafana` pushes the dashboard (needs `NTHLAYER_GRAFANA_URL`) and `apply --push-ruler` pushes the alerts to a Mimir or Cortex ruler (needs `MIMIR_RULER_URL`); see [apply](../commands/apply.md).
+Load the rule files into Prometheus and import the dashboard into Grafana. `apply --push-grafana` pushes the dashboard (needs `NTHLAYER_GRAFANA_URL` and `NTHLAYER_GRAFANA_API_KEY`) and `apply --push-ruler` pushes the recording rules and alerts to a Mimir or Cortex ruler (needs `MIMIR_RULER_URL`); see [apply](../commands/apply.md).
 
 ## Next steps
 
@@ -152,6 +152,6 @@ Load the rule files into Prometheus and import the dashboard into Grafana. `appl
 ## Sources
 
 - nthlayer: `docs-site/examples/checkout-api.yaml`, `docs-site/examples/slos/checkout-latency-p99.yaml`
-- All command output: `nthlayer validate|plan|apply` from nthlayer-generate 5.0.14, run on the example (the error is nthlayer-generate 7.2.3 on the same manifest with `tier: gold`)
-- nthlayer-generate: `src/nthlayer_generate/demo.py:440` (`plan`), `:461-498` (`apply`, `--output-dir`, `--push-grafana`, `--push-ruler`), `:600` (`validate`); `src/nthlayer_generate/orchestrator.py:97-98` (default `generated/<service>`); `src/nthlayer_generate/orchestration/handlers.py:52` (`sloth/`), `:92` (`alerts.yaml`), `:125` (`dashboard.json`), `:166` (`recording-rules.yaml`), `:336` (`backstage.json`)
+- All command output: `nthlayer validate|plan|apply` from nthlayer-generate 7.2.3, run 2026-12-28, on the example (the error is the same manifest with `tier: gold`)
+- nthlayer-generate: `src/nthlayer_generate/demo.py:443` (`plan`), `:465-517` (`apply`, `--output-dir`, `--push-grafana`, `--push-ruler`), `:623` (`validate`); `src/nthlayer_generate/orchestrator.py:111-112` (default `generated/<service>`); `src/nthlayer_generate/orchestration/handlers.py:52` (`sloth/`), `:93` (`alerts.yaml`), `:146` (`dashboard.json`), `:186` (`recording-rules.yaml`), `:356` (`backstage.json`)
 - nthlayer-common: `src/nthlayer_common/manifest/models.py:1182-1187` (unknown tier refused)

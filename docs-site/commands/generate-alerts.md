@@ -8,7 +8,7 @@ The file can hold three kinds of alert:
 - **Judgment-threshold alerts**, `AIGate<Type><Bound>Breach` and `AIGate<Type><Bound>NotEvaluable`, for the `judgment_threshold` bounds that have a recording rule: `calibration` and `feedback_latency`. `segments`, `stability` and `audit_backlog` bounds get no alert.
 - **Dependency alerts** from the bundled [awesome-prometheus-alerts](https://github.com/samber/awesome-prometheus-alerts) templates, one set per dependency technology.
 
-**For a v2 manifest you get the first two kinds only.** A v2 dependency has no way to declare its technology, so no dependency template is selected (opensrm-fyo4). Separately, the published 5.0.14 package does not ship the template files, so even a manifest that names a technology gets `Error loading alerts - No such file or directory`. See [Technology templates](../integrations/technologies.md).
+**For a v2 manifest you get the first two kinds only.** A v2 dependency has no way to declare its technology, so no dependency template is selected (opensrm-fyo4). See [Technology templates](../integrations/technologies.md).
 
 Burn-rate alerts are not in this file. They are in the Sloth spec that `apply` writes (`sloth/<service>.yaml`, `ticket_alert` and, for `critical` services, `page_alert`). See [Service tiers](../concepts/tiers.md) and [generate-slo](generate-slo.md).
 
@@ -16,8 +16,8 @@ Burn-rate alerts are not in this file. They are in the Sloth spec that `apply` w
 
 ```console
 $ nthlayer generate-alerts --help
-usage: nthlayer generate-alerts [-h] [--output OUTPUT] [--env ENVIRONMENT]
-                                [--auto-env] [--dry-run]
+usage: nthlayer generate-alerts [-h] [--ref-root DIR] [--output OUTPUT]
+                                [--env ENVIRONMENT] [--auto-env] [--dry-run]
                                 [--runbook-url RUNBOOK_URL]
                                 [--notification-channel NOTIFICATION_CHANNEL]
                                 [--grafana-url GRAFANA_URL]
@@ -28,6 +28,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --output, -o OUTPUT   Output file path (default:
                         generated/alerts/{service}.yaml)
   --env, --environment ENVIRONMENT
@@ -120,22 +122,21 @@ Tier filtering applies only to dependency templates: `critical` keeps every temp
 | 0 | Alerts written, or previewed with `--dry-run` |
 | 1 | The file is missing, the manifest fails to load, or no alert was generated |
 
-When no alert is generated the command prints a tip in the legacy `resources: - kind: Dependencies` format. That format does not apply to a v2 manifest (opensrm-0khv).
+When no alert is generated the command says why and points at `spec.slo`.
 
 ## Limits
 
-- No dependency alerts for v2 manifests (opensrm-fyo4), and no template files in the published 5.0.14 package.
+- No dependency alerts for v2 manifests (opensrm-fyo4).
 - `--env` does not change the output for a v2 manifest.
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/demo.py:528-553` (flags), `:962-981` (environment resolution)
-- nthlayer-generate: `src/nthlayer_generate/cli/generate_alerts.py:52-57` (default output), `:78-88`, `:90-99` (empty result, legacy tip, exit 1)
-- nthlayer-generate: `src/nthlayer_generate/generators/alerts.py:30-45` (tier filter), `:71-139` (the three alert sources), `:262-303` (rule file format)
-- nthlayer-generate: `src/nthlayer_generate/generators/slo_not_evaluable_alerts.py:1-55`
+- nthlayer-generate: `src/nthlayer_generate/demo.py:548-574` (flags), `:1006-1026` (environment resolution)
+- nthlayer-generate: `src/nthlayer_generate/cli/generate_alerts.py:56-61` (default output), `:83-93`, `:95-104` (empty result, exit 1)
+- nthlayer-generate: `src/nthlayer_generate/generators/alerts.py:32-47` (tier filter), `:73-156` (the three alert sources), `:280-321` (rule file format)
+- nthlayer-generate: `src/nthlayer_generate/generators/slo_not_evaluable_alerts.py:1-54`
 - nthlayer-generate: `src/nthlayer_generate/generators/judgment_threshold_alerts.py:1-21`, `:38-41`
-- nthlayer-generate: `src/nthlayer_generate/alerts/models.py:132-153` (labels and annotations)
+- nthlayer-generate: `src/nthlayer_generate/alerts/models.py:134-153` (labels and annotations)
 - nthlayer-generate: `src/nthlayer_generate/specs/helpers.py:14-70` (dependency technology)
-- nthlayer-generate: `pyproject.toml:179-183` (no package data; template files absent from the installed 5.0.14 package)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:139-143` (environment applies to legacy only), `manifest/models.py:1111` (`support_model` default `self`)
-- Real output: `nthlayer generate-alerts` 5.0.14 against `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`, compared with `apply` output
+- Real output: `nthlayer generate-alerts`, nthlayer-generate 7.2.3, run 2026-12-28, against `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`, compared with `apply` output

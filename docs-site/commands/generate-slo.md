@@ -2,14 +2,14 @@
 
 `nthlayer generate-slo` (from nthlayer-generate) turns a manifest's classical SLOs (`spec.slo`) into a [Sloth](https://sloth.dev) spec at `<output>/sloth/<service>.yaml`. Sloth then generates the multi-window burn-rate rules from it. `apply` writes the same file; use this command when you want only the Sloth spec.
 
-Sloth is the only format. `--format prometheus` and `--format openslo` are listed in the help but refused (opensrm-0khv).
+Sloth is the only format.
 
 ## Usage
 
 ```
-usage: nthlayer generate-slo [-h] [--output OUTPUT_DIR]
-                             [--format {sloth,prometheus,openslo}]
-                             [--env ENVIRONMENT] [--auto-env] [--dry-run]
+usage: nthlayer generate-slo [-h] [--ref-root DIR] [--output OUTPUT_DIR]
+                             [--format {sloth}] [--env ENVIRONMENT]
+                             [--auto-env] [--dry-run]
                              service_file
 
 positional arguments:
@@ -17,9 +17,10 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --output OUTPUT_DIR   Output directory
-  --format {sloth,prometheus,openslo}
-                        Output format
+  --format {sloth}      Output format (sloth)
   --env, --environment ENVIRONMENT
                         Environment name (dev, staging, prod)
   --auto-env            Auto-detect environment from context (CI/CD env vars)
@@ -104,13 +105,13 @@ If no SLO can be expressed in Sloth, nothing is written and the command still ex
 | Code | When |
 |---|---|
 | 0 | Written, nothing to write, or `--dry-run`. |
-| 1 | `--format` other than `sloth`, the manifest did not load, or generation failed. |
+| 1 | The manifest did not load, or generation failed. |
+| 2 | `--format` other than `sloth`. |
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/demo.py:503-526` (flags, `--output` default `generated`), `:943-960` (environment resolution)
-- nthlayer-generate: `src/nthlayer_generate/cli/generate.py:46-51` (only `sloth` accepted), `:55-60` (`<output>/sloth`, dry run returns before loading), `:62-73` (load errors exit 1), `:82-87` (nothing to write, exit 0), `:96-110` (console list prefixes the service name)
-- nthlayer-generate: `src/nthlayer_generate/specs/environment_detection.py:95-120` (`--auto-env` variables)
+- nthlayer-generate: `src/nthlayer_generate/demo.py:522-546` (flags, `--output` default `generated`), `:986-1004` (environment resolution)
+- nthlayer-generate: `src/nthlayer_generate/cli/generate.py:52-55` (only `sloth` accepted), `:59-64` (`<output>/sloth`, dry run returns before loading), `:66-80` (load errors exit 1), `:89-94` (nothing to write, exit 0), `:103-117` (console list prefixes the service name)
+- nthlayer-generate: `src/nthlayer_generate/specs/environment_detection.py:95-116` (`--auto-env` variables)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:125-145` (environment overlays legacy-only)
-- Command output: `nthlayer generate-slo` on `docs-site/examples/checkout-api.yaml` (with and without `--format prometheus`, `--dry-run`) and `refund-approver.yaml`, nthlayer-generate 5.0.14
-- opensrm beads: opensrm-0khv
+- Command output: `nthlayer generate-slo` on `docs-site/examples/checkout-api.yaml` (with and without `--format prometheus`, `--dry-run`) and `refund-approver.yaml`, nthlayer-generate 7.2.3, run 2026-12-28

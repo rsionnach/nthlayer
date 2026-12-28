@@ -35,10 +35,9 @@ It saves the file, tests each connection, then asks whether to create your first
 
 Passwords and API keys are not written into `config.yaml`. They go to the secrets backend, and the file refers to them by name (`prometheus/password`, `grafana/api_key`, `pagerduty/api_key`).
 
-!!! warning "The first-service prompt writes the legacy format"
-    Answering yes writes `services/<name>.yaml` in the pre-v1 `service:` + `resources:` shape, not a v2 manifest. Skip it with `--skip-service` and follow [Your first service](../getting-started/first-service.md) instead.
+Answering yes writes a starter v2 manifest to `services/<name>.yaml`; skip the prompt with `--skip-service`. [Your first service](../getting-started/first-service.md) explains the fields to fill in.
 
-The closing "Next steps" text suggests `nthlayer portfolio`. That command does not exist in nthlayer-generate 5.0.14.
+The closing "Next steps" are `plan`, `apply` and `slo collect` on that file.
 
 ## Advanced setup
 
@@ -115,9 +114,9 @@ These are what generation and push actually read:
 
 | Variable | Read by |
 |---|---|
-| `NTHLAYER_PROMETHEUS_URL` | `apply`, `generate-dashboard`, `generate-backstage`, `slo collect`, `alerts`, `topology`, `recommend-metrics`: fallback for `--prometheus-url` |
+| `NTHLAYER_PROMETHEUS_URL` | `apply`, `generate-dashboard`, `generate-backstage`, `slo collect`, `topology`, `recommend-metrics`: fallback for `--prometheus-url` |
 | `NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY`, `NTHLAYER_GRAFANA_ORG_ID` | `apply --push-grafana` |
-| `MIMIR_RULER_URL`, `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD` | `apply --push-ruler` |
+| `MIMIR_RULER_URL`, `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD`, `MIMIR_RULES_API_PATH` | `apply --push-ruler` |
 
 ## See also
 
@@ -127,8 +126,8 @@ These are what generation and push actually read:
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/setup.py:52-115` (flow, overwrite prompt, exit codes), `:118-125` (banner), `:128-239` (quick setup prompts, secrets stored by name, save to `~/.nthlayer/config.yaml`), `:278-330` (`--test`, returns 1 on any failure), `:484-618` (first service written to `services/<name>.yaml`), `:621-661` (legacy `service:` + `resources:` template), `:702-716` (next steps naming `portfolio`), `:740-771` (flags; `--quick` is `store_true` with `default=True`)
-- nthlayer-generate: `src/nthlayer_generate/config/cli.py:323-460` (advanced wizard: backends, one `default` profile each, PagerDuty, Slack)
+- nthlayer-generate: `src/nthlayer_generate/cli/setup.py:59-122` (flow, overwrite prompt, exit codes), `:125-132` (banner), `:135-246` (quick setup prompts, secrets stored by name, save to `~/.nthlayer/config.yaml`), `:285-337` (`--test`, returns 1 on any failure), `:491-638` (first service written to `services/<name>.yaml`), `:641-684` (starter v2 manifest), `:725-739` (next steps), `:763-794` (flags; `--quick` is `store_true` with `default=True`)
+- nthlayer-generate: `src/nthlayer_generate/config/cli.py:379-523` (advanced wizard: backends, one `default` profile each, PagerDuty, Slack)
 - nthlayer-generate: `src/nthlayer_generate/config/loader.py:149-180` (config search order); `load_config` is called only from `cli/setup.py`, `config/cli.py` and `config/integrations.py`
-- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:352-366` (Grafana push env vars); `src/nthlayer_generate/cli/apply.py:256-267` (Mimir env vars); `src/nthlayer_generate/demo.py:497`, `:711` (`NTHLAYER_PROMETHEUS_URL`)
-- Command output: `nthlayer setup --test` and `nthlayer portfolio --help` (invalid choice), nthlayer-generate 5.0.14, run with an empty `HOME`; the config excerpt is from the same run
+- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:371-397` (Grafana push env vars); `src/nthlayer_generate/cli/apply.py:369-384` (Mimir env vars); `src/nthlayer_generate/demo.py:516`, `:744` (`NTHLAYER_PROMETHEUS_URL`)
+- Command output: `nthlayer setup --test`, nthlayer-generate 7.2.3, run 2026-12-28, with an empty `HOME`; the config excerpt is from the same run

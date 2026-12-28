@@ -31,13 +31,13 @@ Keep manifests next to the code and regenerate on every change. Nothing here nee
 ```yaml
 - name: Generate reliability config
   run: |
-    pip install nthlayer-generate==5.0.14
+    pip install nthlayer-generate==7.2.3
     nthlayer validate services/checkout-api.yaml
-    nthlayer apply services/checkout-api.yaml --output-dir generated/checkout-api
+    nthlayer apply services/checkout-api.yaml --output-dir generated/checkout-api --skip backstage
     git diff --exit-code generated/
 ```
 
-`validate` and `apply` exit 1 on a manifest that does not load. The `git diff` step fails when someone changed a manifest without committing the regenerated files. `apply --lint` also checks the generated alerts with [pint](https://github.com/cloudflare/pint), if it is installed. `apply` takes one manifest, so run it once per service.
+`validate` and `apply` exit 1 on a manifest that does not load. The `git diff` step fails when someone changed a manifest without committing the regenerated files; `backstage.json` is skipped because it carries a timestamp that changes every run. `apply --lint` also checks the generated alerts with [pint](https://github.com/cloudflare/pint), which must be installed. `apply` takes one manifest, so run it once per service.
 
 ## Phase 3: run the runtime
 
@@ -59,7 +59,7 @@ To try phase 3 before deploying anything, [run the stack locally](run-locally.md
 ## Sources
 
 - nthlayer: `README.md:82-91` (start with the compiler, nothing deployed); `demo/demo.sh:62-65` and `docs/integration-testing.md:242-250` (observe's error budgets come from generate's recording rules); `demo/demo.sh:681-684` (core env vars), `:393-406` (workers serve), `:1077-1081` (gate)
-- nthlayer-generate: `src/nthlayer_generate/demo.py:461-498` (apply, `--output-dir`, `--lint`); `src/nthlayer_generate/orchestration/handlers.py:52, 92, 125, 166, 336` (output files); validate and apply exit codes from nthlayer-generate 5.0.14
+- nthlayer-generate: `src/nthlayer_generate/demo.py:465-517` (apply, `--output-dir`, `--lint`); `src/nthlayer_generate/orchestration/handlers.py:52, 93, 146, 186, 356` (output files); validate and apply exit codes from nthlayer-generate 7.2.3, run 2026-12-28
 - nthlayer-core: `src/nthlayer_core/cli.py:16-18` (serve, default port 8000); `src/nthlayer_core/server.py:87-108` (`NTHLAYER_STORE_PATH`, `NTHLAYER_MANIFESTS_DIR`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:33-38` (serve flags), `:81-87` (gate flags), `:193-201`, `:276-281` (gate exit codes); `src/nthlayer_workers/measure/adapters/prometheus.py:249` (reads the error-budget series); `src/nthlayer_workers/observe/gate/evaluator.py:13-24` (thresholds from tier)
 - nthlayer-common: `src/nthlayer_common/tiers.py:63-93` (critical blocks at 10%, standard and low advisory); `src/nthlayer_common/manifest/slo_series.py:69` (`ERROR_BUDGET_REMAINING`)

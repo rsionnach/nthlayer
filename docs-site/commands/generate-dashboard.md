@@ -5,8 +5,9 @@
 ## Usage
 
 ```
-usage: nthlayer generate-dashboard [-h] [--output OUTPUT] [--env ENVIRONMENT]
-                                   [--auto-env] [--dry-run] [--full]
+usage: nthlayer generate-dashboard [-h] [--ref-root DIR] [--output OUTPUT]
+                                   [--env ENVIRONMENT] [--auto-env]
+                                   [--dry-run]
                                    [--prometheus-url PROMETHEUS_URL]
                                    service_file
 
@@ -15,20 +16,21 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --output, -o OUTPUT   Output file path (default:
                         generated/dashboards/{service}.json)
   --env, --environment ENVIRONMENT
                         Environment name (dev, staging, prod)
   --auto-env            Auto-detect environment from context (CI/CD env vars)
   --dry-run             Print dashboard JSON without writing file
-  --full                Include all template panels (default: overview only)
   --prometheus-url, -p PROMETHEUS_URL
                         Prometheus URL for metric discovery (or set
                         NTHLAYER_PROMETHEUS_URL)
 ```
 
-- `--full` is accepted but, in 5.0.14, nothing reads it: the dashboard is the same with or without it.
-- `--prometheus-url` (or `NTHLAYER_PROMETHEUS_URL`) lets the builder ask Prometheus which metrics exist for the service. If discovery fails, it carries on without it.
+- `--full`, no longer listed, still parses: it prints a warning that it has no effect and will be removed.
+- `--prometheus-url` (or `NTHLAYER_PROMETHEUS_URL`) lets the builder ask Prometheus which metrics exist for the service. If Prometheus cannot be queried, the command exits 1 and writes nothing.
 - `--env` and `--auto-env` are recorded on the manifest; for a v2 manifest they select no overlay.
 - `--dry-run` prints `Dashboard JSON (dry run):` and the JSON, among the progress lines, so it is for reading rather than piping.
 
@@ -49,17 +51,16 @@ Parsing service specification...
    Dependencies: 2
 
 Building dashboard...
-   Mode: Overview panels (key metrics)
-   Title: checkout-api
+   Title: checkout-api - Service Dashboard
    UID: checkout-api-overview
-   Panels: 0
+   Panels: 5
 
 Writing dashboard to dash/checkout-api.json...
 
 Dashboard generated successfully!
 ```
 
-The `Title` and `Panels` lines read the outer wrapper rather than the dashboard, so they show the service name and 0. The file has the title `checkout-api - Service Dashboard`, the uid `checkout-api-overview`, and these 7 panels:
+`Panels` counts the charts, not the two row headings. The file holds:
 
 | Type | Title |
 |---|---|
@@ -71,7 +72,7 @@ The `Title` and `Panels` lines read the outer wrapper rather than the dashboard,
 | timeseries | Error Rate |
 | timeseries | Request Latency (p95) |
 
-For [`refund-approver.yaml`](https://github.com/rsionnach/nthlayer/blob/main/docs-site/examples/refund-approver.yaml) the SLO row also has `refund-approver-reversal_rate` and `refund-approver-high_confidence_failure`, its two [judgment SLOs](../concepts/judgment-slos.md): 9 panels.
+For [`refund-approver.yaml`](https://github.com/rsionnach/nthlayer/blob/main/docs-site/examples/refund-approver.yaml) the SLO row also has `refund-approver-reversal_rate` and `refund-approver-high_confidence_failure`, its two [judgment SLOs](../concepts/judgment-slos.md): 7 charts. What each chart plots is on [Grafana](../integrations/grafana.md#what-the-panels-plot).
 
 The dashboard is tagged with the team, tier and type (`["sre-checkout", "critical", "api"]`) and opens on the last 6 hours.
 
@@ -92,15 +93,13 @@ Or let [apply](apply.md) push it: `nthlayer apply checkout-api.yaml --push-grafa
 ## Limits
 
 - **No technology panels for a v2 manifest.** Database, cache and queue panels come from a dependency's technology type. v2's `spec.dependencies` has no such field, so a v2 dependency loads as a plain service dependency and adds no panels (opensrm-fyo4).
-- `--full` has no effect, as above.
-- The console summary shows `Panels: 0`, as above.
 
 ## Exit codes
 
 | Code | When |
 |---|---|
 | 0 | Written, or printed with `--dry-run`. |
-| 1 | The file is missing, or the manifest did not load or could not be built into a dashboard. |
+| 1 | The file is missing, the manifest did not load or could not be built into a dashboard, or the Prometheus given for discovery could not be queried. |
 
 ## See also
 
@@ -110,11 +109,11 @@ Or let [apply](apply.md) push it: `nthlayer apply checkout-api.yaml --push-grafa
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/demo.py:687-712` (flags), `:1163-1180` (`NTHLAYER_PROMETHEUS_URL` fallback)
-- nthlayer-generate: `src/nthlayer_generate/cli/dashboard.py:56-125` (progress lines, `Title`/`Panels` read from the top level of the returned object, dry-run output, default path `generated/dashboards/<service>.json`), `:127-140` (exit 1)
-- nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:57` (`full_panels` stored; no other read of it in the package), `:103-150` (SLO, health and technology panels; discovery failure only logged)
-- nthlayer-generate: `src/nthlayer_generate/dashboards/sdk_adapter.py:30-60` (title, uid `<service>-overview`, tags, 6 hour range)
-- nthlayer-generate: `src/nthlayer_generate/dashboards/manifest_builder.py:30-43` (v2 dependencies have no technology key), `:180-220` (technology dependencies only)
-- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:120-129` (`apply` writes `dashboard.json`, `--push-grafana`)
-- Command output: `nthlayer generate-dashboard` with and without `--full` on `docs-site/examples/checkout-api.yaml`, and `apply` on `refund-approver.yaml`, nthlayer-generate 5.0.14; panel lists read from the written JSON
+- nthlayer-generate: `src/nthlayer_generate/demo.py:714-745` (flags), `:1214-1231` (`NTHLAYER_PROMETHEUS_URL` fallback)
+- nthlayer-generate: `src/nthlayer_generate/cli/dashboard.py:60-66` (`--full` warning), `:83-153` (progress lines, dry-run output, default path `generated/dashboards/<service>.json`), `:155-171` (exit 1)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:103-150` (SLO, health and technology panels; a discovery error propagates)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/sdk_adapter.py:32-61` (title, uid `<service>-overview`, tags, 6 hour range)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/manifest_builder.py:31-45` (v2 dependencies have no technology key), `:225-265` (technology dependencies only)
+- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:143-151` (`apply` writes `dashboard.json`), `src/nthlayer_generate/orchestrator.py:206-222` (`--push-grafana`)
+- Command output: `nthlayer generate-dashboard` with and without `--full` on `docs-site/examples/checkout-api.yaml`, with an unreachable `--prometheus-url`, and `apply` on `refund-approver.yaml`, nthlayer-generate 7.2.3, run 2026-12-28; panel lists read from the written JSON
 - opensrm beads: opensrm-fyo4

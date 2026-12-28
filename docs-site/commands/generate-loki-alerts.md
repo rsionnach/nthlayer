@@ -14,6 +14,7 @@
 ```console
 $ nthlayer generate-loki-alerts --help
 usage: nthlayer generate-loki-alerts [-h] [--output OUTPUT] [--dry-run]
+                                     [--ref-root DIR]
                                      service_file
 
 positional arguments:
@@ -24,6 +25,8 @@ options:
   --output, -o OUTPUT  Output file path (default: generated/{service}/loki-
                        alerts.yaml)
   --dry-run            Preview alerts without writing file
+  --ref-root DIR       Load root: a v2 manifest inside DIR may $ref any file
+                       inside DIR (default: the manifest's directory)
 ```
 
 Here `{service}` is the manifest's `metadata.name`. `--dry-run` prints the first 2,000 characters of the rule file instead of writing it.
@@ -106,9 +109,9 @@ The technologies with log patterns are listed in [Technology templates](../integ
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/generate_loki.py:12-103` (command, output path at `:89-90`, preview at `:81-87`, exit codes), `:106-125` (flags)
+- nthlayer-generate: `src/nthlayer_generate/cli/generate_loki.py:14-111` (command, output path at `:94-95`, preview at `:86-92`, exit codes), `:114-133` (flags)
 - nthlayer-generate: `src/nthlayer_generate/loki/generator.py:100-122` (manifest to alerts), `:124-195` (service and dependency alerts, names, labels), `:197-232` (LogQL), `:234-250` (tier severity)
 - nthlayer-generate: `src/nthlayer_generate/loki/templates.py:839-878` (pattern sets, fallback to application patterns)
 - nthlayer-generate: `src/nthlayer_generate/specs/helpers.py:14-70` (dependency technology)
 - nthlayer-generate: `src/nthlayer_generate/orchestration/` (no Loki step in `apply`)
-- Real output: `nthlayer generate-loki-alerts` 5.0.14 against `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`
+- Real output: `nthlayer generate-loki-alerts`, nthlayer-generate 7.2.3, run 2026-12-28, against `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`

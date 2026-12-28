@@ -2,7 +2,7 @@
 
 Prometheus is where NthLayer's SLOs become numbers. nthlayer-generate writes the rules at build time; you load them into Prometheus; nthlayer-workers reads the results back at runtime. NthLayer does not run Prometheus or load rules into it for you.
 
-Commands below are from nthlayer-generate 5.0.14 (`nthlayer` is its CLI).
+Commands below are from nthlayer-generate 7.2.3 (`nthlayer` is its CLI).
 
 ## What generate writes for Prometheus
 
@@ -105,13 +105,13 @@ If Prometheus needs basic auth, observe's collector reads `PROMETHEUS_USERNAME` 
 
 ## Limits
 
-- Generate does not load rules into Prometheus. For Mimir or Cortex, `--push-ruler` exists but does not work in 5.0.14; see [Mimir/Cortex](mimir.md).
+- Generate does not load rules into Prometheus. For Mimir or Cortex, `apply --push-ruler` does; see [Mimir/Cortex](mimir.md).
 - `--prometheus-url` on `apply` and `generate-dashboard` is for metric discovery when building dashboards. It does not push anything.
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer apply` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml` (excerpts above); `promtool check rules` from `prom/prometheus:v2.51.0` on the four rule files; `sloth generate` from `ghcr.io/slok/sloth:v0.11.0` on `sloth/checkout-api.yaml`, then `promtool check rules` on its output
-- nthlayer-generate: `src/nthlayer_generate/demo.py:461-498` (`apply` flags), `src/nthlayer_generate/orchestration/handlers.py:23-58` (Sloth specs under `sloth/`)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer apply` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml` (excerpts above); `promtool check rules` from `prom/prometheus:v2.51.0` on the four rule files; `sloth generate` from `ghcr.io/slok/sloth:v0.11.0` on `sloth/checkout-api.yaml`, then `promtool check rules` on its output
+- nthlayer-generate: `src/nthlayer_generate/demo.py:465-517` (`apply` flags), `src/nthlayer_generate/orchestration/handlers.py:23-59` (Sloth specs under `sloth/`)
 - nthlayer-common: `src/nthlayer_common/manifest/slo_series.py:66-71` (`ERROR_BUDGET_REMAINING`), `src/nthlayer_common/manifest/judgment_series.py:1-20, 40-55, 167` (judgment series and `judgment_ratio_query`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:38-39` (`--prometheus-url`), `:124-171` (modules given the URL); `src/nthlayer_workers/observe/slo/collector.py:199-204` (auth env vars); `src/nthlayer_workers/measure/adapters/prometheus.py:190-245` (`_query_for`: error budget for classical SLOs, `judgment_ratio_query` for judgment SLOs)
 - nthlayer (front door): `demo/demo.sh:62-65, 79-81, 217-247` (`generate_rules`), `:301-336` (reload and wait), `:383-388` (`start_docker_stack`), `:604-648` (start sequence); `test/docker-compose.yml:2-27`; `test/prometheus.yml:5-9`

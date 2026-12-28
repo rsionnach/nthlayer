@@ -2,8 +2,7 @@
 
 Write a v2 manifest from the smallest one NthLayer accepts, then add an SLO. The manifest below is cut down from [`checkout-api.yaml`](https://github.com/rsionnach/nthlayer/blob/main/docs-site/examples/checkout-api.yaml); replace the names with your own.
 
-!!! warning "Do not start from `nthlayer init` yet"
-    In nthlayer-generate 5.0.14, `nthlayer init` writes the pre-v1 format (top-level `service:` and `resources:`), not v2, despite its generator being named `_generate_service_yaml_v2`. Write the manifest by hand as below. If you have an srm/v1 manifest, `nthlayer migrate-manifest <file>` upgrades it to v2.
+`nthlayer init <name> --team <team>` writes a similar starter file for you, with placeholder targets (see [init](../commands/init.md)); this page explains what is in one. If you have an srm/v1 manifest, `nthlayer migrate-manifest <file>` upgrades it to v2.
 
 ## 1. The smallest manifest
 
@@ -72,7 +71,7 @@ Total: 4 resources
 
 ## 2. Add a latency SLO
 
-An SLO can live in its own OpenSLO file and be pulled in by `$ref`, a path relative to the manifest. NthLayer refuses a `$ref` that resolves outside the manifest's directory. Save the example's latency SLO as `slos/checkout-latency-p99.yaml`:
+An SLO can live in its own OpenSLO file and be pulled in by `$ref`, a path relative to the manifest. NthLayer refuses a `$ref` that resolves outside the manifest's directory, unless you pass a wider `--ref-root`. Save the example's latency SLO as `slos/checkout-latency-p99.yaml`:
 
 ```yaml
 apiVersion: openslo/v1
@@ -141,7 +140,7 @@ nthlayer apply checkout-api.yaml
 
 This manifest produces recording rules, a Sloth spec and a Backstage entity. Alerts and the dashboard are generated once the manifest declares `spec.dependencies` (or observability), as the full `checkout-api.yaml` does; see [Quick start](quick-start.md) for that output.
 
-To push as well as write: `--push-grafana` sends the dashboard to Grafana (needs `NTHLAYER_GRAFANA_URL`) and `--push-ruler` sends the alerts to a Mimir or Cortex ruler (needs `MIMIR_RULER_URL`). See [apply](../commands/apply.md).
+To push as well as write: `--push-grafana` sends the dashboard to Grafana (needs `NTHLAYER_GRAFANA_URL` and `NTHLAYER_GRAFANA_API_KEY`) and `--push-ruler` sends the recording rules and alerts to a Mimir or Cortex ruler (needs `MIMIR_RULER_URL`). See [apply](../commands/apply.md).
 
 ## Next steps
 
@@ -152,8 +151,8 @@ To push as well as write: `--push-grafana` sends the dashboard to Grafana (needs
 ## Sources
 
 - nthlayer: `docs-site/examples/checkout-api.yaml`, `docs-site/examples/slos/checkout-latency-p99.yaml`, `docs-site/examples/refund-approver.yaml:1-3` (out-of-directory `$ref` refused)
-- Command output: nthlayer-generate 5.0.14, run on the manifest above before and after adding the `$ref`; both versions also pass `check-jsonschema` against `opensrm: spec/v2/schema.json`
-- nthlayer-generate: `src/nthlayer_generate/cli/init.py:205` and `:327-369` (`init` writes `service:` + `resources:`), confirmed by running `nthlayer init search-api --team search --no-interactive`; `src/nthlayer_generate/orchestrator.py:33-60` (alerts and dashboard need dependencies or observability); `src/nthlayer_generate/demo.py:461-498` (apply flags)
+- Command output: nthlayer-generate 7.2.3, run 2026-12-28, on the manifest above before and after adding the `$ref`; both versions also pass `check-jsonschema` against `opensrm: spec/v2/schema.json`
+- nthlayer-generate: `src/nthlayer_generate/cli/init.py:231-239` (`init` writes v2); `src/nthlayer_generate/orchestrator.py:41-68` (alerts and dashboard need dependencies or observability); `src/nthlayer_generate/demo.py:465-517` (apply flags)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:250-268` (tier, default `standard`); `src/nthlayer_common/tiers.py:28-34` (tier names), `:63-93` (per-tier gate thresholds)
 - nthlayer-workers: `src/nthlayer_workers/observe/gate/evaluator.py:13-24` (gate thresholds from tier)
 - opensrm: `spec/v2/schema.json` (`Metadata.name` pattern, `Owner.group`, `ServiceIdentity` required `name`, `type`; `ServiceType`; judgment SLOs only on `ai-gate`)
