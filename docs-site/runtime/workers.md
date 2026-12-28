@@ -141,7 +141,7 @@ Environment variables, besides the model settings above. Most are read once at s
 
 ## More than one process
 
-From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over about 5 seconds later; when it is killed, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again and gives the same records, not a second set.
+From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over within about 5 seconds; when it is killed, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again. Correlate's snapshots and respond's cases and verdicts keep the same ids, so core still holds one of each. Other jobs can record the same thing twice: measure can write a second breach verdict, and a second autonomy change, for one breach.
 
 A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat.
 
@@ -191,7 +191,7 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
-- nthlayer-workers 9.0.0, leases and heartbeat: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `test/test_takeover_seam.py`
+- nthlayer-workers 9.0.0, leases and heartbeat: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
 - Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
 - nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
 - Output: published nthlayer-workers 5.7.1 `serve` against published nthlayer-core 4.6.1 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`) and an empty Prometheus 2.51; `GET /heartbeats` from that core; `nthlayer-learn recommendations --incident` run against 5.7.1
