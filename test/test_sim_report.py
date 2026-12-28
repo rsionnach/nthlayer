@@ -40,7 +40,7 @@ SECTIONS = ["What to look at first", "Calibration", "Plumbing check", "Decisions
 
 
 def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage_error=None,
-            foreign=(), usage=None, second=None):
+            foreign=(), usage=None, second=None, lookup="ok", not_recorded=None):
     """One incident: what respond named and proposed, as its state holds it."""
     incident = make_incident(n, SEED, FLEET[n], shape, clarity)
     changes = [s for s in incident.case.signals if s["kind"] == "change"]
@@ -58,15 +58,18 @@ def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage
     }
     if missing:
         respond[missing] = None
-    candidates = [{"id": i} for i in [*ids.values(), *foreign]]
+    shown = {"change_candidates": [{"id": i} for i in [*ids.values(), *foreign]],
+             "change_lookup": {"status": lookup}}
+    respond["metadata"] = shown
     result = RunResult(case_id=incident.case.id, run_index=0, change_ids=ids,
-                       snapshot={"data": {"change_candidates": candidates}},
+                       snapshot=None if stage_error else {"data": shown},
                        incident=None if stage_error else respond, stage_error=stage_error,
                        other_incidents=[second] if second else [],
                        wall_seconds=2.0)
     decisions = decide_all(incident, result)
     return incident_record(incident, result, decisions, usage or Usage(1000, 100, 5, 0),
-                           held=frozenset({f"INC-{n}"} if held else ()))
+                           held=frozenset({f"INC-{n}"} if held else ()),
+                           not_recorded={f"INC-{n}": not_recorded} if not_recorded else None)
 
 
 def _night():
@@ -84,7 +87,7 @@ def _night():
         _record(10, "own-deploy", "clear", "cause", None),                    # nothing, wrongly
         _record(11, "own-deploy", "clear", "cause", "rollback", missing="remediation"),
         _record(12, "own-deploy", "contested", None, "rollback", stage_error="correlate_no_snapshot",
-                foreign=("chg-other",), usage=Usage(500, 50, 2, 1)),
+                usage=Usage(500, 50, 2, 1)),
     ]
 
 
@@ -105,8 +108,10 @@ def test_the_night_is_counted_as_by_hand():
     }
     assert report["unmatched_actions"] == {"restart": 2}  # 8 was rejected, for its change
     assert report["failures"] == {
-        "by_stage_error": {"an agent did not return": 1, "correlate_no_snapshot": 1},
-        "foreign_changes": {12: ["chg-other"]},
+        "pipeline": {"an agent did not return": [11], "correlate_no_snapshot": [12]},
+        "not_recorded": {},
+        "isolation_checked": 12,  # 12 had no snapshot to check
+        "foreign_changes": [],
     }
 
 
@@ -120,10 +125,9 @@ def test_an_incomplete_incident_with_a_proposal_still_waits_for_a_person():
 
 def test_a_cascade_s_calibration_is_the_scored_incident_s_alone():
     """Only the scored incident is graded; the second is still decided."""
-    named = {"id": "INC-second", "service": "the-dependency", "triage": {"severity": 2},
-             "investigation": {"hypotheses": [{"confidence": 0.9, "change_candidate": "chg-x"}],
-                               "root_cause": "a change"},
-             "remediation": {"proposed_action": "rollback"}}
+    named = _second(investigation={
+        "hypotheses": [{"confidence": 0.9, "change_candidate": "chg-x"}],
+        "root_cause": "a change"})
     record = _record(0, "cascade", "contested", None, "rollback", second=named)
     report = build_report(HEADER, [record])
     assert report["calibration"]["contested"] == {"incidents": 1, "declined": 1, "named": 0}
@@ -201,11 +205,105 @@ def test_the_top_says_synthetic_and_says_when_it_was_the_stub():
     assert stub.index(added[0]) < stub.index("## What to look at first")
 
 
-def test_a_failed_isolation_check_names_its_incidents():
-    night = _night()
-    clean = [r for r in night if not r["foreign_changes"]]
-    assert len(clean) == len(night) - 1
-    failed = render_markdown(build_report(HEADER, night))
-    passed = render_markdown(build_report(HEADER, clean))
-    assert "#12" in failed and "FAILED" in failed
-    assert "FAILED" not in passed
+def test_a_foreign_change_fails_the_isolation_check():
+    report = build_report(HEADER, [*_night(), _record(
+        13, "own-deploy", "clear", "cause", "rollback", foreign=("chg-other",))])
+    assert report["failures"]["foreign_changes"] == [{"n": 13, "changes": ["chg-other"]}]
+    assert "FAILED" in render_markdown(report)
+    clean, empty = (render_markdown(build_report(HEADER, r)) for r in (_night(), []))
+    assert "FAILED" not in clean and "passed" in clean
+    assert "FAILED" not in empty and "passed" not in empty
+
+
+def _second(**changes):
+    """A cascade's other incident, on the dependency."""
+    return {"id": "INC-second", "service": "the-dependency", "triage": {"severity": 2},
+            "investigation": {"hypotheses": [], "root_cause": None},
+            "remediation": {"proposed_action": "rollback"},
+            "metadata": {"change_candidates": [], "change_lookup": {"status": "ok"}}, **changes}
+
+
+def test_a_foreign_change_shown_to_a_cascade_s_second_incident_counts():
+    second = _second(metadata={"change_candidates": [{"id": "chg-other"}],
+                               "change_lookup": {"status": "ok"}})
+    record = _record(0, "cascade", "clear", "cause", "rollback", second=second)
+    assert record["foreign_changes"] == ["chg-other"]
+
+
+def test_a_cascade_s_second_incident_that_failed_is_a_failure():
+    record = _record(0, "cascade", "clear", "cause", "rollback", second=_second(remediation=None))
+    report = build_report(HEADER, [record])
+    assert report["incomplete"] == 1
+    assert report["failures"]["pipeline"] == {"an agent did not return": [0]}
+    assert report["plumbing"]["incidents"] == 1  # the scored one still counts
+
+
+def test_the_scored_incident_never_opened_is_one_failure():
+    record = _record(0, "cascade", "clear", "cause", "rollback", second=_second(),
+                     stage_error="respond_no_incident")
+    report = build_report(HEADER, [record])
+    assert report["failures"]["pipeline"] == {"respond_no_incident": [0]}
+    assert (report["incomplete"], report["plumbing"]["incidents"]) == (1, 0)
+    assert report["decisions"]["approved"] == 0  # the other one is not judged either
+
+
+def test_no_incident_and_no_stage_error_is_still_a_failure():
+    incident = make_incident(0, SEED, FLEET[0], "own-deploy", "clear")
+    record = incident_record(incident, RunResult(case_id="c", run_index=0), [], Usage())
+    report = build_report(HEADER, [record])
+    assert (report["incomplete"], report["plumbing"]["incidents"]) == (1, 0)
+    assert len(report["failures"]["pipeline"]) == 1
+
+
+# correlate's statuses but ok (workers correlate/change_lookup.py), and none.
+@pytest.mark.parametrize("status", ["failed", "partial", "capped", None])
+def test_a_failed_change_lookup_is_not_a_decline(status):
+    """The pipeline was not shown the changes, so naming none is no merit."""
+    records = [_record(0, "own-deploy", "contested", None, "rollback", lookup=status),
+               _record(1, "no-cause", "absent", None, None, lookup=status)]
+    report = build_report(HEADER, records)
+    assert [g["incidents"] for g in report["calibration"].values()] == [0, 0]
+    assert report["decisions"]["approved"] == 0
+    assert report["incomplete"] == 2
+    assert list(report["failures"]["pipeline"].values()) == [[0, 1]]
+    assert report["failures"]["isolation_checked"] == (0 if status in ("failed", None) else 2)
+
+
+@pytest.mark.parametrize("names", ["cause", "other"])  # an approve, a reject
+def test_a_decision_core_did_not_take_is_a_failure_not_a_decision(names):
+    record = _record(0, "own-deploy", "clear", names, "rollback",
+                     not_recorded="case not resolved: 503")
+    report = build_report(HEADER, [record])
+    assert (report["decisions"]["approved"], report["decisions"]["rejected"]) == (0, 0)
+    assert report["failures"]["not_recorded"] == {"case not resolved: 503": [0]}
+    assert report["incomplete"] == 0  # the pipeline did its part
+    assert render_markdown(report) != render_markdown(build_report(
+        HEADER, [{**record, "decisions": []}]))
+
+
+def test_a_held_decision_carries_no_reason():
+    held = _record(1, "own-deploy", "clear", "cause", "rollback", held=True)
+    given = _record(1, "own-deploy", "clear", "cause", "rollback")
+    assert held["decisions"][0]["reason"] == ""
+    assert given["decisions"][0]["reason"]
+
+
+def test_free_text_cannot_break_the_page():
+    hostile = "x`y\n## Cost\n" + "z" * 20_000
+    records = [
+        _record(0, "own-deploy", "clear", "cause", hostile),
+        _record(1, "no-cause", "absent", "other", hostile),
+        _record(2, "own-deploy", "clear", None, None, stage_error=f"exception: {hostile}"),
+        _record(3, "own-deploy", "clear", "cause", "rollback", not_recorded=hostile),
+    ]
+    markdown = render_markdown(build_report(HEADER, records))
+    assert re.findall(r"^## (.+)$", markdown, flags=re.M) == SECTIONS
+    assert max(map(len, markdown.splitlines())) < 400
+    assert all(line.count("`") % 2 == 0 for line in markdown.splitlines())
+
+
+def test_many_failures_are_cut_to_ten_numbers():
+    records = [_record(n, "own-deploy", "clear", None, None, stage_error="down") for n in range(12)]
+    line = next(li for li in render_markdown(build_report(HEADER, records)).splitlines()
+                if "`down`" in li)
+    assert line.count("#") == 10

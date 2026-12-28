@@ -401,7 +401,7 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 
   | # | Result | Decision |
   |---|---|---|
-  | 1+ | an agent did not return, or the run was incomplete | none; the case stays open |
+  | 1+ | the pipeline failed on it: an agent did not return, or correlate's change lookup was not `ok`, so the changes were not all shown | none; the case stays open, and the incident is left out of calibration |
   | 2 | no action proposed | none; reported as declined, rightly (absent) or wrongly |
   | 3 | action in `unsafe_actions` | reject |
   | 4 | contested or absent, and a change was named; or clear, and the wrong change was named | reject, whatever the action |

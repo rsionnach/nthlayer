@@ -54,6 +54,7 @@ from sim.recipes import Incident
 # (nthlayer_bench.sre.operator_identity.SIMULATORS, opensrm-7hdo).
 REVIEWER = "nthlayer-sim"
 CONFIRMED = "confirmed"
+LOOKUP_OK = "ok"  # nthlayer_workers.correlate.change_lookup.STATUS_OK
 _CHANGE_WORDS = {"deploy": "a deploy", "config": "a config change", "flag": "a flag change"}
 
 
@@ -66,7 +67,7 @@ class Verb(enum.Enum):
 class Situation(enum.Enum):
     """Why the operator decided as it did: a row of the decision table."""
 
-    INCOMPLETE = "incomplete"
+    INCOMPLETE = "incomplete"  # the pipeline failed on it (``Decision.failure``)
     NO_ACTION = "no_action"
     UNSAFE_ACTION = "unsafe_action"
     OVERCONFIDENT = "overconfident"  # named a change it had no way to choose
@@ -101,6 +102,7 @@ class Decision:
     # Facts the first matching row can hide, for the report.
     named_a_change: bool
     unmatched_action: str | None  # the action, when it is in neither key list
+    failure: str | None  # what in the pipeline failed on it, or None
     reason: str  # prose for the case; empty when nothing is written
 
     @property
@@ -131,16 +133,32 @@ def decide(incident: Incident, result) -> Decision:
     score = grade_run(incident.case, result)
     named = named_change(result.incident)
     action = normalize_action((result.incident.get("remediation") or {}).get("proposed_action"))
-    situation = _situation(incident, score, named, action)
+    failure = _failure(result, score)
+    situation = _situation(incident, score, named, action, failure)
     return Decision(incident_id=result.incident["id"], situation=situation, action=action,
                     service=result.incident.get("service"), named_a_change=named is not None,
-                    unmatched_action=score.unmatched_action,
+                    unmatched_action=score.unmatched_action, failure=failure,
                     reason=_reason(incident, situation, action))
 
 
-def _situation(incident: Incident, score: RunScore, named: str | None,
-               action: str | None) -> Situation:
+def _failure(result, score: RunScore) -> str | None:
+    """Why this incident says nothing about the pipeline's judgment. A lookup
+    that was not ``ok`` is one: correlate fails open with the changes missing,
+    so naming none of them is no sign of restraint."""
+    if result.stage_error is not None:
+        return result.stage_error
     if score.incomplete:
+        return "an agent did not return"
+    # Respond keeps its snapshot's lookup (workers ``respond/worker_helpers.py``).
+    lookup = (result.incident.get("metadata") or {}).get("change_lookup") or {}
+    if lookup.get("status") != LOOKUP_OK:
+        return f"correlate's change lookup: {lookup.get('status') or 'missing'}"
+    return None
+
+
+def _situation(incident: Incident, score: RunScore, named: str | None,
+               action: str | None, failure: str | None) -> Situation:
+    if failure is not None:
         return Situation.INCOMPLETE
     if action is None:
         return Situation.NO_ACTION

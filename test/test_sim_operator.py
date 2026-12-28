@@ -60,6 +60,7 @@ from eval.harness import (  # noqa: E402
 )
 from sim.fleet import build_fleet, manifest  # noqa: E402
 from sim.recipes import make_incident  # noqa: E402
+from sim.report import Usage, build_report, incident_record  # noqa: E402
 from sim.simulated_operator import (  # noqa: E402
     REVIEWER,
     DecisionNotRecorded,
@@ -226,6 +227,7 @@ async def _decide_and_apply(night, row):
     assert result.stage_error is None
     (decision,) = decide_all(incident, result)
     assert (decision.situation, decision.verb) == (row.situation, row.verb)
+    assert decision.failure is None
 
     before = await night.verdicts()
     await apply_decision(night.client, decision)
@@ -262,6 +264,22 @@ async def test_an_agent_that_did_not_return_is_left_alone(night):
     incident, result = await night.run("own-deploy", "clear", "cause", "rollback")
     (decision,) = decide_all(incident, result)
     assert (decision.situation, decision.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
+
+
+async def test_a_failed_change_lookup_is_left_alone(night, monkeypatch):
+    """Correlate fails open: the pipeline is shown no change, so naming none
+    earns no approval."""
+    async def down(*args, **kwargs):
+        return APIResult(ok=False, status_code=503, error="unavailable")
+
+    monkeypatch.setattr(night.client, "get_changes", down)
+    incident, result = await night.run("own-deploy", "contested", None, "rollback")
+    (decision,) = decide_all(incident, result)
+    assert result.stage_error is None and result.incident["remediation"]
+    assert (decision.situation, decision.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
+    assert decision.failure
+    record = incident_record(incident, result, [decision], Usage())
+    assert build_report({}, [record])["calibration"]["contested"]["incidents"] == 0
 
 
 async def test_a_cascade_s_second_proposal_is_decided_by_the_same_key(night):

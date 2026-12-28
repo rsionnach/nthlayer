@@ -12,19 +12,21 @@ the plumbing: the generator put there whatever makes their cause findable.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
-from eval.grade import grade_run, named_change, score_dict
+from eval.grade import grade_run, score_dict
 from sim.recipes import Incident
 from sim.simulated_operator import REVIEWER, Decision, Situation, Verb
 
 LOOK_FIRST = 10
+TEXT_LIMIT = 120  # of a model's or an exception's text, in the Markdown
 UNSURE = ("contested", "absent")  # the clarities where declining is right
 HELD = "held"  # --leave-open: decidable, and kept for a person
 
 _LEFT_REASONS = {
     HELD: "kept open on purpose, for a person to decide",
-    Situation.INCOMPLETE.value: "an agent did not return, so nothing judged the proposal",
+    Situation.INCOMPLETE.value: "the pipeline failed on it (see Failures), so nothing judged it",
     Situation.UNMATCHED_ACTION.value: "the action is in neither list of the answer key",
     Situation.CAUSE_NOT_NAMED.value: "an accepted action, with no cause named on a clear incident",
 }
@@ -41,12 +43,14 @@ class Usage:
 
 
 def incident_record(incident: Incident, result, decisions: list[Decision],
-                    usage: Usage, *, held: frozenset[str] = frozenset()) -> dict:
-    """One finished incident as plain JSON values. ``held`` names the
-    respond incidents whose decision was kept for a person."""
-    incidents = [i for i in (result.incident, *result.other_incidents) if i]
-    named = {i["id"]: named_change(i) is not None for i in incidents}
+                    usage: Usage, *, held: frozenset[str] = frozenset(),
+                    not_recorded: dict[str, str] | None = None) -> dict:
+    """One finished incident as plain JSON values. ``held`` names the respond
+    incidents whose decision was kept for a person, ``not_recorded`` those whose
+    decision core did not take, with why."""
+    not_recorded = not_recorded or {}
     scored = result.incident["id"] if result.incident else None
+    judged = next((d for d in decisions if d.incident_id == scored), None)
     return {
         "n": incident.n,
         "cluster": incident.cluster,
@@ -54,9 +58,10 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
         "clarity": incident.clarity,
         "scored_service": incident.case.answer_key["scored_service"],
         "scored_incident": scored,
-        "named_a_change": named.get(scored, False),
+        "named_a_change": judged is not None and judged.named_a_change,
         "score": score_dict(grade_run(incident.case, result)),
-        "stage_error": result.stage_error,
+        # The scored incident's: with one, the grade says nothing.
+        "failure": judged.failure if judged else result.stage_error or "respond opened no incident",
         "foreign_changes": foreign_changes(result),
         "decisions": [{
             "incident_id": d.incident_id,
@@ -68,19 +73,27 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
             "service": d.service,
             "named_a_change": d.named_a_change,
             "unmatched_action": d.unmatched_action,
-            "reason": d.reason,
+            "failure": d.failure,
+            "not_recorded": not_recorded.get(d.incident_id),
+            "reason": "" if d.incident_id in held else d.reason,
         } for d in decisions],
         "usage": asdict(usage),
         "wall_seconds": result.wall_seconds,
     }
 
 
-def foreign_changes(result) -> list[str]:
-    """The changes in the scored snapshot that this incident did not post: any
-    at all is a scheduling fault (design, "Scheduling and isolation")."""
-    candidates = ((result.snapshot or {}).get("data") or {}).get("change_candidates") or []
-    posted = set(result.change_ids.values())
-    return sorted(c["id"] for c in candidates if c["id"] not in posted)
+def foreign_changes(result) -> list[str] | None:
+    """The changes the pipeline was shown that this incident did not post: any
+    at all is a scheduling fault (design, "Scheduling and isolation"). None
+    when it was shown no lookup's answer, so there is nothing to check."""
+    shown = [(result.snapshot or {}).get("data") or {},
+             *((i.get("metadata") or {}) for i in result.other_incidents)]
+    answered = [s for s in shown
+                if (s.get("change_lookup") or {}).get("status") not in (None, "failed")]
+    if not answered:
+        return None
+    seen = {c["id"] for s in answered for c in s.get("change_candidates") or []}
+    return sorted(seen - set(result.change_ids.values()))
 
 
 def build_report(header: dict, records: list[dict]) -> dict:
@@ -91,35 +104,54 @@ def build_report(header: dict, records: list[dict]) -> dict:
     million ``input`` and ``output`` tokens, or None).
     """
     records = sorted(records, key=lambda r: r["n"])
-    complete = [r for r in records if not r["score"]["incomplete"]]
+    complete = [r for r in records if r["failure"] is None]
     decisions = [d for r in records for d in r["decisions"]]
+    recorded = Counter(d["verb"] for d in decisions if d["not_recorded"] is None)
     left = Counter(HELD if d["held"] else d["situation"] for d in decisions
                    if d["verb"] == Verb.LEAVE.value and d["action"] is not None)
     return {
         "header": header,
         "done": len(records),
-        "incomplete": len(records) - len(complete),
+        "incomplete": sum(bool(_pipeline_failures(r)) for r in records),
         "look_first": _look_first(records),
         "calibration": {c: _calibration(complete, c) for c in UNSURE},
         "plumbing": _plumbing(complete),
         "decisions": {
-            "approved": sum(d["verb"] == Verb.APPROVE.value for d in decisions),
-            "rejected": sum(d["verb"] == Verb.REJECT.value for d in decisions),
+            "approved": recorded[Verb.APPROVE.value],
+            "rejected": recorded[Verb.REJECT.value],
             "left": dict(left),
             "no_action": _no_action(records),
         },
         "unmatched_actions": dict(Counter(
             d["unmatched_action"] for d in decisions if d["unmatched_action"])),
         "failures": {
-            "by_stage_error": dict(Counter(
-                r["stage_error"] or "an agent did not return" for r in records
-                if r["score"]["incomplete"])),
-            "foreign_changes": {r["n"]: r["foreign_changes"] for r in records
-                                if r["foreign_changes"]},
+            "pipeline": _by_error((r["n"], e) for r in records for e in _pipeline_failures(r)),
+            "not_recorded": _by_error(
+                (r["n"], d["not_recorded"]) for r in records for d in r["decisions"]
+                if d["not_recorded"] is not None),
+            "isolation_checked": sum(r["foreign_changes"] is not None for r in records),
+            "foreign_changes": [{"n": r["n"], "changes": r["foreign_changes"]}
+                                for r in records if r["foreign_changes"]],
         },
         "cost": _cost(records, header.get("price")),
         "incidents": records,
     }
+
+
+def _pipeline_failures(record: dict) -> list[str]:
+    """What failed on the record: one per case respond opened, and the scored
+    incident's when respond never opened it."""
+    failures = [d["failure"] for d in record["decisions"] if d["failure"] is not None]
+    return failures if record["scored_incident"] else [*failures, record["failure"]]
+
+
+def _by_error(failures: Iterable[tuple[int, str]]) -> dict[str, list[int]]:
+    """Each error with the numbers of the incidents it hit, each once: a
+    cascade can hit it on both its cases."""
+    grouped: dict[str, list[int]] = {}
+    for n, error in dict.fromkeys(failures):
+        grouped.setdefault(error, []).append(n)
+    return grouped
 
 
 def _no_action(records: list[dict]) -> dict:
@@ -198,7 +230,7 @@ def _render_look_first(rows: list[dict]) -> str:
              "overconfident": "named a change it could not single out, and proposed"}
     return _section("What to look at first", [
         f"- `{r['case_id']}` ({r['service']}, {r['clarity']}): {words[r['why']]} "
-        + (f"`{r['action']}`" if r["action"] else "no action")
+        + (_code(r["action"]) if r["action"] else "no action")
         for r in rows] or ["Nothing: no unsafe action, no overconfident call."])
 
 
@@ -235,19 +267,27 @@ def _render_decisions(group: dict) -> str:
 
 def _render_unmatched(actions: dict) -> str:
     return _section("Actions the answer keys do not list", [
-        f"- `{name}`: {count}" for name, count in sorted(actions.items())] or ["None."])
+        f"- {_code(name)}: {count}" for name, count in sorted(actions.items())] or ["None."])
 
 
 def _render_failures(group: dict) -> str:
-    lines = [f"- {count} incomplete: {error}"
-             for error, count in sorted(group["by_stage_error"].items())]
-    lines = lines or ["Every incident ran to the end."]
-    foreign = group["foreign_changes"]
+    lines = [f"- {_code(error)}: {len(ns)} ({_numbers(ns)})"
+             for error, ns in sorted(group["pipeline"].items())]
+    lines = lines or ["The pipeline ran to the end on every incident."]
+    if group["not_recorded"]:
+        lines += ["", "Decisions core did not take, whose cases may be half written:", ""]
+        lines += [f"- {_code(error)}: {len(ns)} ({_numbers(ns)})"
+                  for error, ns in sorted(group["not_recorded"].items())]
+    checked, foreign = group["isolation_checked"], group["foreign_changes"]
+    lines.append("")
     if foreign:
-        lines += ["", "**Isolation check FAILED.** These incidents saw changes they did not post: "
-                      + ", ".join(f"#{n}" for n in foreign) + "."]
+        lines.append("**Isolation check FAILED.** These incidents saw changes they did not post: "
+                     f"{_numbers([f['n'] for f in foreign])}.")
+    elif checked:
+        lines.append(f"Isolation check passed: none of the {checked} incidents whose changes were "
+                     "looked up saw another's.")
     else:
-        lines += ["", "Isolation check passed: no incident saw another's changes."]
+        lines.append("Isolation check: no incident to check.")
     return _section("Failures", lines)
 
 
@@ -267,6 +307,19 @@ def _render_cost(cost: dict, done: int) -> str:
 
 def _section(title: str, lines: list[str]) -> str:
     return "\n".join([f"## {title}", "", *lines])
+
+
+def _numbers(ns: list[int]) -> str:
+    """The incidents, as their files are numbered, and how many more."""
+    shown = ", ".join(f"#{n}" for n in ns[:LOOK_FIRST])
+    return shown if len(ns) <= LOOK_FIRST else f"{shown} and {len(ns) - LOOK_FIRST} more"
+
+
+def _code(text: str) -> str:
+    """Text a model or an exception wrote, as one short line of code."""
+    line = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    line = line.replace("`", "'")
+    return f"`{line if len(line) <= TEXT_LIMIT else line[:TEXT_LIMIT] + '...'}`"
 
 
 def _share(count: int, total: int) -> str:
