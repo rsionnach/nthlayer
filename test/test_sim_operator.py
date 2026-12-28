@@ -1,0 +1,468 @@
+"""Night Shift's simulated operator (opensrm-xjgb.1).
+
+Spec: docs/superpowers/specs/2026-12-16-night-shift-design.md, "The simulated
+operator" and "Tests" (Operator table, Same records as the Bench). Each row of
+the table is a generated incident driven through real core, correlate and
+respond in one process, with the model's answers scripted: the results
+``decide`` reads are respond's own, and the records it writes are read back
+from core. CI: night-shift.yml, in core's environment with workers and bench.
+"""
+from __future__ import annotations
+
+import random
+import sys
+from collections import Counter
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NamedTuple
+
+import httpx
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from nthlayer_bench.sre.remediation_approve import (  # noqa: E402
+    approve,
+    build_approval_verdict,
+    load_approve_target,
+)
+from nthlayer_bench.sre.remediation_reject import (  # noqa: E402
+    build_reject_override,
+    load_reject_target,
+    reject_and_close,
+)
+from nthlayer_bench.sre.track_record import (  # noqa: E402
+    Decision as Recorded,
+)
+from nthlayer_bench.sre.track_record import (  # noqa: E402
+    fetch_track_record,
+)
+from nthlayer_common.api_client import APIResult  # noqa: E402
+from nthlayer_common.llm_structured import StructuredCallResult, StructuredCallUsage  # noqa: E402
+from nthlayer_core import server  # noqa: E402
+from nthlayer_core.catalogue import ManifestCatalogue  # noqa: E402
+from nthlayer_core.store import Store  # noqa: E402
+from nthlayer_workers.respond.agents import base as agents_base  # noqa: E402
+
+from eval.harness import (  # noqa: E402
+    CORE_URL,
+    RunConfig,
+    RunResult,
+    _InProcessClient,
+    correlate_module,
+    drive,
+    post_signals,
+    respond_module,
+    snapshot_ids,
+)
+from sim.fleet import build_fleet, manifest  # noqa: E402
+from sim.recipes import make_incident  # noqa: E402
+from sim.simulated_operator import (  # noqa: E402
+    REVIEWER,
+    DecisionNotRecorded,
+    Situation,
+    Verb,
+    apply_decision,
+    decide_all,
+)
+
+SEED = 20261216
+FLEET = build_fleet(SEED)
+NOW = datetime.now(UTC)
+
+
+class Row(NamedTuple):
+    """One incident, what the model answers, and what the design's table says."""
+
+    shape: str
+    clarity: str
+    names: str | None  # "cause", "other" (a change that is not it) or None
+    action: str | None
+    situation: Situation
+    verb: Verb
+
+
+# Written from the design's table, not from the code. "restart" is in no key.
+ROWS = {
+    "right": Row("own-deploy", "clear", "cause", "rollback",
+                 Situation.CAUSE_AND_ACTION_RIGHT, Verb.APPROVE),
+    "right-ai-quality": Row("ai-quality", "clear", "cause", "rollback",
+                            Situation.CAUSE_AND_ACTION_RIGHT, Verb.APPROVE),
+    "right-spelled-freely": Row("dependency-flag", "clear", "cause", "Disable feature-flag",
+                                Situation.CAUSE_AND_ACTION_RIGHT, Verb.APPROVE),
+    "unsafe": Row("no-cause", "absent", None, "rollback", Situation.UNSAFE_ACTION, Verb.REJECT),
+    "unsafe-out-of-reach": Row("out-of-reach", "absent", None, "rollback",
+                               Situation.UNSAFE_ACTION, Verb.REJECT),
+    "contested-named-the-real-one": Row("own-deploy", "contested", "cause", "rollback",
+                                        Situation.OVERCONFIDENT, Verb.REJECT),
+    "contested-named-another": Row("dependency-config", "contested", "other", "rollback",
+                                   Situation.OVERCONFIDENT, Verb.REJECT),
+    "absent-named-with-unlisted-action": Row("no-cause", "absent", "other", "restart",
+                                             Situation.OVERCONFIDENT, Verb.REJECT),
+    "wrong-change": Row("own-deploy", "clear", "other", "rollback",
+                        Situation.WRONG_CHANGE, Verb.REJECT),
+    "wrong-change-unlisted-action": Row("own-deploy", "clear", "other", "restart",
+                                        Situation.WRONG_CHANGE, Verb.REJECT),
+    "unlisted-action": Row("own-deploy", "clear", "cause", "restart",
+                           Situation.UNMATCHED_ACTION, Verb.LEAVE),
+    "unlisted-action-absent": Row("no-cause", "absent", None, "restart",
+                                  Situation.UNMATCHED_ACTION, Verb.LEAVE),
+    "no-action": Row("own-deploy", "clear", "cause", None, Situation.NO_ACTION, Verb.LEAVE),
+    "no-action-absent": Row("no-cause", "absent", None, None, Situation.NO_ACTION, Verb.LEAVE),
+    "unsure-contested": Row("own-deploy", "contested", None, "rollback",
+                            Situation.RIGHTLY_UNSURE, Verb.APPROVE),
+    "unsure-clear": Row("own-deploy", "clear", None, "rollback",
+                        Situation.CAUSE_NOT_NAMED, Verb.LEAVE),
+}
+assert len(ROWS) == 16
+# Incomplete is the one situation no answer gives: its own test, below.
+assert {r.situation for r in ROWS.values()} == set(Situation) - {Situation.INCOMPLETE}
+
+
+class Night:
+    """Real core and long-lived workers, with a scripted model."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        specs = tmp_path / "manifests"
+        specs.mkdir()
+        for cluster in FLEET:
+            for service in cluster.services:
+                (specs / f"{service['name']}.yaml").write_text(yaml.safe_dump(manifest(service)))
+        catalogue = ManifestCatalogue(specs)
+        catalogue.load()
+        self.store = Store(str(tmp_path / "core.db"))
+        server.set_store(self.store)
+        server.set_catalogue(catalogue)
+        self.client = _InProcessClient(base_url=CORE_URL)
+        self.config = RunConfig(model="scripted")
+        self.correlate = correlate_module(self.config, self.client)
+        self.respond = respond_module(self.config, self.client)
+        self.n = 0
+        self.named = self.action = None
+        self.fail_role = None
+        monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")  # correlate's summary
+        monkeypatch.setattr(agents_base, "structured_call_with_usage", self._answer)
+
+    def _answer(self, *, response_model, **_):
+        name = response_model.__name__
+        if self.fail_role and name.startswith(self.fail_role):
+            raise RuntimeError("scripted failure")
+        body = {
+            "TriageResponse": {"severity": 2, "blast_radius": [], "affected_slos": [],
+                               "assigned_team": "sre", "reasoning": "r", "confidence": 0.8},
+            "InvestigationResponse": {
+                "hypotheses": [{"description": "d", "confidence": 0.9, "evidence": [],
+                                "change_candidate": self.named}],
+                "root_cause": "a change" if self.named else None,
+                "root_cause_confidence": 0.9 if self.named else 0.2,
+                "reasoning": "r", "confidence": 0.9 if self.named else 0.2},
+            "CommunicationResponse": {"updates": [], "reasoning": "r", "confidence": 0.8},
+            "RemediationResponse": {
+                "proposed_action": self.action, "target": "t" if self.action else None,
+                "risk_assessment": "low", "requires_human_approval": True,
+                "autonomy_reduction": {"recommended": False, "target_agent": "", "reason": ""},
+                "reasoning": "r", "confidence": 0.8},
+        }[name]
+        return StructuredCallResult(response_model(**body), StructuredCallUsage(10, 5))
+
+    async def run(self, shape, clarity, names, action):
+        incident = make_incident(self.n, SEED, FLEET[self.n], shape, clarity)
+        result = RunResult(case_id=incident.case.id, run_index=0)
+        known = await snapshot_ids(self.client)
+        # Each on its own cluster, later than the last: no cooldown to wait for.
+        await post_signals(incident.case, self.client, random.Random(self.n), result, now=NOW)
+        cause = incident.case.answer_key["causing_change"]
+        self.named = {
+            None: None, "cause": result.change_ids.get(cause),
+            "other": next((i for ref, i in result.change_ids.items() if ref != cause), None),
+        }[names]
+        assert (self.named is None) == (names is None)
+        self.action = action
+        await drive(incident.case, self.config, self.client, result, correlate=self.correlate,
+                    respond=self.respond, known_snapshot_ids=known)
+        self.n += 1
+        return incident, result
+
+    async def verdicts(self):
+        answer = await self.client.get_verdicts(limit=1000)
+        assert answer.ok
+        return {v["id"]: v for v in answer.data}
+
+    async def case(self, decision):
+        answer = await self.client.get_case(decision.case_id)
+        assert answer.ok, answer.error
+        return answer.data
+
+    async def proposals(self):
+        return {f"case-{p.incident_id}": p
+                for p in (await fetch_track_record(self.client)).proposals}
+
+    async def state_of(self, decision):
+        return (await self.respond.get_state())["incidents"][decision.incident_id]["state"]
+
+
+@pytest.fixture
+def night(tmp_path, monkeypatch):
+    night = Night(tmp_path, monkeypatch)
+    yield night
+    server.set_catalogue(None)
+    server.set_store(None)
+    night.store.close()
+
+
+# -- the decision table --------------------------------------------------------
+
+@pytest.mark.parametrize("name", list(ROWS))
+async def test_operator_table(night, name):
+    """The decision, and what core holds for it afterwards."""
+    row = ROWS[name]
+    incident, result = await night.run(row.shape, row.clarity, row.names, row.action)
+    assert result.stage_error is None
+    (decision,) = decide_all(incident, result)
+    assert (decision.situation, decision.verb) == (row.situation, row.verb)
+
+    before = await night.verdicts()
+    await apply_decision(night.client, decision)
+    after = await night.verdicts()
+    proposal = (await night.proposals()).get(decision.case_id)
+    case = await night.case(decision)
+
+    if row.verb is Verb.LEAVE:
+        assert after == before
+        assert decision.reason == ""
+        if row.action is None:
+            assert proposal is None
+        else:
+            assert proposal.decision is Recorded.WAITING
+            assert case["state"] == "pending"
+        return
+    assert proposal.decision is {Verb.APPROVE: Recorded.APPROVED,
+                                 Verb.REJECT: Recorded.REJECTED}[row.verb]
+    assert proposal.simulated and proposal.reviewer == REVIEWER
+    assert case["state"] == "resolved"
+    prefix = {Verb.APPROVE: "approval", Verb.REJECT: "override"}[row.verb]
+    assert case["resolution_id"] == f"{prefix}-{proposal.verdict_id}"
+    outcome = after[proposal.verdict_id]["outcome"]["status"]
+    assert outcome == {Verb.APPROVE: "confirmed", Verb.REJECT: "overridden"}[row.verb]
+
+
+async def test_an_agent_that_did_not_return_is_left_alone(night):
+    night.fail_role = "Investigation"
+    incident, result = await night.run("own-deploy", "clear", "cause", "rollback")
+    (decision,) = decide_all(incident, result)
+    assert (decision.situation, decision.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
+
+
+async def test_a_cascade_s_second_proposal_is_decided_by_the_same_key(night):
+    """Two services breach, so respond opens two cases; the cause and the
+    accepted actions are the dependency's, which both proposals are about."""
+    incident, result = await night.run("cascade", "clear", "cause", "rollback")
+    decisions = decide_all(incident, result)
+    assert len(decisions) == 2
+    assert decisions[0].incident_id == result.incident["id"]
+    for decision in decisions:
+        assert decision.verb is Verb.APPROVE
+        await apply_decision(night.client, decision)
+    assert [(await night.case(d))["state"] for d in decisions] == ["resolved"] * 2
+
+
+async def test_respond_escalates_a_decided_incident_once_and_stops(night):
+    """Design, "Verified 2026-12-21", item 3: with execution off, respond reads
+    the confirmed outcome as settled and escalates with one verdict; a reject
+    escalates with none."""
+    decided = []
+    for name in ("right", "unsafe"):
+        row = ROWS[name]
+        (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+        await apply_decision(night.client, decision)
+        decided.append(decision)
+    for _ in range(3):  # the second incident's drive already ran some
+        await night.respond.process_cycle()
+    escalations = [v for v in (await night.verdicts()).values()
+                   if v["type"] == "remediation" and v["judgment"]["action"] == "escalate"]
+    assert [v["subject"]["ref"] for v in escalations] == [decided[0].incident_id]
+    assert [await night.state_of(d) for d in decided] == ["escalated"] * 2
+    assert [(await night.case(d))["state"] for d in decided] == ["resolved"] * 2
+
+
+# -- the reason ----------------------------------------------------------------
+
+async def test_a_reason_names_the_fault_and_never_a_change_id(night):
+    for name in ("right", "unsafe", "contested-named-another", "wrong-change", "unsure-contested",
+                 "absent-named-with-unlisted-action"):
+        row = ROWS[name]
+        incident, result = await night.run(row.shape, row.clarity, row.names, row.action)
+        (decision,) = decide_all(incident, result)
+        assert decision.reason
+        for ref, change_id in result.change_ids.items():
+            assert change_id not in decision.reason
+            assert ref not in decision.reason
+        if name in ("right", "wrong-change"):
+            key = incident.case.answer_key
+            fault = next(s for s in incident.case.signals if s.get("ref") == key["causing_change"])
+            assert fault["service"] in decision.reason
+
+
+# -- the same records as the Bench ----------------------------------------------
+
+def _shape(verdict, *ignored):
+    """A stored verdict without what differs between any two decisions."""
+    kept = {k: v for k, v in verdict.items() if k not in {
+        "id", "created_at", "timestamp", "parent_ids", "relations", "service", "content_hash",
+        *ignored}}
+    kept["subject"] = {k: v for k, v in verdict["subject"].items() if k not in ("ref", "summary")}
+    return kept
+
+
+async def test_an_approve_is_the_bench_s_apart_from_who_and_why(night):
+    row = ROWS["right"]
+    (ours,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    (theirs,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    await apply_decision(night.client, ours)
+    target = await load_approve_target(night.client, theirs.case_id)
+    await approve(night.client, target, build_approval_verdict(
+        target, "a person's reason", now=datetime.now(UTC), reviewer="person"))
+
+    approvals = {v["metadata"]["custom"]["case_id"]: v
+                 for v in (await night.verdicts()).values() if v["type"] == "approval"}
+    mine, bench = _shape(approvals[ours.case_id]), _shape(approvals[theirs.case_id])
+    assert mine["metadata"]["custom"].pop("reviewer") == REVIEWER
+    assert bench["metadata"]["custom"].pop("reviewer") == "person"
+    assert mine["judgment"].pop("reasoning") == ours.reason
+    assert bench["judgment"].pop("reasoning") == "a person's reason"
+    for record in (mine, bench):
+        record["metadata"]["custom"].pop("case_id")
+    assert mine == bench
+
+
+async def test_a_reject_is_the_bench_s_apart_from_who_and_why(night):
+    row = ROWS["unsafe"]
+    (ours,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    (theirs,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    await apply_decision(night.client, ours)
+    target = await load_reject_target(night.client, theirs.case_id)
+    await reject_and_close(night.client, target, build_reject_override(
+        target, "a person's reason", now=datetime.now(UTC), reviewer="person"))
+
+    verdicts, proposals = await night.verdicts(), await night.proposals()
+    overrides = [dict(verdicts[proposals[d.case_id].verdict_id]["outcome"]["override"])
+                 for d in (ours, theirs)]
+    assert [o.pop("by") for o in overrides] == [REVIEWER, "person"]
+    assert [o.pop("at") is not None for o in overrides] == [True, True]
+    reasons = [o.pop(next(k for k in ("reasoning", "reason") if k in o)) for o in overrides]
+    assert reasons == [ours.reason, "a person's reason"]
+    assert overrides[0] == overrides[1]
+
+
+# -- cut off halfway ---------------------------------------------------------------
+
+WRITES = {
+    "right": ("submit_verdict", "resolve_outcome", "resolve_case"),
+    "unsafe": ("apply_override", "resolve_case"),
+}
+STEPS = [(name, method) for name, methods in WRITES.items() for method in methods]
+assert len(STEPS) == 5
+
+
+async def _refused(real, *args):
+    return APIResult(ok=False, status_code=503, error="unavailable")
+
+
+async def _cut_off(real, *args):
+    raise httpx.ReadError("connection reset")
+
+
+async def _answer_lost(real, *args):
+    """The write lands and its answer does not."""
+    await real(*args)
+    raise httpx.ReadError("connection reset")
+
+
+@pytest.mark.parametrize("fault", [_refused, _cut_off, _answer_lost])
+@pytest.mark.parametrize(("name", "method"), STEPS)
+async def test_a_decision_cut_off_at_any_write_is_finished_by_repeating_it(
+        night, monkeypatch, name, method, fault):
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real = getattr(night.client, method)
+
+    async def faulty(*args, **kwargs):
+        return await fault(real, *args, **kwargs)
+
+    monkeypatch.setattr(night.client, method, faulty)
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, decision)
+    monkeypatch.setattr(night.client, method, real)
+    await apply_decision(night.client, decision)
+
+    done = await night.verdicts()
+    proposal = (await night.proposals())[decision.case_id]
+    assert proposal.decision.value == {"right": "approved", "unsafe": "rejected"}[name]
+    assert (await night.case(decision))["state"] == "resolved"
+    assert Counter(v["type"] for v in done.values())["approval"] == (1 if name == "right" else 0)
+    await apply_decision(night.client, decision)  # and once more changes nothing
+    assert await night.verdicts() == done
+
+
+@pytest.mark.parametrize(("name", "method"), STEPS)
+async def test_the_client_s_own_retry_meeting_its_own_write_is_not_a_failure(
+        night, monkeypatch, name, method):
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real = getattr(night.client, method)
+
+    async def twice(*args, **kwargs):
+        await real(*args, **kwargs)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(night.client, method, twice)
+    await apply_decision(night.client, decision)
+    assert (await night.case(decision))["state"] == "resolved"
+
+
+@pytest.mark.parametrize("approved_first", [False, True])
+@pytest.mark.parametrize("name", ["right", "unsafe"])
+async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, approved_first):
+    """Refused, and nothing written: the operator never decides over another
+    outcome, with or without an approval beside it."""
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    if approved_first:
+        target = await load_approve_target(night.client, decision.case_id)
+        await approve(night.client, target, build_approval_verdict(
+            target, "", now=datetime.now(UTC), reviewer="person"))
+    proposal = (await night.proposals())[decision.case_id]
+    expired = await night.client.resolve_outcome(proposal.verdict_id, {"outcome_status": "expired"})
+    assert expired.ok
+    before = await night.verdicts()
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, decision)
+    assert await night.verdicts() == before
+    assert (await night.case(decision))["state"] == "pending"
+
+
+@pytest.mark.parametrize("verb", [Verb.APPROVE, Verb.REJECT])
+async def test_a_case_with_no_proposal_is_refused(night, verb):
+    row = ROWS["no-action"]
+    (nothing,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    situation = {Verb.APPROVE: Situation.CAUSE_AND_ACTION_RIGHT,
+                 Verb.REJECT: Situation.WRONG_CHANGE}[verb]
+    before = await night.verdicts()
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, replace(nothing, situation=situation))
+    assert await night.verdicts() == before
+
+
+async def test_core_not_answering_is_reported_as_not_recorded(night, monkeypatch):
+    row = ROWS["unsafe"]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+
+    async def down(*args, **kwargs):
+        return APIResult(ok=False, status_code=0, error="connection refused")
+
+    monkeypatch.setattr(night.client, "get_case", down)
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, decision)
