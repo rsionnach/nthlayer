@@ -158,6 +158,14 @@ def test_install_step_pins_the_recorded_release():
     assert pins == [recorded_version()]
 
 
+@pytest.mark.parametrize("name", ["pass", "fail"])
+def test_the_recordings_come_from_the_recorded_release(name):
+    # plan's SARIF names the generate that wrote it, so VERSION cannot be moved
+    # by hand without re-recording.
+    sarif = json.loads((FIXTURES / name / "plan-sarif.file").read_text())
+    assert [run["tool"]["driver"]["version"] for run in sarif["runs"]] == [recorded_version()]
+
+
 def test_recorded_scenarios_are_the_expected_outcomes():
     # Guards the fixtures themselves: a re-recording that turned the broken
     # manifest into a pass would make every failure test below vacuous.
