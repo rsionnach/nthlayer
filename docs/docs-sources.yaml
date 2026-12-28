@@ -5,6 +5,8 @@ docs/architecture-sources/system-map.architecture.json:
   sources:
     path:
       - nthlayer-override-adapter/src/nthlayer_override_adapter/emission.py
+      - nthlayer-core/src/nthlayer_core/store.py
+      - nthlayer-workers/src/nthlayer_workers/leases.py
     symbol:
       - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::SloHandler
       - nthlayer-core/src/nthlayer_core/server.py::app
@@ -27,6 +29,7 @@ docs/architecture-sources/inside-workers.architecture.json:
   sources:
     path:
       - nthlayer-workers/src/nthlayer_workers/runner.py
+      - nthlayer-workers/src/nthlayer_workers/leases.py
       - nthlayer-workers/src/nthlayer_workers/observe/worker.py
       - nthlayer-workers/src/nthlayer_workers/measure/worker.py
       - nthlayer-workers/src/nthlayer_workers/correlate/worker.py

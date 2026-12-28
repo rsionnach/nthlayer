@@ -18,8 +18,8 @@
    "type": "backend",
    "icon": "sync",
    "label": "ModuleRunner",
-   "sublabel": "one process, 1s tick",
-   "explanation": "One Python process. The runner ticks every second and runs each registered module whose interval has passed. Before a module first runs, its saved state is restored from core; after each cycle its state is saved back (component-state), and one heartbeat is sent per tick in which any module ran. On SIGTERM it finishes the cycle, saves and exits. Source: nthlayer-workers runner.py, cli.py serve."
+   "sublabel": "a lease per module",
+   "explanation": "One Python process; several can share one core. A module runs only while its process holds the lease workers:<module> in core, so each module runs in one process at a time and the others stand by. With the lease, the module's saved state is restored from core, it runs on its interval alongside the others, and its state is saved back after each cycle (component-state). A heartbeat goes to core when a module's status changes and at least every 10 seconds. On SIGTERM the runner lets cycles in flight finish, saves, gives up its leases and exits. Source: nthlayer-workers runner.py, leases.py, cli.py serve."
   },
   {
    "id": "observe",
@@ -100,7 +100,7 @@
    "id": "hb",
    "from": "runner",
    "to": "core",
-   "label": "heartbeat + saved state",
+   "label": "leases, state, heartbeat",
    "variant": "dashed"
   },
   {
@@ -181,7 +181,7 @@
    "dot": "amber",
    "title": "State survives restarts",
    "items": [
-    "Each module's cursor and memory is saved to core after every cycle and restored before its first run. If core cannot be read, the module waits rather than overwrite what core holds."
+    "Each module's cursor and memory is saved to core after every cycle, and restored by the process that takes its lease: the same one after a restart, or a standby. If core cannot be read, the module waits rather than overwrite what core holds."
    ]
   }
  ]
