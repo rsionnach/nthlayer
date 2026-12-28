@@ -1,5 +1,16 @@
 # Changelog
 
+## [7.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v6.0.0...meta-v7.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer installs nthlayer-workers 9.x, which runs a module only while it holds a lease in core and needs nthlayer-core 5.3.0 or later. Pin nthlayer<7 to keep workers 8.x.
+
+### Features
+
+* meta-package installs nthlayer-workers 9.x (opensrm-knbox) ([19d17d4](https://github.com/rsionnach/nthlayer/commit/19d17d4e575ed831a1f411ed4889a4c174a538c0))
+
 ## [6.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v5.0.0...meta-v6.0.0) (2026-12-26)
 
 
