@@ -205,7 +205,7 @@ One long-lived `RespondModule` and one `CorrelateSessionModule` serve the whole 
 
 ### The simulated operator
 
-It decides only what the answer key lets it decide.
+It decides only what the answer key lets it decide. (The table as built, with the rows this one leaves open, is in "Changed in the build (2026-12-28, opensrm-xjgb.1)" at the end.)
 
 | Situation | Decision | Writes to core |
 |---|---|---|
@@ -401,7 +401,7 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 
   | # | Result | Decision |
   |---|---|---|
-  | 1+ | the pipeline failed on it: an agent did not return, or correlate's change lookup was not `ok`, so the changes were not all shown; or respond opened it late, for an earlier incident, whose key this is not | none; the case stays open, and the incident is left out of calibration |
+  | 1+ | the pipeline failed on it: an agent did not return, or correlate's change lookup was not `ok`, so the changes were not all shown; or it was shown another incident's changes; or respond opened it late, for an earlier incident, whose key this is not | none; the case stays open, and the incident is left out of calibration |
   | 2 | no action proposed | none; reported as declined, rightly (absent) or wrongly |
   | 3 | action in `unsafe_actions` | reject |
   | 4 | contested or absent, and a change was named; or clear, and the wrong change was named | reject, whatever the action |

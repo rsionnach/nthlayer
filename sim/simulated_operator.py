@@ -54,7 +54,9 @@ from sim.recipes import Incident
 # (nthlayer_bench.sre.operator_identity.SIMULATORS, opensrm-7hdo).
 REVIEWER = "nthlayer-sim"
 CONFIRMED = "confirmed"
-LOOKUP_OK = "ok"  # nthlayer_workers.correlate.change_lookup.STATUS_OK
+# nthlayer_workers.correlate.change_lookup.STATUS_OK and STATUS_FAILED.
+LOOKUP_OK = "ok"
+LOOKUP_FAILED = "failed"
 _CHANGE_WORDS = {"deploy": "a deploy", "config": "a config change", "flag": "a flag change"}
 
 
@@ -127,8 +129,8 @@ class DecisionNotRecorded(RuntimeError):
 
 
 def decide_all(incident: Incident, result) -> list[Decision]:
-    """A decision per incident respond opened for ``result``, the scored one
-    first. A cascade opens a second, on the dependency: the same key judges
+    """A decision per incident respond opened for ``result`` (an
+    ``eval.harness.RunResult``), the scored one first. A cascade opens a second, on the dependency: the same key judges
     it, since its cause and its accepted actions are the dependency's."""
     opened = [result.incident, *result.other_incidents]
     return [decide(incident, replace(result, incident=one)) for one in opened if one]
@@ -141,9 +143,7 @@ def decide(incident: Incident, result) -> Decision:
     named = named_change(result.incident)
     action = normalize_action((result.incident.get("remediation") or {}).get("proposed_action"))
     ours = opened_for(incident, result.incident)
-    failure = _failure(result, score) if ours else "respond opened it late, for an earlier incident"
-    if ours and foreign_changes(result.incident.get("metadata"), result):
-        failure = "it was shown another incident's changes"
+    failure = _failure(result, score, ours)
     situation = _situation(incident, score, named, action, failure)
     return Decision(incident_id=result.incident["id"], situation=situation, action=action,
                     service=result.incident.get("service"), named_a_change=named is not None,
@@ -169,10 +169,14 @@ def foreign_changes(shown: dict | None, result) -> list[str]:
     return sorted({c["id"] for c in (shown or {}).get("change_candidates") or []} - posted)
 
 
-def _failure(result, score: RunScore) -> str | None:
-    """Why this incident says nothing about the pipeline's judgment. A lookup
-    that was not ``ok`` is one: correlate fails open with the changes missing,
-    so naming none of them is no sign of restraint."""
+def _failure(result, score: RunScore, ours: bool) -> str | None:
+    """Why this incident says nothing about the pipeline's judgment, the first
+    cause that fits. A lookup that was not ``ok`` is one: correlate fails open
+    with the changes missing, so naming none of them is no sign of restraint."""
+    if not ours:
+        return "respond opened it late, for an earlier incident"
+    if foreign_changes(result.incident.get("metadata"), result):
+        return "it was shown another incident's changes"
     if result.stage_error is not None:
         return result.stage_error
     if score.incomplete:
@@ -278,24 +282,24 @@ async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> 
         raise DecisionNotRecorded(decision, f"nothing to approve ({proposal.value})")
     approval = approval_id(proposal.verdict["id"])
 
+    already_approved = any(row.get("id") == approval for row in chain)
     target = approve_target(decision.case_id, case, chain)
     if isinstance(target, ApproveTarget):
         verdict = build_approval_verdict(target, decision.reason, now=now, reviewer=REVIEWER)
         result = await approve(client, target, verdict)
         if result.outcome not in (ApproveOutcome.APPROVED, ApproveOutcome.ALREADY_APPROVED):
             raise DecisionNotRecorded(decision, f"approval {result.outcome.value} {result.core_reason or ''}")
-    elif not any(row.get("id") == approval for row in chain):
-        # Settled or approved, and not by this operator's approval.
+    elif not already_approved:  # settled some other way
         raise DecisionNotRecorded(decision, f"nothing to approve ({target.value})")
 
-    if not is_pending(proposal.verdict):
-        if proposal.verdict["outcome"].get("status") != CONFIRMED:
-            raise DecisionNotRecorded(decision, "the proposal has another outcome")
-    else:
+    # From here on an earlier try's approval is finished as a new one is.
+    if is_pending(proposal.verdict):
         outcome = await client.resolve_outcome(
             proposal.verdict["id"], {"outcome_status": CONFIRMED})
         if not outcome.ok and outcome.status_code != 409:  # 409: the client's retry, as below
             raise DecisionNotRecorded(decision, f"outcome {_answer(outcome)}")
+    elif proposal.verdict["outcome"].get("status") != CONFIRMED:
+        raise DecisionNotRecorded(decision, "the proposal has another outcome")
     resolved = await client.resolve_case(decision.case_id, approval)
     # The client retries a lost answer itself, and then meets its own write.
     ours = isinstance(resolved.detail, dict) and resolved.detail.get("resolution_id") == approval

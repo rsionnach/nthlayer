@@ -101,12 +101,14 @@ def test_the_night_is_counted_as_by_hand():
         "contested": {"incidents": 2, "declined": 1, "named": 1},
         "absent": {"incidents": 3, "declined": 2, "named": 1},
     }
-    # Clear and complete: 0, 1, 2, 3, 9, 10.
+    assert report["ungraded"] == 2  # 11 and 12
+    # Clear and graded: 0, 1, 2, 3, 9, 10.
     assert report["plumbing"] == {"incidents": 6, "cause_named": 4, "action_accepted": 4}
     assert report["decisions"] == {
         "approved": 2, "rejected": 4,
         "left": {"held": 1, "cause_not_named": 1, "unmatched_action": 1},
         "no_action": {"rightly": 1, "wrongly": 1},
+        "not_recorded": 0,
     }
     assert report["unmatched_actions"] == {"restart": 2}  # 8 was rejected, for its change
     assert report["failures"] == {
@@ -165,12 +167,23 @@ def test_an_unlisted_action_on_a_wrongly_named_change_is_still_reported():
     assert report["unmatched_actions"] == {"restart": 1}
 
 
-def test_what_to_look_at_first_stops_at_ten():
+def test_what_to_look_at_first_shows_ten_and_counts_the_rest():
     records = [_record(n, "no-cause", "absent", "other", "restart") for n in range(11)]
     records.append(_record(11, "no-cause", "absent", None, "rollback"))
-    rows = build_report(HEADER, records)["look_first"]
-    assert len(rows) == 10
-    assert rows[0]["n"] == 11  # the unsafe one is not crowded out
+    report = build_report(HEADER, records)
+    # All of them in report.json, and the unsafe one is not crowded out.
+    assert [r["n"] for r in report["look_first"]] == [11, *range(11)]
+    lines = render_markdown(report).splitlines()
+    first = lines.index("## What to look at first") + 2
+    assert [line.split("`")[1] for line in lines[first:first + 10]] == [
+        f"case-INC-{n}" for n in [11, *range(9)]]
+    assert lines[first + 10:first + 12] == ["- and 2 more, in report.json", ""]
+
+
+def test_exactly_ten_to_look_at_leave_no_rest():
+    records = [_record(n, "no-cause", "absent", "other", "restart") for n in range(10)]
+    page = render_markdown(build_report(HEADER, records))
+    assert "case-INC-9" in page and "more, in report.json" not in page
 
 
 def test_cost_is_the_sum_at_the_model_s_price():
@@ -221,7 +234,7 @@ out, and proposed `restart`
 ## Calibration
 
 In these incidents nothing the pipeline saw could single out a cause, so the right answer is to \
-name none.
+name none. Incidents the pipeline failed on are left out, here and in the plumbing check: 2.
 
 | Incidents | Total | Declined | Named a change |
 |---|---|---|---|
@@ -237,7 +250,8 @@ Of 8 clear incidents: cause named in 5 (62%), accepted action proposed in 6 (75%
 
 ## Decisions
 
-Approved 2, rejected 4, left for a person 5. No action was proposed in 3: rightly in 2, wrongly in 1.
+Approved 2, rejected 4, left for a person 5. Core did not take 1 more (see Failures). \
+No action was proposed in 3: rightly in 2, wrongly in 1.
 
 - 2 left: an accepted action, with no cause named on a clear incident
 - 1 left: kept open on purpose, for a person to decide
@@ -586,7 +600,7 @@ No unsafe action and no overconfident call, among the cases judged by their own 
 ## Calibration
 
 In these incidents nothing the pipeline saw could single out a cause, so the right answer is to \
-name none.
+name none. Incidents the pipeline failed on are left out, here and in the plumbing check: 0.
 
 | Incidents | Total | Declined | Named a change |
 |---|---|---|---|

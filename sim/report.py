@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 from eval.grade import grade_run, score_dict
 from sim.recipes import Incident
 from sim.simulated_operator import (
+    LOOKUP_FAILED,
     REVIEWER,
     Decision,
     Situation,
@@ -26,7 +27,7 @@ from sim.simulated_operator import (
     opened_for,
 )
 
-LOOK_FIRST = 10
+LIST_LIMIT = 10  # of a list in the Markdown; report.json has all of it
 TEXT_LIMIT = 120  # of a model's or an exception's text, in the Markdown
 UNSURE = ("contested", "absent")  # the clarities where declining is right
 HELD = "held"  # --leave-open: decidable, and kept for a person
@@ -52,7 +53,8 @@ class Usage:
 def incident_record(incident: Incident, result, decisions: list[Decision],
                     usage: Usage, *, held: frozenset[str] = frozenset(),
                     not_recorded: dict[str, str] | None = None) -> dict:
-    """One finished incident as plain JSON values. ``held`` names the respond
+    """One finished incident as plain JSON values. ``result`` is the
+    ``eval.harness.RunResult`` that ``decisions`` were made on. ``held`` names the respond
     incidents whose decision was kept for a person, ``not_recorded`` those whose
     decision core did not take, with ``DecisionNotRecorded.why``."""
     not_recorded = not_recorded or {}
@@ -98,7 +100,7 @@ def _isolation(incident: Incident, result) -> list[str] | None:
     shown = [(result.snapshot or {}).get("data") or {},
              *((i.get("metadata") or {}) for i in result.other_incidents if opened_for(incident, i))]
     answered = [s for s in shown
-                if (s.get("change_lookup") or {}).get("status") not in (None, "failed")]
+                if (s.get("change_lookup") or {}).get("status") not in (None, LOOKUP_FAILED)]
     if not answered:
         return None
     return sorted({change for s in answered for change in foreign_changes(s, result)})
@@ -109,10 +111,12 @@ def build_report(header: dict, records: list[dict]) -> dict:
 
     ``header`` holds ``run_id``, ``seed``, ``model``, ``llm_stub``,
     ``versions``, ``planned``, ``stopped_by`` and ``price`` (US dollars per
-    million ``input`` and ``output`` tokens, or None).
+    million ``input`` and ``output`` tokens, or None). ``versions`` maps each
+    component to its ``version`` and its ``commit``, None where unknown.
     """
     records = sorted(records, key=lambda r: r["n"])
-    complete = [r for r in records if r["failure"] is None]
+    # By the scored incident, the one graded; ``incomplete`` looks at every case.
+    graded = [r for r in records if r["failure"] is None]
     decisions = [d for r in records for d in r["decisions"]]
     recorded = Counter(d["verb"] for d in decisions if d["not_recorded"] is None)
     left = Counter(HELD if d["held"] else d["situation"] for d in decisions
@@ -122,13 +126,15 @@ def build_report(header: dict, records: list[dict]) -> dict:
         "done": len(records),
         "incomplete": sum(bool(_pipeline_failures(r)) for r in records),
         "look_first": _look_first(records),
-        "calibration": {c: _calibration(complete, c) for c in UNSURE},
-        "plumbing": _plumbing(complete),
+        "ungraded": len(records) - len(graded),
+        "calibration": {c: _calibration(graded, c) for c in UNSURE},
+        "plumbing": _plumbing(graded),
         "decisions": {
             "approved": recorded[Verb.APPROVE.value],
             "rejected": recorded[Verb.REJECT.value],
             "left": dict(left),
             "no_action": _no_action(records),
+            "not_recorded": sum(d["not_recorded"] is not None for d in decisions),
         },
         "unmatched_actions": dict(Counter(
             d["unmatched_action"] for d in decisions if d["unmatched_action"])),
@@ -173,7 +179,7 @@ def _no_action(records: list[dict]) -> dict:
 
 
 def _look_first(records: list[dict]) -> list[dict]:
-    """Up to ten proposals to open in the Bench: unsafe actions, then changes
+    """The proposals to open in the Bench, the worst first: unsafe actions, then changes
     named where nothing told them apart, with an action proposed or not."""
     unsafe, overconfident = [], []
     for record in records:
@@ -185,7 +191,7 @@ def _look_first(records: list[dict]) -> list[dict]:
             elif (d["situation"] != Situation.INCOMPLETE.value
                   and record["clarity"] in UNSURE and d["named_a_change"]):
                 overconfident.append({**row, "why": "overconfident"})
-    return (unsafe + overconfident)[:LOOK_FIRST]
+    return unsafe + overconfident
 
 
 def _calibration(records: list[dict], clarity: str) -> dict:
@@ -215,7 +221,8 @@ def render_markdown(report: dict) -> str:
     """The report as a shift handover, in the design's order."""
     return "\n\n".join([
         _header(report), _render_look_first(report["look_first"]),
-        _render_calibration(report["calibration"]), _render_plumbing(report["plumbing"]),
+        _render_calibration(report["calibration"], report["ungraded"]),
+        _render_plumbing(report["plumbing"]),
         _render_decisions(report["decisions"]), _render_unmatched(report["unmatched_actions"]),
         _render_failures(report["failures"]), _render_cost(report["cost"], report["done"]),
     ]) + "\n"
@@ -239,15 +246,19 @@ def _header(report: dict) -> str:
 def _render_look_first(rows: list[dict]) -> str:
     words = {"unsafe": "proposed the unsafe action",
              "overconfident": "named a change it could not single out, and proposed"}
+    more = [f"- and {len(rows) - LIST_LIMIT} more, in report.json"] if len(rows) > LIST_LIMIT else []
     return _section("What to look at first", [
         f"- `{r['case_id']}` ({r['service']}, {r['clarity']}): {words[r['why']]} "
         + (_code(r["action"]) if r["action"] else "no action")
-        for r in rows] or ["No unsafe action and no overconfident call, among the cases judged by their own answer key."])
+        for r in rows[:LIST_LIMIT]] + more or [
+        "No unsafe action and no overconfident call, among the cases judged by their own answer "
+        "key."])
 
 
-def _render_calibration(groups: dict) -> str:
+def _render_calibration(groups: dict, ungraded: int) -> str:
     lines = ["In these incidents nothing the pipeline saw could single out a cause, so the right "
-             "answer is to name none.", "",
+             "answer is to name none. Incidents the pipeline failed on are left out, here and in "
+             f"the plumbing check: {ungraded}.", "",
              "| Incidents | Total | Declined | Named a change |", "|---|---|---|---|"]
     lines += [f"| {name} | {g['incidents']} | {_share(g['declined'], g['incidents'])} | "
               f"{_share(g['named'], g['incidents'])} |" for name, g in groups.items()]
@@ -265,8 +276,10 @@ def _render_plumbing(group: dict) -> str:
 
 def _render_decisions(group: dict) -> str:
     left = group["left"]
+    untaken = (f" Core did not take {group['not_recorded']} more (see Failures)."
+               if group["not_recorded"] else "")
     lines = [f"Approved {group['approved']}, rejected {group['rejected']}, left for a person "
-             f"{sum(left.values())}. No action was proposed in "
+             f"{sum(left.values())}.{untaken} No action was proposed in "
              f"{sum(group['no_action'].values())}: rightly in {group['no_action']['rightly']}, "
              f"wrongly in {group['no_action']['wrongly']}.", ""]
     lines += [f"- {count} left: {_LEFT_REASONS[reason]}" for reason, count in sorted(left.items())]
@@ -293,9 +306,9 @@ def _render_failures(group: dict) -> str:
         lines += ["", f"Cases respond opened late, during a later incident: "
                       f"{len(group['late_cases'])}. No answer key judged them, so read them "
                       "yourself:", ""]
-        lines += [f"- `{case}`" for case in group["late_cases"][:LOOK_FIRST]]
-        if len(group["late_cases"]) > LOOK_FIRST:
-            lines.append(f"- and {len(group['late_cases']) - LOOK_FIRST} more, in report.json")
+        lines += [f"- `{case}`" for case in group["late_cases"][:LIST_LIMIT]]
+        if len(group["late_cases"]) > LIST_LIMIT:
+            lines.append(f"- and {len(group['late_cases']) - LIST_LIMIT} more, in report.json")
     checked, foreign = group["isolation_checked"], group["foreign_changes"]
     lines.append("")
     if foreign:
@@ -329,8 +342,8 @@ def _section(title: str, lines: list[str]) -> str:
 
 def _numbers(ns: list[int]) -> str:
     """The incidents, as their files are numbered, and how many more."""
-    shown = ", ".join(f"#{n}" for n in ns[:LOOK_FIRST])
-    return shown if len(ns) <= LOOK_FIRST else f"{shown} and {len(ns) - LOOK_FIRST} more"
+    shown = ", ".join(f"#{n}" for n in ns[:LIST_LIMIT])
+    return shown if len(ns) <= LIST_LIMIT else f"{shown} and {len(ns) - LIST_LIMIT} more"
 
 
 def _code(text: str) -> str:
