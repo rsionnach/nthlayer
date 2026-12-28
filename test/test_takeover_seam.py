@@ -55,6 +55,9 @@ BOUND = 20.0
 
 
 class _InProcessClient(CoreAPIClient):
+    """CoreAPIClient, with its HTTP client pointed at core's ASGI app.
+    ``cut_off`` makes every call fail, as from a process that is gone."""
+
     cut_off = False
 
     async def _get_client(self) -> httpx.AsyncClient:
@@ -68,7 +71,9 @@ class _InProcessClient(CoreAPIClient):
 
 @pytest.fixture
 def core(tmp_path: Path, monkeypatch):
+    """A client of the real core app, on a Store and an empty catalogue."""
     monkeypatch.setenv("NTHLAYER_LLM_STUB", "canned")
+    # Core in its open mode: with a tokens file it refuses a client without one.
     monkeypatch.delenv("NTHLAYER_CORE_TOKENS_FILE", raising=False)
     specs = tmp_path / "specs"
     specs.mkdir()
@@ -108,7 +113,7 @@ def _respond_module(client, answers) -> RespondModule:
     return module
 
 
-async def _respond(client, answers) -> RespondModule:
+async def _run_respond(client, answers) -> RespondModule:
     module = _respond_module(client, answers)
     for _ in range(3):
         await module.process_cycle()
@@ -143,10 +148,10 @@ async def test_repeated_work_leaves_one_snapshot_one_case_and_one_verdict_a_step
     assert len(snapshots) == 1
     assert snapshots[0]["data"]["parent_ids"] == [breach_id]
 
-    first = await _respond(core, _answers("first", "rollback", SERVICE))
+    first = await _run_respond(core, _answers("first", "rollback", SERVICE))
     stored = await _all_verdicts(core)
     assert len(stored) == 5  # the breach and one for each agent
-    second = await _respond(core, _answers("second", "scale_up", "other"))
+    second = await _run_respond(core, _answers("second", "scale_up", "other"))
 
     assert await _all_verdicts(core) == stored
     assert len((await core.get_cases(service=SERVICE)).data) == 1
@@ -264,7 +269,8 @@ async def _module_status(client, process: _Process) -> dict[str, dict]:
 
 
 async def _stands_by(client, process: _Process, leases: dict[str, dict]) -> bool:
-    """Whether it says that the holders core names have its modules."""
+    """Whether the process's heartbeat names, for every module, the holder
+    core has on the lease."""
     status = await _module_status(client, process)
     return {m: s["lease_holder"] for m, s in status.items()} == {
         m: row["holder"] for m, row in leases.items()}
@@ -310,14 +316,14 @@ async def test_a_standby_finishes_a_killed_workers_incident_once_its_leases_expi
         MODULES, (False, None))
 
     await first.kill()
-    left = await _leases(core)
-    assert left.keys() == granted.keys(), "a killed process gave its leases up"
+    after_kill = await _leases(core)
+    assert after_kill.keys() == granted.keys(), "a killed process gave its leases up"
     assert await _saved_incidents(core) == {}, "the incident was saved: nothing to work out again"
 
     await _until(lambda: _holds_all(core, second), second)
     taken = await _leases(core)
     for module in MODULES:
-        assert _at(taken[module]["acquired_at"]) >= _at(left[module]["expires_at"])
+        assert _at(taken[module]["acquired_at"]) >= _at(after_kill[module]["expires_at"])
 
     await _until(lambda: _saved_incidents(core), second)
     stored = await _all_verdicts(core)
@@ -349,8 +355,8 @@ async def test_a_standby_goes_on_from_the_state_a_clean_stop_saved(core, start):
     assert [row["holder"] for row in (await _leases(core)).values()
             if row["holder"].startswith("first/")] == []
     stored = await _all_verdicts(core)
-    left = await _module_status(core, first)
-    assert {m: s["lease_held"] for m, s in left.items()} == dict.fromkeys(MODULES, False)
+    after_stop = await _module_status(core, first)
+    assert {m: s["lease_held"] for m, s in after_stop.items()} == dict.fromkeys(MODULES, False)
     await _until(lambda: _holds_all(core, second), second)
 
     async def ran() -> bool:

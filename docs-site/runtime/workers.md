@@ -145,6 +145,10 @@ From 9.0.0, several workers processes can share one core (5.3.0 or later; with a
 
 A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat. A process that cannot reach core for more than 25 seconds stops its jobs, and takes them up again from the state in core once core answers and the leases are free.
 
+The log says who has a job: `lease_taken` when this process takes it, `lease_held_elsewhere` when it stands by, and `lease_unsupported` when core is older than 5.3.0.
+
+Workers 8.x takes no lease, so stop it before you start 9.0. See [upgrading to 9.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md).
+
 ## State, health and shutdown
 
 Workers keeps no files. After each run, a job's state (cursors, open incidents, breach decisions) is saved to core, and restored from core once the process holds the job's lease. Core answers "nothing saved" for a fresh start; any other failure leaves the job paused, so it never saves blank state over core's copy, and it retries every 30 seconds until core answers.
@@ -181,17 +185,17 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 
 - nthlayer-workers `pyproject.toml` (version 5.7.1; console scripts `nthlayer-workers`, `nthlayer-learn`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:33-78` (`serve` flags), `:80-87` (`gate` flags), `:117-180` (job registration and intervals), `:193-201` (gate exit codes)
-- nthlayer-workers: `src/nthlayer_workers/runner.py:77-113` (tick, shutdown timeouts), `:188-218` (loop), `:231-277` (restore, retry), `:281-306` (state saved per run), `:320-327` (heartbeat), `:329-339` (signals)
+- nthlayer-workers: `src/nthlayer_workers/runner.py:77-113` (tick, shutdown timeouts), `:231-277` (restore, retry), `:281-306` (state saved per run)
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:33-60`, `:108-135` (polled kinds; 100-per-kind limit), `:204-228` (changes, summary, `correlation_snapshot`), `:332-345`, `:419` (`topology_drift`), `:527-545`, `:620` (`contract_divergence`); `correlate/traces/tempo.py:41-43`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
-- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:276-292` (single-instance contract), `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
 - nthlayer-workers 8.0.0, approvals and success: `src/nthlayer_workers/respond/worker.py:144` (switch), `:149-164` (escalation reasons), `:836-1140` (`_settle_approvals` to `_write_run_outcome`); `respond/approval.py` (`read_decision`, the `recorded_by` stamp); `respond/safe_actions/webhook.py` (`execute`, `_call_webhook`, `_verify`); `registry/safe-actions.yaml` (every `binding: stub`, also read from the published 8.0.0 wheel)
 - nthlayer-core 5.6.5: `src/nthlayer_core/auth.py:48-50` (roles), `server.py` (`post_verdict`); `docs/deploying.md` (Authentication)
 - Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
-- nthlayer-workers 9.0.0, leases and heartbeat: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
+- nthlayer-workers 9.0.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
 - Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
 - nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
 - Output: published nthlayer-workers 5.7.1 `serve` against published nthlayer-core 4.6.1 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`) and an empty Prometheus 2.51; `GET /heartbeats` from that core; `nthlayer-learn recommendations --incident` run against 5.7.1

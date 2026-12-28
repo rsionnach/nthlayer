@@ -115,6 +115,8 @@ commands are in the workflow that runs each and in
   the `nthlayer-core` and `nthlayer-workers` checkouts.
 - `test/test_component_state_seam.py` (`component-state-seam.yml`): needs
   the `nthlayer-core` and `nthlayer-workers` checkouts.
+- `test/test_takeover_seam.py` (`takeover-seam.yml`): needs the
+  `nthlayer-core` and `nthlayer-workers` checkouts.
 - `test/integration-three-tier.sh`, `test/integration-thresholds.sh`,
   `test/e2e-test.sh` (`integration-three-tier.yml`): boot the three tiers
   from sibling checkouts.

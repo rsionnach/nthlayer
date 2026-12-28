@@ -30,9 +30,9 @@ Every `nthlayer` command on this site is this package's CLI.
 
 | Package | Version range | Console scripts |
 |---|---|---|
-| nthlayer-generate | `>=5.0.0,<6` | `nthlayer`, `nthlayer-generate` |
-| nthlayer-core | `>=4.0.10,<5` | `nthlayer-core` |
-| nthlayer-workers | `>=5.0.0,<6` | `nthlayer-workers`, `nthlayer-learn` |
+| nthlayer-generate | `>=7.0.6,<8` | `nthlayer`, `nthlayer-generate` |
+| nthlayer-core | `>=5.6.2,<6` | `nthlayer-core` |
+| nthlayer-workers | `>=9.0.0,<10` | `nthlayer-workers`, `nthlayer-learn` |
 | nthlayer-bench | `>=1.7.17,<2` | `nthlayer-bench` |
 
 ```bash

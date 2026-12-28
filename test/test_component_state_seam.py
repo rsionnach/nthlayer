@@ -252,8 +252,9 @@ async def test_state_survives_a_restart_through_core(runners):
         result = await before.client.get_component_state(name)
         assert result.ok, f"{name}: core holds no state after the save ({result.status_code})"
 
-    unrestored = [reg.module.name for reg in after._modules
-                  if not await after._restore_module(reg)]
+    for reg in after._modules:
+        await after._restore_module(reg)
+    unrestored = sorted(reg.module.name for reg in after._modules if not reg.restored)
     assert unrestored == [], f"the runner left these unrestored: {unrestored}"
     restored = {name: await module.get_state() for name, module in restoring.items()}
     for name in saving:
