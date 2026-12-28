@@ -64,12 +64,14 @@ def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage
     result = RunResult(case_id=incident.case.id, run_index=0, change_ids=ids,
                        snapshot=None if stage_error else {"data": shown},
                        incident=None if stage_error else respond, stage_error=stage_error,
-                       other_incidents=[second] if second else [],
+                       other_incidents=second if isinstance(second, list) else
+                       [second] if second else [],
                        wall_seconds=2.0)
     decisions = decide_all(incident, result)
     return incident_record(incident, result, decisions, usage or Usage(1000, 100, 5, 0),
                            held=frozenset({f"INC-{n}"} if held else ()),
-                           not_recorded={f"INC-{n}": not_recorded} if not_recorded else None)
+                           not_recorded={f"INC-{n}": not_recorded}
+                           if isinstance(not_recorded, str) else not_recorded)
 
 
 def _night():
@@ -337,6 +339,69 @@ def test_a_foreign_change_shown_to_a_cascade_s_second_incident_counts():
     record = _record(0, "cascade", "clear", "cause", "rollback", second=second)
     assert record["foreign_changes"] == ["chg-other"]
     assert [d["verb"] for d in record["decisions"]] == ["approve", "leave"]
+
+
+def _shown(*changes, status="ok"):
+    return {"change_candidates": [{"id": c} for c in changes], "change_lookup": {"status": status}}
+
+
+def test_every_foreign_change_is_named_and_every_incident_that_saw_one():
+    seconds = [_second(id="INC-second-a", metadata=_shown("chg-b")),
+               _second(id="INC-second-b", metadata=_shown("chg-e", "chg-c"))]
+    record = _record(0, "cascade", "clear", "cause", "rollback", foreign=("chg-d", "chg-a"),
+                     second=seconds)
+    assert record["foreign_changes"] == ["chg-a", "chg-b", "chg-c", "chg-d", "chg-e"]
+    report = build_report(HEADER, [
+        _record(3, "own-deploy", "clear", "cause", "rollback", foreign=("chg-z",)), record])
+    assert [f["n"] for f in report["failures"]["foreign_changes"]] == [0, 3]
+    assert ("**Isolation check FAILED.** These incidents saw changes they did not post: #0, #3."
+            in render_markdown(report).splitlines())
+
+
+def test_a_foreign_change_listed_before_the_incident_s_own_is_seen():
+    incident = make_incident(0, SEED, FLEET[0], "cascade", "clear")
+    posted = assign_change_ids(
+        [s for s in incident.case.signals if s["kind"] == "change"], random.Random(0))
+    second = _second(metadata=_shown("chg-other", *posted.values()))
+    record = _record(0, "cascade", "clear", "cause", "rollback", second=second)
+    assert record["foreign_changes"] == ["chg-other"]
+
+
+def test_both_cases_of_a_cascade_count_each_with_its_own_trouble():
+    report = build_report(HEADER, [
+        # Both unlisted, and core took neither.
+        _record(0, "cascade", "clear", "cause", "restart",
+                second=_second(remediation={"proposed_action": "drain_node"}),
+                not_recorded={"INC-0": "down", "INC-second": "refused"}),
+        # Each failed in its own way.
+        _record(1, "cascade", "clear", "cause", "rollback", lookup="partial",
+                second=_second(1, metadata=_shown(status="failed"))),
+        # Only the first failed; only the first proposed nothing.
+        _record(2, "cascade", "clear", "cause", "rollback", lookup="partial", second=_second(2)),
+        _record(3, "cascade", "clear", "cause", None, second=_second(3)),
+        # Only the second proposed nothing; core did not take the first.
+        _record(4, "cascade", "clear", "cause", "rollback", not_recorded="down",
+                second=_second(4, remediation={"proposed_action": None})),
+    ])
+    assert report["unmatched_actions"] == {"restart": 1, "drain_node": 1}
+    assert report["failures"]["not_recorded"] == {"down": [0, 4], "refused": [0]}
+    assert report["failures"]["pipeline"] == {
+        "correlate's change lookup: partial": [1, 2], "correlate's change lookup: failed": [1]}
+    assert report["incomplete"] == 2
+    assert report["decisions"]["no_action"] == {"rightly": 0, "wrongly": 2}
+    lines = render_markdown(report).splitlines()
+    for pair in (["- `drain_node`: 1", "- `restart`: 1"],
+                 ["- `down`: 2 (#0, #4)", "- `refused`: 1 (#0)"]):  # by name, not by incident
+        assert lines[lines.index(pair[0]):][:2] == pair
+
+
+def test_either_case_of_a_cascade_can_be_the_one_to_look_at():
+    named = _second(5, investigation={
+        "hypotheses": [{"confidence": 0.9, "change_candidate": "chg-x"}], "root_cause": "a change"})
+    report = build_report(HEADER, [
+        _record(5, "cascade", "contested", None, "rollback", second=named),
+        _record(6, "cascade", "contested", "cause", "rollback", second=_second(6))])
+    assert [r["case_id"] for r in report["look_first"]] == ["case-INC-second", "case-INC-6"]
 
 
 def test_a_record_holds_what_the_report_and_a_reader_need():

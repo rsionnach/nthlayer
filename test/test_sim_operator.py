@@ -544,14 +544,22 @@ async def test_a_decision_cut_off_at_any_write_is_finished_by_repeating_it(
         return await fault(real, *args, **kwargs)
 
     monkeypatch.setattr(night.client, method, faulty)
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    if fault is not _refused:  # whose words are pinned above
+        verb = {"right": "approve", "unsafe": "reject"}[name]
+        # The Bench catches a lost connection only on its own case resolve.
+        lost = "case_not_resolved" if (name, method) == STEPS[-1] else "ReadError: connection reset"
+        assert refused.value.why == f"{verb}: {lost}"
     monkeypatch.setattr(night.client, method, real)
     await apply_decision(night.client, decision)
 
     done = await night.verdicts()
     proposal = (await night.proposals())[decision.case_id]
     assert proposal.decision.value == {"right": "approved", "unsafe": "rejected"}[name]
+    # The case is closed last, so a closed one never has an unsettled outcome.
+    assert done[proposal.verdict_id]["outcome"]["status"] == {
+        "right": "confirmed", "unsafe": "overridden"}[name]
     assert (await night.case(decision))["state"] == "resolved"
     assert Counter(v["type"] for v in done.values())["approval"] == (1 if name == "right" else 0)
     await apply_decision(night.client, decision)  # and once more changes nothing
@@ -685,5 +693,6 @@ async def test_core_not_answering_is_reported_as_not_recorded(night, monkeypatch
     monkeypatch.setattr(night.client, "get_case", down)
     with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
-    assert decision.case_id in str(refused.value)
-    assert decision.incident_id not in refused.value.why  # one outage, one line
+    assert str(refused.value) == f"{decision.case_id}: {refused.value.why}"
+    # No case ID: one outage, one line.
+    assert refused.value.why == "reject: CoreUnreachableError: {'error': 'connection refused'}"
