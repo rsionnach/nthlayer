@@ -48,8 +48,9 @@ from nthlayer_workers.runner import ModuleRunner
 CORE_URL = "http://core-in-process"
 SERVICE = "checkout"
 MODULES = ("correlate", "respond")
-# Workers' own times, shortened: two seconds is the wait after a kill.
-TIMES = LeaseTimes(ttl=2, stop_after=1.5, renew_every=0.2, retry_every=0.1)
+# Workers' own times, shortened: three seconds is the wait after a kill, and an
+# event loop held up for less than stop_after does not cost a process its lease.
+TIMES = LeaseTimes(ttl=3, stop_after=2.5, renew_every=0.2, retry_every=0.1)
 BOUND = 20.0
 
 
@@ -221,22 +222,34 @@ async def start(core):
         await process.kill()
 
 
-async def _until(condition: Callable[[], Awaitable[object]]) -> None:
+async def _until(condition: Callable[[], Awaitable[object]], *running: _Process) -> None:
+    """Wait for the condition. A process in ``running`` that ends fails the
+    wait with its own error, not with a timeout."""
     async with asyncio.timeout(BOUND):
         while not await condition():
+            for process in running:
+                if process.task.done():
+                    process.task.result()
+                    pytest.fail(f"{process.name} stopped")
             await asyncio.sleep(0.02)
+
+
+def _found(result) -> bool:
+    """Whether core has it. Any failure but core's 404 fails the test."""
+    assert result.ok or (result.status_code, result.error) == (404, "not_found"), result
+    return result.ok
 
 
 async def _leases(client) -> dict[str, dict]:
     """Core's row for each module's lease; a module without one is left out."""
     rows = {m: await client.get_named_lease(f"workers:{m}") for m in MODULES}
-    return {m: r.data for m, r in rows.items() if r.ok}
+    return {m: r.data for m, r in rows.items() if _found(r)}
 
 
 async def _saved_incidents(client) -> dict:
     """The incidents in respond's state in core. An idle cycle saves none."""
     result = await client.get_component_state("respond")
-    return result.data["incidents"] if result.ok else {}
+    return result.data["incidents"] if _found(result) else {}
 
 
 async def _holds_all(client, process: _Process) -> bool:
@@ -260,6 +273,11 @@ async def _stands_by(client, process: _Process, leases: dict[str, dict]) -> bool
         m: row["holder"] for m, row in leases.items()}
 
 
+async def _one_snapshot_and_one_case(client) -> None:
+    assert len((await client.get_assessments(kind="correlation_snapshot", limit=10)).data) == 1
+    assert len((await client.get_cases(service=SERVICE)).data) == 1
+
+
 def _at(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp)
 
@@ -275,13 +293,13 @@ async def test_a_standby_finishes_a_killed_workers_incident_once_its_leases_expi
     async def in_remediation() -> bool:
         return first.model_calls()["remediation"] == 1
 
-    await _until(in_remediation)
+    await _until(in_remediation, first)
     done_by_first = await _all_verdicts(core)
     assert len(done_by_first) == 4  # the breach, triage, investigation, communication
     granted = await _leases(core)
 
     second = start("second", _answers("second", "scale_up", "other"))
-    await _until(lambda: _stands_by(core, second, granted))
+    await _until(lambda: _stands_by(core, second, granted), first, second)
 
     # Past the expiry read above, core still has the first grant: renewed while
     # the cycle hangs, never let go and granted again.
@@ -299,17 +317,16 @@ async def test_a_standby_finishes_a_killed_workers_incident_once_its_leases_expi
     assert left.keys() == granted.keys(), "a killed process gave its leases up"
     assert await _saved_incidents(core) == {}, "the incident was saved: nothing to work out again"
 
-    await _until(lambda: _holds_all(core, second))
+    await _until(lambda: _holds_all(core, second), second)
     taken = await _leases(core)
     for module in MODULES:
         assert _at(taken[module]["acquired_at"]) >= _at(left[module]["expires_at"])
 
-    await _until(lambda: _saved_incidents(core))
+    await _until(lambda: _saved_incidents(core), second)
     stored = await _all_verdicts(core)
     assert len(stored) == 5
     assert {i: v for i, v in stored.items() if i in done_by_first} == done_by_first
-    assert len((await core.get_assessments(kind="correlation_snapshot", limit=10)).data) == 1
-    assert len((await core.get_cases(service=SERVICE)).data) == 1
+    await _one_snapshot_and_one_case(core)
     assert second.incident.state == IncidentState.AWAITING_APPROVAL
     assert set(second.incident.verdict_chain) <= stored.keys()
     # The first's stored answers are kept, and only the missing step is new.
@@ -325,10 +342,10 @@ async def test_a_standby_goes_on_from_the_state_a_clean_stop_saved(core, start):
     async def proposed() -> bool:
         return len(await _all_verdicts(core)) == 5
 
-    await _until(proposed)
+    await _until(proposed, first)
     leases = await _leases(core)
     second = start("second", _answers("second", "scale_up", "other"))
-    await _until(lambda: _stands_by(core, second, leases))
+    await _until(lambda: _stands_by(core, second, leases), first, second)
 
     await first.stop()
     # Given up, not left to expire: free, or the standby's already.
@@ -337,13 +354,14 @@ async def test_a_standby_goes_on_from_the_state_a_clean_stop_saved(core, start):
     stored = await _all_verdicts(core)
     left = await _module_status(core, first)
     assert {m: s["lease_held"] for m, s in left.items()} == dict.fromkeys(MODULES, False)
-    await _until(lambda: _holds_all(core, second))
+    await _until(lambda: _holds_all(core, second), second)
 
     async def ran() -> bool:
         return all(reg.last_success is not None for reg in second.runner._modules)
 
-    await _until(ran)
+    await _until(ran, second)
     assert second.incident == first.incident
     assert second.incident.state == IncidentState.AWAITING_APPROVAL
     assert set(second.model_calls().values()) == {0}
     assert await _all_verdicts(core) == stored
+    await _one_snapshot_and_one_case(core)

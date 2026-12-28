@@ -132,7 +132,7 @@ drives those siblings' `main`, and the demo breaking is the thing to fix.
 - `test/test_takeover_seam.py` — the takeover seam (opensrm-hkcw): two
   workers runners, each with the real correlate and respond modules, against
   the real core app in one process over an ASGI transport, with core's lease
-  times shortened to two seconds. Asserts that the second runs nothing while
+  times shortened to three seconds. Asserts that the second runs nothing while
   core says the first holds the leases, through a cycle longer than the
   lease; that after a kill it gets them only once they expire, and finishes
   the incident from the verdicts already stored; and that after a clean stop

@@ -143,7 +143,7 @@ Environment variables, besides the model settings above. Most are read once at s
 
 From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over within about 5 seconds; when it is killed, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again. Correlate's snapshots and respond's cases and verdicts keep the same ids, so core still holds one of each, unless a model call fails the second time: respond then adds an escalation verdict beside the first. Other jobs can record the same thing twice: measure can write a second breach verdict, and a second autonomy change, for one breach.
 
-A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat.
+A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat. A process that cannot reach core for more than 25 seconds stops its jobs, and takes them up again from the state in core once core answers and the leases are free.
 
 ## State, health and shutdown
 
@@ -155,7 +155,7 @@ Workers opens no port. Its health is its heartbeat, posted to core when a job's 
 [{"component":"workers","instance_id":"workers-1","health":"healthy","state":{"module_status":{"respond":{"restored":true,"restore_failed":false,"last_success":"2026-12-28T12:32:55.636688+00:00","last_failure":null,"consecutive_failures":0,"running_since":null,"lease_held":true,"lease_holder":"workers-1/643bd58e9d0a"}, ...}, ...}, ...}]
 ```
 
-Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_deferred`, ...). On SIGTERM or SIGINT, the jobs in flight get 10 seconds to finish, then the final save gets 10 more and the leases are given up; a second signal stops at once and skips the save:
+Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_deferred`, ...). On SIGTERM or SIGINT, the jobs in flight get 10 seconds to finish, then the final save gets 10 more and the leases are given up. A second signal stops at once and skips both, and a final save that times out leaves the leases too: they then expire as after a kill. A clean stop logs:
 
 ```
 [info     ] signal_received                signal=SIGTERM
