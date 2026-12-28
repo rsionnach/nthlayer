@@ -60,7 +60,7 @@ A manifest that does not load exits 1 and names the problem, for example:
 ✗ Invalid service definition
 
 Errors:
-  • metadata.labels.tier is required. Set to: critical, high, standard, or low
+  • Invalid tier 'gold'. Must be one of: critical, high, low, standard.
 ```
 
 ## 3. Plan
@@ -152,6 +152,6 @@ Load the rule files into Prometheus and import the dashboard into Grafana. `appl
 ## Sources
 
 - nthlayer: `docs-site/examples/checkout-api.yaml`, `docs-site/examples/slos/checkout-latency-p99.yaml`
-- All command output: `nthlayer validate|plan|apply` from nthlayer-generate 5.0.14, run on the example (the error is the same manifest with `metadata.labels` removed)
+- All command output: `nthlayer validate|plan|apply` from nthlayer-generate 5.0.14, run on the example (the error is nthlayer-generate 7.2.3 on the same manifest with `tier: gold`)
 - nthlayer-generate: `src/nthlayer_generate/demo.py:440` (`plan`), `:461-498` (`apply`, `--output-dir`, `--push-grafana`, `--push-ruler`), `:600` (`validate`); `src/nthlayer_generate/orchestrator.py:97-98` (default `generated/<service>`); `src/nthlayer_generate/orchestration/handlers.py:52` (`sloth/`), `:92` (`alerts.yaml`), `:125` (`dashboard.json`), `:166` (`recording-rules.yaml`), `:336` (`backstage.json`)
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:209-215` (`metadata.labels.tier` required)
+- nthlayer-common: `src/nthlayer_common/manifest/models.py:1182-1187` (unknown tier refused)

@@ -10,7 +10,7 @@ metadata:
     tier: critical
 ```
 
-The OpenSRM schema treats `labels` as free-form, but NthLayer requires `metadata.labels.tier` and refuses a v2 manifest without it.
+The OpenSRM schema treats `labels` as free-form. NthLayer reads `metadata.labels.tier`; a v2 manifest without it is `standard`. A label that is there but empty is refused.
 
 ## Accepted values
 
@@ -25,8 +25,6 @@ Errors:
   • Invalid tier 'bogus'. Must be one of: critical, high, low, standard.
 ```
 
-The tier table in nthlayer-common defines three of them. `high` loads, but it has no row: wherever NthLayer looks up tier settings, `high` falls back to `standard`.
-
 ## The tier table
 
 From `nthlayer_common.tiers`:
@@ -34,10 +32,11 @@ From `nthlayer_common.tiers`:
 | Tier | Display name | Availability | p99 latency | Budget warning | Budget blocking | PagerDuty urgency |
 |---|---|---|---|---|---|---|
 | `critical` | Tier 1 - Critical | 99.95% | 200 ms | 20% remaining | 10% remaining | high |
+| `high` | High Priority | 99.9% | 300 ms | 20% remaining | 5% remaining | high |
 | `standard` | Tier 2 - Standard | 99.9% | 500 ms | 20% remaining | none (advisory) | low |
 | `low` | Tier 3 - Low Priority | 99.5% | 1000 ms | 30% remaining | none (advisory) | low |
 
-The module also accepts `tier-1`, `tier-2` and `tier-3` as aliases. The v2 manifest loader does not, so write the canonical name in a manifest.
+The module also accepts `tier-1`, `tier-2` and `tier-3` as aliases for `critical`, `standard` and `low`. The v2 manifest loader does not, so write the canonical name in a manifest.
 
 **The availability and latency columns are not applied to your SLOs.** Generate takes every SLO target from `spec.slo`. Changing the tier leaves `recording-rules.yaml` byte-for-byte the same.
 
@@ -45,12 +44,12 @@ The module also accepts `tier-1`, `tier-2` and `tier-3` as aliases. The v2 manif
 
 Running `nthlayer apply` (nthlayer-generate) on `checkout-api.yaml` with each tier and diffing the output gives exactly these differences:
 
-| Output | `critical` | `standard` | `low` | `high` |
+| Output | `critical` | `high` | `standard` | `low` |
 |---|---|---|---|---|
 | `sloth/*.yaml`: `page_alert` per SLO | yes | no | no | no |
-| `backstage.json`: `deploymentGate.warningThreshold` | 20.0 | 20.0 | 30.0 | 20.0 |
-| `backstage.json`: `deploymentGate.blockingThreshold` | 10.0 | null | null | null |
-| `tier` label on alerts, Sloth labels, dashboard tag | `critical` | `standard` | `low` | `high` |
+| `backstage.json`: `deploymentGate.warningThreshold` | 20.0 | 20.0 | 20.0 | 30.0 |
+| `backstage.json`: `deploymentGate.blockingThreshold` | 10.0 | 5.0 | null | null |
+| `tier` label on alerts, Sloth labels, dashboard tag | `critical` | `high` | `standard` | `low` |
 
 The page alert is the one that wakes someone. Only `critical` gets it; every tier gets the `ticket_alert`:
 
@@ -80,15 +79,15 @@ The PagerDuty urgency column is defined but nothing in generate, core or workers
 
 ## Choosing a tier
 
-Pick by what breaks for whom when the service is down, not by how much traffic it serves. `critical` buys a page and a blocking deploy gate; that is worth it only if an outage needs someone now.
+Pick by what breaks for whom when the service is down, not by how much traffic it serves. `critical` buys a page and a blocking deploy gate; that is worth it only if an outage needs someone now. `high` blocks deploys too, but later (5% of the budget left, not 10%), and does not page.
 
 ## Sources
 
-- nthlayer-common: `src/nthlayer_common/tiers.py:63-94` (tier table), `:96-101` (aliases)
-- nthlayer-common: `src/nthlayer_common/manifest/models.py:39-44` (accepted values), `:1168-1173` (error text)
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:209-215` (tier label required)
-- nthlayer-generate: `src/nthlayer_generate/generators/sloth.py:692-752` (`page_alert` only for `critical`), `src/nthlayer_generate/generators/backstage.py:43-57` (gate thresholds, fallback to `standard`)
-- nthlayer-workers: `src/nthlayer_workers/observe/gate/evaluator.py:18-25` (thresholds from the tier table), `:152-166` (fallback to `standard`), `:166-200` (blocking check); `src/nthlayer_workers/cli.py:217-227` (tier from the manifest)
-- Output diff and the validate error: published nthlayer-generate 5.0.14, `nthlayer apply` and `nthlayer validate` on `docs-site/examples/checkout-api.yaml` with `tier` set to each value
+- nthlayer-common: `src/nthlayer_common/tiers.py` (`TIER_CONFIGS`, `_TIER_ALIASES`)
+- nthlayer-common: `src/nthlayer_common/manifest/models.py:39-44` (accepted values), `:1182-1187` (error text)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:250-268` (tier label, default `standard`)
+- nthlayer-generate: `src/nthlayer_generate/generators/sloth.py:692-752` (`page_alert` only for `critical`), `src/nthlayer_generate/generators/backstage.py:43-57` (gate thresholds)
+- nthlayer-workers: `src/nthlayer_workers/observe/gate/evaluator.py:18-25` (thresholds from the tier table), `resolve_tier` (unknown tier refused), `:166-200` (blocking check); `src/nthlayer_workers/cli.py:217-227` (tier from the manifest)
+- Output diff: published nthlayer-generate 7.2.3, `nthlayer apply` on `docs-site/examples/checkout-api.yaml` with `tier` set to each value and with none, run 2026-12-27; the validate error is the same in 5.0.14 and 7.2.3
 - nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:184-200` (PagerDuty step skipped without `ownership.pagerduty`); nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:405-431` (v2 ownership has no PagerDuty)
 - `pagerduty_urgency`, `availability_target`, `latency_p99_ms` unused: grep over `src/` of nthlayer-generate, nthlayer-core, nthlayer-workers

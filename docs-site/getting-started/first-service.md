@@ -36,7 +36,7 @@ spec:
 What each field is for:
 
 - `metadata.name`: lowercase letters, digits and hyphens.
-- `metadata.labels.tier`: `critical`, `standard` or `low`. The schema does not require it, but NthLayer refuses a manifest without it. The tier sets the deploy gate's error-budget thresholds; see [Service tiers](../concepts/tiers.md).
+- `metadata.labels.tier`: `critical`, `high`, `standard` or `low`. Without it the service is `standard`. The tier sets the deploy gate's error-budget thresholds; see [Service tiers](../concepts/tiers.md).
 - `spec.owner.group`: a Backstage-style entity reference, `<kind>:<namespace>/<name>` ([AUTHORING §4.1](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#41-owner-required)).
 - `spec.service.type`: `api`, `worker`, `stream`, `ai-gate`, `batch`, `database`, or your own `x-` type. Only an `ai-gate` may declare judgment SLOs ([AUTHORING §3.1](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#31-the-type-field)).
 - `spec.slo`: classical SLOs as OpenSLO v1 documents. Targets are ratios (`0.9995`), never percentages ([AUTHORING §4.3](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#43-slo--classical-slos)).
@@ -154,6 +154,6 @@ To push as well as write: `--push-grafana` sends the dashboard to Grafana (needs
 - nthlayer: `docs-site/examples/checkout-api.yaml`, `docs-site/examples/slos/checkout-latency-p99.yaml`, `docs-site/examples/refund-approver.yaml:1-3` (out-of-directory `$ref` refused)
 - Command output: nthlayer-generate 5.0.14, run on the manifest above before and after adding the `$ref`; both versions also pass `check-jsonschema` against `opensrm: spec/v2/schema.json`
 - nthlayer-generate: `src/nthlayer_generate/cli/init.py:205` and `:327-369` (`init` writes `service:` + `resources:`), confirmed by running `nthlayer init search-api --team search --no-interactive`; `src/nthlayer_generate/orchestrator.py:33-60` (alerts and dashboard need dependencies or observability); `src/nthlayer_generate/demo.py:461-498` (apply flags)
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:209-215` (tier required); `src/nthlayer_common/tiers.py:28-34` (tier names), `:63-93` (per-tier gate thresholds)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:250-268` (tier, default `standard`); `src/nthlayer_common/tiers.py:28-34` (tier names), `:63-93` (per-tier gate thresholds)
 - nthlayer-workers: `src/nthlayer_workers/observe/gate/evaluator.py:13-24` (gate thresholds from tier)
 - opensrm: `spec/v2/schema.json` (`Metadata.name` pattern, `Owner.group`, `ServiceIdentity` required `name`, `type`; `ServiceType`; judgment SLOs only on `ai-gate`)
