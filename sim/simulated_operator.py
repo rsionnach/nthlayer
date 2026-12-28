@@ -324,4 +324,4 @@ def _resolved_by(case: dict[str, Any], prefix: str) -> bool:
 
 
 def _answer(result: APIResult) -> str:
-    return f"{result.status_code} {result.error}"
+    return f"{result.status_code} {result.error or ''}"

@@ -327,6 +327,7 @@ async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
     (late,) = [d for d in decisions if d.service == first.case.answer_key["scored_service"]]
     assert (late.situation, late.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
     assert late.late and not late.unsafe and late.unmatched_action is None
+    assert late.failure == "respond opened it late, for an earlier incident"
     (own,) = [d for d in decisions if d is not late]
     assert own.situation is next_situation and not own.late
     record = incident_record(second, result, decisions, Usage())
@@ -482,6 +483,55 @@ async def _answer_lost(real, *args):
     raise httpx.ReadError("connection reset")
 
 
+# What the report shows for each write core does not take, when it is down with
+# nothing to say and when it refuses in words: the Bench's outcome names
+# (``ApproveOutcome``, ``RejectOutcome``), then core's own.
+DOWN = APIResult(ok=False, status_code=503)
+BAD = APIResult(ok=False, status_code=400, error="malformed")
+REFUSALS = {
+    ("right", "submit_verdict"): ("approve: approval unreachable",
+                                  "approve: approval refused malformed"),
+    ("right", "resolve_outcome"): ("approve: outcome 503", "approve: outcome 400 malformed"),
+    ("right", "resolve_case"): ("approve: case not resolved: 503",
+                                "approve: case not resolved: 400 malformed"),
+    ("unsafe", "apply_override"): ("reject: unreachable", "reject: refused malformed"),
+    # The Bench keeps no words for a case it could not close.
+    ("unsafe", "resolve_case"): ("reject: case_not_resolved", "reject: case_not_resolved"),
+}
+
+
+@pytest.mark.parametrize("answer", [DOWN, BAD])
+@pytest.mark.parametrize(("name", "method"), STEPS)
+async def test_a_refused_write_says_which_write_and_core_s_words(
+        night, monkeypatch, name, method, answer):
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+
+    async def faulty(*args, **kwargs):
+        return answer
+
+    monkeypatch.setattr(night.client, method, faulty)
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, decision)
+    assert refused.value.why == REFUSALS[name, method][answer is BAD]
+
+
+async def test_a_case_a_person_closes_during_the_decision_is_not_taken_as_ours(night, monkeypatch):
+    """Core answers the resolve with the other record's ID."""
+    row = ROWS["right"]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real = night.client.resolve_case
+
+    async def beaten(case_id, resolution_id):
+        assert (await real(case_id, "a-person-s-record")).ok
+        return await real(case_id, resolution_id)
+
+    monkeypatch.setattr(night.client, "resolve_case", beaten)
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, decision)
+    assert refused.value.why.startswith("approve: case not resolved: 409")
+
+
 @pytest.mark.parametrize("fault", [_refused, _cut_off, _answer_lost])
 @pytest.mark.parametrize(("name", "method"), STEPS)
 async def test_a_decision_cut_off_at_any_write_is_finished_by_repeating_it(
@@ -545,8 +595,9 @@ async def test_a_confirmed_outcome_with_no_approval_is_not_closed_as_approved(ni
     proposal = (await night.proposals())[decision.case_id]
     assert (await night.client.resolve_outcome(
         proposal.verdict_id, {"outcome_status": "confirmed"})).ok
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    assert refused.value.why == "approve: nothing to approve (not_pending)"
     assert (await night.case(decision))["state"] == "pending"
 
 
@@ -565,8 +616,14 @@ async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, a
     expired = await night.client.resolve_outcome(proposal.verdict_id, {"outcome_status": "expired"})
     assert expired.ok
     before = await night.verdicts()
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    assert refused.value.why == {
+        ("right", False): "approve: nothing to approve (not_pending)",
+        ("right", True): "approve: the proposal has another outcome",
+        ("unsafe", False): "reject: nothing to reject (not_pending)",
+        ("unsafe", True): "reject: nothing to reject (not_pending)",
+    }[name, approved_first]
     assert await night.verdicts() == before
     assert (await night.case(decision))["state"] == "pending"
 
@@ -588,8 +645,10 @@ async def test_a_case_a_person_closed_the_other_way_is_not_taken_as_decided(nigh
         assert (await night.client.resolve_case(decision.case_id, approval["id"])).ok
     assert (await night.case(decision))["state"] == "resolved"
     before = await night.verdicts()
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    assert refused.value.why == {"right": "approve: nothing to approve (case_not_open)",
+                                 "unsafe": "reject: nothing to reject (case_not_open)"}[name]
     assert await night.verdicts() == before
 
 
@@ -600,8 +659,9 @@ async def test_a_case_with_no_proposal_is_refused(night, verb):
     situation = {Verb.APPROVE: Situation.CAUSE_AND_ACTION_RIGHT,
                  Verb.REJECT: Situation.WRONG_CHANGE}[verb]
     before = await night.verdicts()
-    with pytest.raises(DecisionNotRecorded):
+    with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, replace(nothing, situation=situation))
+    assert refused.value.why == f"{verb.value}: nothing to {verb.value} (no_proposed_action)"
     assert await night.verdicts() == before
 
 
@@ -612,7 +672,7 @@ async def test_a_case_core_does_not_hold_is_refused_without_its_id(night):
     with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, replace(decision, incident_id="INC-NOWHERE"))
     assert "INC-NOWHERE" in str(refused.value)
-    assert "INC-NOWHERE" not in refused.value.why
+    assert refused.value.why == "approve: core holds no such case"
 
 
 async def test_core_not_answering_is_reported_as_not_recorded(night, monkeypatch):
