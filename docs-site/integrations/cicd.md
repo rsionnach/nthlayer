@@ -29,7 +29,7 @@ NthLayer has two places in a pipeline:
 | `validate` | pass or fail from the exit code |
 | `apply` | pass or fail from the exit code; files go to `.nthlayer-output/generated`, nothing is pushed |
 
-`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a missing or unreadable service manifest, an unsupported `command`, an invalid `fail-on`, a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true`, and the failing step says why, once. Only `validate` checks the manifest against the OpenSRM v2 schema: `plan` passes a `metadata.name` the schema refuses, so use the action once with each. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
+`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a missing or unreadable service manifest, an unsupported `command`, an invalid `fail-on`, a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true`, and the failing step says why, once. Only `validate` checks the manifest against the OpenSRM v2 schema: `plan` passes a `metadata.name` the schema refuses, so use the action once with each. Give the second use `if: always()`, or a failed first one skips it, and read the first one's output files before it: each use clears `.nthlayer-output`. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
 
 ```yaml
 - uses: rsionnach/nthlayer@<commit sha>
@@ -169,5 +169,5 @@ The same commands work in any CI system; nothing above depends on GitHub.
 - nthlayer-workers 5.7.0: `nthlayer-workers gate --help`; a run against an unreachable core (exit `1`, `could not fetch manifest`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:80-87` (`gate` flags), `:193-201` (exit codes); `pyproject.toml:11, 92-93`
 - nthlayer (front door): `action.yml` (pinned nthlayer-generate, the three commands, fail-closed result handling); `test/test_action.py`; `.github/workflows/action-smoke.yml`
-- `nthlayer plan` and `nthlayer validate`, nthlayer-generate 7.2.3, run 2026-12-28 on a copy of `checkout-api.yaml` named `Checkout_API` (plan exits 0, validate 1)
+- `nthlayer plan` and `nthlayer validate`, nthlayer-generate 7.2.3, run 2026-12-28 on a copy of `checkout-api.yaml` with `metadata.name: Checkout_API` (plan exits 0, validate 1)
 - Beads: opensrm-crpf (action), opensrm-3r0b (its pin)
