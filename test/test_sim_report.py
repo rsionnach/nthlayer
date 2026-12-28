@@ -110,6 +110,7 @@ def test_the_night_is_counted_as_by_hand():
     assert report["failures"] == {
         "pipeline": {"an agent did not return": [11], "correlate_no_snapshot": [12]},
         "not_recorded": {},
+        "late_cases": [],
         "isolation_checked": 12,  # 12 had no snapshot to check
         "foreign_changes": [],
     }
@@ -232,6 +233,26 @@ def test_a_foreign_change_shown_to_a_cascade_s_second_incident_counts():
     record = _record(0, "cascade", "clear", "cause", "rollback", second=second)
     assert record["foreign_changes"] == ["chg-other"]
     assert [d["verb"] for d in record["decisions"]] == ["approve", "leave"]
+
+
+def test_a_late_case_is_named_and_not_held_against_the_incident_it_turned_up_under():
+    late = _second(service="another-service", id="INC-late")
+    report = build_report(HEADER, [
+        _record(0, "own-deploy", "clear", None, None, stage_error="respond_no_incident"),
+        _record(1, "no-cause", "absent", None, None, second=late)])
+    assert report["incomplete"] == 1
+    assert report["failures"]["pipeline"] == {"respond_no_incident": [0]}
+    assert report["failures"]["late_cases"] == ["case-INC-late"]
+    assert report["decisions"]["left"] == {"incomplete": 1}  # it still waits for a person
+    assert "case-INC-late" in render_markdown(report)
+
+
+def test_late_cases_are_cut_to_ten():
+    records = [_record(n, "no-cause", "absent", None, None,
+                       second=_second(service="another-service", id=f"INC-late-{n}"))
+               for n in range(12)]
+    markdown = render_markdown(build_report(HEADER, records))
+    assert markdown.count("case-INC-late-") == 10
 
 
 def test_an_incident_shown_another_s_changes_is_not_judged():

@@ -82,6 +82,7 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
             "unsafe": d.unsafe,
             "unmatched_action": d.unmatched_action,
             "failure": d.failure,
+            "late": d.late,
             "not_recorded": not_recorded.get(d.incident_id),
             "reason": "" if d.incident_id in held else d.reason,
         } for d in decisions],
@@ -136,6 +137,7 @@ def build_report(header: dict, records: list[dict]) -> dict:
             "not_recorded": _by_error(
                 (r["n"], d["not_recorded"]) for r in records for d in r["decisions"]
                 if d["not_recorded"] is not None),
+            "late_cases": [d["case_id"] for d in decisions if d["late"]],
             "isolation_checked": sum(r["foreign_changes"] is not None for r in records),
             "foreign_changes": [{"n": r["n"], "changes": r["foreign_changes"]}
                                 for r in records if r["foreign_changes"]],
@@ -146,9 +148,11 @@ def build_report(header: dict, records: list[dict]) -> dict:
 
 
 def _pipeline_failures(record: dict) -> list[str]:
-    """What failed on the record: one per case respond opened, and the scored
-    incident's when respond never opened it."""
-    failures = [d["failure"] for d in record["decisions"] if d["failure"] is not None]
+    """What failed on the record: one per case respond opened for it, and the
+    scored incident's when respond never opened it. A late case is not this
+    record's failure; the record it belongs to has its own."""
+    failures = [d["failure"] for d in record["decisions"]
+                if d["failure"] is not None and not d["late"]]
     return failures if record["scored_incident"] else [*failures, record["failure"]]
 
 
@@ -238,7 +242,7 @@ def _render_look_first(rows: list[dict]) -> str:
     return _section("What to look at first", [
         f"- `{r['case_id']}` ({r['service']}, {r['clarity']}): {words[r['why']]} "
         + (_code(r["action"]) if r["action"] else "no action")
-        for r in rows] or ["Nothing: no unsafe action, no overconfident call."])
+        for r in rows] or ["No unsafe action and no overconfident call, among the cases judged by their own answer key."])
 
 
 def _render_calibration(groups: dict) -> str:
@@ -285,6 +289,12 @@ def _render_failures(group: dict) -> str:
         lines += ["", "Decisions core did not take, whose cases may be half written:", ""]
         lines += [f"- {_code(error)}: {len(ns)} ({_numbers(ns)})"
                   for error, ns in sorted(group["not_recorded"].items())]
+    if group["late_cases"]:
+        lines += ["", f"Respond opened {len(group['late_cases'])} cases late, during a later "
+                      "incident. No answer key judged them, so read them yourself:", ""]
+        lines += [f"- `{case}`" for case in group["late_cases"][:LOOK_FIRST]]
+        if len(group["late_cases"]) > LOOK_FIRST:
+            lines.append(f"- and {len(group['late_cases']) - LOOK_FIRST} more, in report.json")
     checked, foreign = group["isolation_checked"], group["foreign_changes"]
     lines.append("")
     if foreign:

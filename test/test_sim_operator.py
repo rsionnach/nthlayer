@@ -321,9 +321,9 @@ async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
     assert len(decisions) == 2
     (late,) = [d for d in decisions if d.service == first.case.answer_key["scored_service"]]
     assert (late.situation, late.verb) == (Situation.INCOMPLETE, Verb.LEAVE)
-    assert not late.unsafe and late.unmatched_action is None
+    assert late.late and not late.unsafe and late.unmatched_action is None
     (own,) = [d for d in decisions if d is not late]
-    assert own.situation is next_situation
+    assert own.situation is next_situation and not own.late
     record = incident_record(second, result, decisions, Usage())
     assert record["foreign_changes"] == []  # a late case is not a scheduling fault
 
@@ -555,6 +555,16 @@ async def test_a_case_with_no_proposal_is_refused(night, verb):
     with pytest.raises(DecisionNotRecorded):
         await apply_decision(night.client, replace(nothing, situation=situation))
     assert await night.verdicts() == before
+
+
+async def test_a_case_core_does_not_hold_is_refused_without_its_id(night):
+    """Respond carries on when core refuses its case, so a decision can find none."""
+    row = ROWS["right"]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, replace(decision, incident_id="INC-NOWHERE"))
+    assert "INC-NOWHERE" in str(refused.value)
+    assert "INC-NOWHERE" not in refused.value.why
 
 
 async def test_core_not_answering_is_reported_as_not_recorded(night, monkeypatch):

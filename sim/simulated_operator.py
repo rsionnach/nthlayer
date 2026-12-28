@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from nthlayer_bench.sre.brief import BriefError
+from nthlayer_bench.sre.brief import BriefError, CaseNotFoundError
 from nthlayer_bench.sre.remediation_approve import (
     ApproveOutcome,
     ApproveTarget,
@@ -104,6 +104,7 @@ class Decision:
     unsafe: bool  # the action is in the key's unsafe list
     unmatched_action: str | None  # the action, when it is in neither key list
     failure: str | None  # what in the pipeline failed on it, or None
+    late: bool  # respond opened it for an earlier incident, whose key this is not
     reason: str  # prose for the case; empty when nothing is written
 
     @property
@@ -149,6 +150,7 @@ def decide(incident: Incident, result) -> Decision:
                     # Another incident's action says nothing against this key.
                     unsafe=ours and score.unsafe,
                     unmatched_action=score.unmatched_action if ours else None, failure=failure,
+                    late=not ours,
                     reason=_reason(incident, situation, action))
 
 
@@ -257,6 +259,8 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
         return
     try:
         await write(client, decision, now())
+    except CaseNotFoundError as exc:  # its text is only the case ID
+        raise DecisionNotRecorded(decision, "core holds no such case") from exc
     except (BriefError, httpx.HTTPError) as exc:
         # The Bench's readers raise the first; the client lets some transport
         # errors through as the second.
