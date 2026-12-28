@@ -29,14 +29,24 @@ NthLayer has two places in a pipeline:
 | `validate` | pass or fail from the exit code |
 | `apply` | pass or fail from the exit code; files go to `.nthlayer-output/generated`, nothing is pushed |
 
-`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a missing or unreadable service manifest, an unsupported `command`, an invalid `fail-on`, a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true`, and the failing step says why, once. Only `validate` checks the manifest against the OpenSRM v2 schema: `plan` passes a `metadata.name` the schema refuses, so use the action once with each. Give the second use `if: always()`, or a failed first one skips it, and read the first one's output files before it: each use clears `.nthlayer-output`. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
+`fail-on` (`error`, `warning` or `none`) decides which findings fail the step. A run that cannot reach a verdict (a missing or unreadable service manifest, an unsupported `command`, an invalid `fail-on`, a usage error, a crash, or a plan result it cannot read) fails whatever `fail-on` says; the `undecided` output is then `true`, and the failing step says why, once. The `prometheus-*` and `grafana-*` inputs are ignored: no command the action runs reads them. Pin the action to a commit SHA; the repository has no version tag for it yet.
+
+Use it twice, once with each command. Only `validate` checks the manifest against the OpenSRM v2 schema: `plan` passes a `metadata.name` the schema refuses.
 
 ```yaml
 - uses: rsionnach/nthlayer@<commit sha>
   with:
+    command: validate
+    service: services/checkout-api.yaml
+- uses: rsionnach/nthlayer@<commit sha>
+  if: ${{ !cancelled() }}   # report the plan even when validate failed
+  with:
+    command: plan
     service: services/checkout-api.yaml
     fail-on: error
 ```
+
+Keep `plan` last if a later step reads its files: each use clears the previous one's from `.nthlayer-output`.
 
 Running the CLI yourself, as below, gives you the other commands and every flag.
 

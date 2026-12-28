@@ -14,7 +14,7 @@ author: 'NthLayer'
 
 inputs:
   command:
-    description: 'nthlayer-generate command to run: plan (structured result, SARIF and PR comment), validate or apply (pass or fail from the exit code)'
+    description: 'nthlayer-generate command to run: plan (structured result, SARIF and PR comment), validate or apply (pass or fail from the exit code). Only validate checks the manifest against the OpenSRM v2 schema'
     required: false
     default: 'plan'
   service:

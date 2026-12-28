@@ -345,7 +345,7 @@ Every active repo has a CI workflow under `.github/workflows/` that runs unit an
 | `nthlayer-common` | `ci.yml` |
 | `nthlayer-core` | `ci.yml` |
 | `nthlayer-generate` | `ci.yml` |
-| `nthlayer` (front-door) | `ci.yml` (shell `bash -n`, ruff, and the tests of its own scripts), plus one workflow per seam or demo check |
+| `nthlayer` (front-door) | `ci.yml` (shell `bash -n`, ruff, and the tests of its own scripts), plus separate workflows for the seams, the demo, the action, docs drift and the canary watch |
 | `nthlayer-workers` | `ci.yml` |
 | `nthlayer-bench` | `ci.yml` |
 | `nthlayer-override-adapter` | `test.yml` |

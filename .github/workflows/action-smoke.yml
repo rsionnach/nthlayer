@@ -97,7 +97,8 @@ jobs:
         run: |
           # metadata.name must match ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ (opensrm
           # spec/v2/schema.json). The file keeps its name: a renamed one is
-          # refused for that instead, with or without the schema check.
+          # refused for that instead, with or without the schema check. The
+          # whole directory is copied for the manifest's $ref into slos/.
           cp -r docs-site/examples "$RUNNER_TEMP/schema-only"
           sed -i 's/^  name: checkout-api$/  name: Checkout_API/' "$RUNNER_TEMP/schema-only/checkout-api.yaml"
           grep -q '^  name: Checkout_API$' "$RUNNER_TEMP/schema-only/checkout-api.yaml"
