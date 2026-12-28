@@ -108,7 +108,8 @@ All `serve` flags, from `nthlayer-workers serve --help`:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--core-url` | `http://localhost:8000` | Core's address. |
-| `--instance-id` | `workers-1` | Name on the heartbeat. |
+| `--instance-id` | `workers-1` | This process's name in heartbeats and leases. Give each process its own. |
+| `--modules` | all | Run only these jobs, comma-separated. `observe`, `correlate` or `learn` selects all of its jobs; `correlate.session` is the `correlate` job alone. |
 | `--prometheus-url` | `http://localhost:9090` | Prometheus for observe, measure and correlate. |
 | `--tempo-endpoint` | none | Tempo, for `correlate.topology`. |
 | `--change-lookback-seconds` | `1800` | Attach deploy and config changes up to this long before a window's first breach to its snapshot. |
@@ -138,17 +139,27 @@ Environment variables, besides the model settings above. Most are read once at s
 | `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) | none | Export events as OpenTelemetry logs. Needs `nthlayer-common[otel]`. |
 | `OTEL_SDK_DISABLED` | unset | `true` turns that export off. |
 
+## More than one process
+
+From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over within about 5 seconds; when it is killed, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again. Correlate's snapshots and respond's cases and verdicts keep the same ids, so core still holds one of each, unless a model call fails the second time: respond then adds an escalation verdict beside the first. Other jobs can record the same thing twice: measure can write a second breach verdict, and a second autonomy change, for one breach.
+
+A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat. A process that cannot reach core for more than 25 seconds stops its jobs, and takes them up again from the state in core once core answers and the leases are free.
+
+The log says who has a job: `lease_taken` when this process takes it, `lease_held_elsewhere` when it stands by, and `lease_unsupported` when core is older than 5.3.0.
+
+Workers 8.x takes no lease, so stop it before you start 9.0. See [upgrading to 9.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md).
+
 ## State, health and shutdown
 
-Workers keeps no files. After each run, a job's state (cursors, open incidents, breach decisions) is saved to core, and restored from core at startup. Core answers "nothing saved" for a fresh start; any other failure leaves the job paused, so it never saves blank state over core's copy, and it retries every 30 seconds until core answers.
+Workers keeps no files. After each run, a job's state (cursors, open incidents, breach decisions) is saved to core, and restored from core once the process holds the job's lease. Core answers "nothing saved" for a fresh start; any other failure leaves the job paused, so it never saves blank state over core's copy, and it retries every 30 seconds until core answers.
 
-Workers opens no port. Its health is its heartbeat: after every tick in which a job ran, it posts one heartbeat to core, which `GET /heartbeats` returns:
+Workers opens no port. Its health is its heartbeat, posted to core when a job's status changes and at least every 10 seconds. `GET /heartbeats` returns it (shortened here to one job):
 
 ```json
-[{"component":"workers","instance_id":"workers-1","last_seen":"2026-12-20T22:11:17.577671+00:00","state":{"modules":["observe.collect", ...,"respond"]},"health":"healthy","age_seconds":3.5}]
+[{"component":"workers","instance_id":"workers-1","health":"healthy","state":{"module_status":{"respond":{"restored":true,"restore_failed":false,"last_success":"2026-12-28T12:32:55.636688+00:00","last_failure":null,"consecutive_failures":0,"running_since":null,"lease_held":true,"lease_holder":"workers-1/643bd58e9d0a"}, ...}, ...}, ...}]
 ```
 
-Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_deferred`, ...). On SIGTERM or SIGINT, the job in flight gets 10 seconds to finish, then the final save gets 10 more; a second signal stops at once and skips the save:
+Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_deferred`, ...). On SIGTERM or SIGINT, the jobs in flight get 10 seconds to finish, then the final save gets 10 more and the leases are given up. A second signal stops at once and skips both, and a final save that times out leaves the leases too: they then expire as after a kill. A clean stop logs:
 
 ```
 [info     ] signal_received                signal=SIGTERM
@@ -166,8 +177,6 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 
 ## Limits
 
-- **One workers process per core.** Respond takes no lease, so two processes open duplicate incidents for the same trigger (opensrm-8e06).
-- **Jobs run one after another** in a single loop. A slow run (respond waiting on a model) delays every job behind it.
 - **Correlate reads the newest 100 assessments of each kind** per run. In a burst, older ones beyond that page are missed (opensrm-8e06).
 - **No notifications.** Respond's agents check `SLACK_WEBHOOK_URL`, but under `serve` they have no verdict store to read the verdict back from, so nothing is posted.
 - **The observe CLI is hidden.** Drift, verify, portfolio and the other one-shot observe commands are reachable only as `python -m nthlayer_workers.observe` (opensrm-dhd5). See [Deploy protection](../protect/index.md).
@@ -176,15 +185,17 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 
 - nthlayer-workers `pyproject.toml` (version 5.7.1; console scripts `nthlayer-workers`, `nthlayer-learn`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:33-78` (`serve` flags), `:80-87` (`gate` flags), `:117-180` (job registration and intervals), `:193-201` (gate exit codes)
-- nthlayer-workers: `src/nthlayer_workers/runner.py:77-113` (tick, sequential runs, shutdown timeouts), `:188-218` (loop), `:231-277` (restore, retry), `:281-306` (state saved per run), `:320-327` (heartbeat), `:329-339` (signals)
+- nthlayer-workers: `src/nthlayer_workers/runner.py:77-113` (tick, shutdown timeouts), `:231-277` (restore, retry), `:281-306` (state saved per run)
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:33-60`, `:108-135` (polled kinds; 100-per-kind limit), `:204-228` (changes, summary, `correlation_snapshot`), `:332-345`, `:419` (`topology_drift`), `:527-545`, `:620` (`contract_divergence`); `correlate/traces/tempo.py:41-43`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
-- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:276-292` (single-instance contract), `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
 - nthlayer-workers 8.0.0, approvals and success: `src/nthlayer_workers/respond/worker.py:144` (switch), `:149-164` (escalation reasons), `:836-1140` (`_settle_approvals` to `_write_run_outcome`); `respond/approval.py` (`read_decision`, the `recorded_by` stamp); `respond/safe_actions/webhook.py` (`execute`, `_call_webhook`, `_verify`); `registry/safe-actions.yaml` (every `binding: stub`, also read from the published 8.0.0 wheel)
 - nthlayer-core 5.6.5: `src/nthlayer_core/auth.py:48-50` (roles), `server.py` (`post_verdict`); `docs/deploying.md` (Authentication)
 - Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
+- nthlayer-workers 9.0.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
+- Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
 - nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
 - Output: published nthlayer-workers 5.7.1 `serve` against published nthlayer-core 4.6.1 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`) and an empty Prometheus 2.51; `GET /heartbeats` from that core; `nthlayer-learn recommendations --incident` run against 5.7.1
