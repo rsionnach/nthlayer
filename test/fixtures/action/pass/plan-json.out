@@ -44,7 +44,7 @@
         {
           "description": "Auto-generated monitoring dashboard",
           "name": "checkout-api-dashboard",
-          "panels": "12+"
+          "panels": 5
         }
       ],
       "recording-rules": [
@@ -83,6 +83,6 @@
     "total_resources": 7,
     "warnings": 0
   },
-  "timestamp": "2026-12-21T09:17:09.139876+00:00",
+  "timestamp": "2026-12-28T10:42:01.422640+00:00",
   "version": "1.0"
 }

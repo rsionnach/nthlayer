@@ -2,6 +2,6 @@
 
 Applied 0 resources with errors
 
-Warnings:
+Errors:
   • Failed to load service: spec.owner is required in v2 manifests
 

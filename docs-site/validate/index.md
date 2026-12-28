@@ -47,7 +47,7 @@ Each command page has the detail.
 
 ## Known limits
 
-- `validate` accepts a misspelled key directly under `spec`, because the schema leaves `spec` open (opensrm-vquh), and an OpenSLO target written as a percentage (opensrm-3fk1). See [shift left](../concepts/shift-left.md#nthlayer-validate-the-manifest).
+- `validate` accepts a misspelled optional key almost everywhere, because the schema allows keys it does not know (opensrm-vquh), and an OpenSLO target written as a percentage (opensrm-3fk1). See [shift left](../concepts/shift-left.md#nthlayer-validate-the-manifest).
 - `validate-metadata --strict` fails on generate's own `SLONotEvaluable` alerts, which carry no `runbook_url`.
 - `validate-spec` reads only the legacy flat format, and exits `2` when given only srm/v2 manifests.
 - `validate-slo` does not check judgment SLOs. See [its page](../commands/validate-slo.md#limits).

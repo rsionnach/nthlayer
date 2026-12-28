@@ -14,7 +14,7 @@ author: 'NthLayer'
 
 inputs:
   command:
-    description: 'nthlayer-generate command to run: plan (structured result, SARIF and PR comment), validate or apply (pass or fail from the exit code)'
+    description: 'nthlayer-generate command to run: plan (structured result, SARIF and PR comment), validate or apply (pass or fail from the exit code). Only validate checks the manifest against the OpenSRM v2 schema'
     required: false
     default: 'plan'
   service:
@@ -86,7 +86,7 @@ runs:
       # explicit, never implicit via an upstream default (front-door CLAUDE.md
       # hard rule 2). Bump it deliberately, together with test/test_action.py's
       # fixtures, which are recorded from this release [opensrm-crpf].
-      run: pip install --disable-pip-version-check 'nthlayer-generate==5.0.14'
+      run: pip install --disable-pip-version-check 'nthlayer-generate==7.2.3'
 
     - name: Run NthLayer Check
       id: run

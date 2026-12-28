@@ -28,7 +28,7 @@ The last part of a schema error is usually the cause: the entry could have been 
 
 **Limits:**
 
-- A misspelled key directly under `spec` (`instrumentaton:`, `slos:`) passes, because the schema leaves `spec` open to extensions (opensrm-vquh). Check `nthlayer plan` lists what you expect.
+- A misspelled optional key passes almost everywhere (`instrumentaton:` under `spec`, `breach_action:` for `breach_actions:` in a judgment SLO), because the schema allows keys it does not know as extensions (opensrm-vquh). A `judgment_threshold` entry is the exception: an unknown key there is refused. Check that `nthlayer plan` lists what you expect.
 - An OpenSLO target is not range-checked. `target: 99.95` instead of `0.9995` passes, and the generated rules are wrong (opensrm-3fk1). Targets are ratios.
 
 ## `nthlayer lint`: the generated alerts
@@ -69,6 +69,6 @@ An srm/v1 manifest must be upgraded first: `nthlayer migrate-manifest` converts 
 
 ## Sources
 
-- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer --help`, and `--help` for `validate`, `lint`, `validate-metadata`, `validate-spec`, `apply`; each command run on `docs-site/examples/refund-approver.yaml` (or its generated `alerts.yaml`), and `validate` on copies with a ratio of 5, `type: api`, `tier: platinum`, a misspelled target field, a misspelled key under `spec`, and an OpenSLO target of 5
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer --help`, and `--help` for `validate`, `lint`, `validate-metadata`, `validate-spec`, `apply`; each command run on `docs-site/examples/refund-approver.yaml` (or its generated `alerts.yaml`), and `validate` on copies with a ratio of 5, `type: api`, `tier: platinum`, a misspelled target field, a misspelled key under `spec` and in a judgment SLO, and an OpenSLO target of 5
 - nthlayer-generate: `src/nthlayer_generate/cli/validate.py:28-111`, `src/nthlayer_generate/specs/validator.py:184-206` (schema), `:291-404` (loads through nthlayer-common, contract checks, file name rule)
 - opensrm beads: opensrm-vquh, opensrm-3fk1
