@@ -434,6 +434,19 @@ def test_the_watch_job_runs_nightly_with_issue_writes_and_one_at_a_time():
     assert runs == ["python3 scripts/canary_watch.py --issue"], runs
 
 
+def test_the_watch_starts_after_the_consumers_canaries_finish():
+    # The latest finish of a scheduled common-main canary, read with
+    # `gh run list -R rsionnach/nthlayer-workers -w common-main-canary.yml
+    # --event schedule` on 2026-12-28: 2026-12-25T14:16:32Z (opensrm-34qx).
+    # GitHub starts a schedule late, never early, so the cron itself must be
+    # past it, or the watch reads the day before's runs.
+    latest_finish = 14 * 60 + 17
+    (schedule,) = _workflow()[True]["schedule"]
+    minute, hour, *days = schedule["cron"].split()
+    assert days == ["*", "*", "*"]
+    assert int(hour) * 60 + int(minute) > latest_finish
+
+
 def test_a_pull_request_runs_only_the_tests_and_writes_no_issue():
     wf = _workflow()
     assert set(wf[True]["pull_request"]["paths"]) == {
