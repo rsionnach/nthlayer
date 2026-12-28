@@ -271,6 +271,9 @@ async def test_a_cascade_s_second_proposal_is_decided_by_the_same_key(night):
     decisions = decide_all(incident, result)
     assert len(decisions) == 2
     assert decisions[0].incident_id == result.incident["id"]
+    breached = {s["service"] for s in incident.case.signals if s["kind"] != "change"}
+    assert decisions[0].service == incident.case.answer_key["scored_service"]
+    assert {d.service for d in decisions} == breached
     for decision in decisions:
         assert decision.verb is Verb.APPROVE
         await apply_decision(night.client, decision)

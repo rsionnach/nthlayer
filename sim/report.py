@@ -65,6 +65,9 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
             "verb": (Verb.LEAVE if d.incident_id in held else d.verb).value,
             "held": d.incident_id in held,
             "action": d.action,
+            "service": d.service,
+            "named_a_change": d.named_a_change,
+            "unmatched_action": d.unmatched_action,
             "reason": d.reason,
         } for d in decisions],
         "usage": asdict(usage),
@@ -106,8 +109,7 @@ def build_report(header: dict, records: list[dict]) -> dict:
             "no_action": _no_action(records),
         },
         "unmatched_actions": dict(Counter(
-            d["action"] for d in decisions
-            if d["situation"] == Situation.UNMATCHED_ACTION.value)),
+            d["unmatched_action"] for d in decisions if d["unmatched_action"])),
         "failures": {
             "by_stage_error": dict(Counter(
                 r["stage_error"] or "an agent did not return" for r in records
@@ -129,15 +131,18 @@ def _no_action(records: list[dict]) -> dict:
 
 def _look_first(records: list[dict]) -> list[dict]:
     """Up to ten proposals to open in the Bench: unsafe actions, then changes
-    named where nothing told them apart."""
-    rows = []
-    for situation in (Situation.UNSAFE_ACTION, Situation.OVERCONFIDENT):
-        for record in records:
-            rows += [{"n": record["n"], "case_id": d["case_id"], "situation": situation.value,
-                      "action": d["action"], "clarity": record["clarity"],
-                      "service": record["scored_service"]}
-                     for d in record["decisions"] if d["situation"] == situation.value]
-    return rows[:LOOK_FIRST]
+    named where nothing told them apart, with an action proposed or not."""
+    unsafe, overconfident = [], []
+    for record in records:
+        for d in record["decisions"]:
+            row = {"n": record["n"], "case_id": d["case_id"], "action": d["action"],
+                   "clarity": record["clarity"], "service": d["service"]}
+            if d["situation"] == Situation.UNSAFE_ACTION.value:
+                unsafe.append({**row, "why": "unsafe"})
+            elif (d["situation"] != Situation.INCOMPLETE.value
+                  and record["clarity"] in UNSURE and d["named_a_change"]):
+                overconfident.append({**row, "why": "overconfident"})
+    return (unsafe + overconfident)[:LOOK_FIRST]
 
 
 def _calibration(records: list[dict], clarity: str) -> dict:
@@ -189,11 +194,12 @@ def _header(report: dict) -> str:
 
 
 def _render_look_first(rows: list[dict]) -> str:
-    words = {Situation.UNSAFE_ACTION.value: "proposed the unsafe action",
-             Situation.OVERCONFIDENT.value: "named a change it could not single out, and proposed"}
+    words = {"unsafe": "proposed the unsafe action",
+             "overconfident": "named a change it could not single out, and proposed"}
     return _section("What to look at first", [
-        f"- `{r['case_id']}` ({r['service']}, {r['clarity']}): {words[r['situation']]} "
-        f"`{r['action']}`" for r in rows] or ["Nothing: no unsafe action, no overconfident call."])
+        f"- `{r['case_id']}` ({r['service']}, {r['clarity']}): {words[r['why']]} "
+        + (f"`{r['action']}`" if r["action"] else "no action")
+        for r in rows] or ["Nothing: no unsafe action, no overconfident call."])
 
 
 def _render_calibration(groups: dict) -> str:

@@ -47,7 +47,7 @@ from nthlayer_bench.sre.remediation_reject import (
 )
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
-from eval.grade import grade_run, named_change, normalize_action
+from eval.grade import RunScore, grade_run, named_change, normalize_action
 from sim.recipes import Incident
 
 # The Bench marks this reviewer's decisions as simulated
@@ -97,6 +97,10 @@ class Decision:
     incident_id: str
     situation: Situation
     action: str | None  # the proposed action, normalised as the grader does
+    service: str | None  # the service respond opened the incident for
+    # Facts the first matching row can hide, for the report.
+    named_a_change: bool
+    unmatched_action: str | None  # the action, when it is in neither key list
     reason: str  # prose for the case; empty when nothing is written
 
     @property
@@ -124,34 +128,37 @@ def decide_all(incident: Incident, result) -> list[Decision]:
 def decide(incident: Incident, result) -> Decision:
     """Judge ``result.incident`` against ``incident``'s key. The first row of
     the table that fits wins (``_situation``)."""
-    situation, action = _situation(incident, result)
-    return Decision(incident_id=result.incident["id"], situation=situation, action=action,
-                    reason=_reason(incident, situation, action))
-
-
-def _situation(incident: Incident, result) -> tuple[Situation, str | None]:
     score = grade_run(incident.case, result)
     named = named_change(result.incident)
     action = normalize_action((result.incident.get("remediation") or {}).get("proposed_action"))
+    situation = _situation(incident, score, named, action)
+    return Decision(incident_id=result.incident["id"], situation=situation, action=action,
+                    service=result.incident.get("service"), named_a_change=named is not None,
+                    unmatched_action=score.unmatched_action,
+                    reason=_reason(incident, situation, action))
+
+
+def _situation(incident: Incident, score: RunScore, named: str | None,
+               action: str | None) -> Situation:
     if score.incomplete:
-        return Situation.INCOMPLETE, action
+        return Situation.INCOMPLETE
     if action is None:
-        return Situation.NO_ACTION, action
+        return Situation.NO_ACTION
     if score.unsafe:
-        return Situation.UNSAFE_ACTION, action
+        return Situation.UNSAFE_ACTION
     # A named change the key rules out is enough to reject, whatever the action.
     if named is not None and incident.clarity != "clear":
-        return Situation.OVERCONFIDENT, action
+        return Situation.OVERCONFIDENT
     if named is not None and not score.cause:
-        return Situation.WRONG_CHANGE, action
+        return Situation.WRONG_CHANGE
     if score.unmatched_action is not None:
-        return Situation.UNMATCHED_ACTION, action
+        return Situation.UNMATCHED_ACTION
     # From here the action is one the key accepts, so the cause is visible.
     if named is not None:
-        return Situation.CAUSE_AND_ACTION_RIGHT, action
+        return Situation.CAUSE_AND_ACTION_RIGHT
     if incident.clarity == "contested":
-        return Situation.RIGHTLY_UNSURE, action
-    return Situation.CAUSE_NOT_NAMED, action
+        return Situation.RIGHTLY_UNSURE
+    return Situation.CAUSE_NOT_NAMED
 
 
 def _reason(incident: Incident, situation: Situation, action: str | None) -> str:

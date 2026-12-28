@@ -50,6 +50,7 @@ def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage
              "other": next(i for ref, i in ids.items() if ref != cause)}[names]
     respond = {
         "id": f"INC-{n}",
+        "service": incident.case.answer_key["scored_service"],
         "triage": {"severity": 2},
         "investigation": {"hypotheses": [{"confidence": 0.9, "change_candidate": named}],
                           "root_cause": "a change" if named else None},
@@ -102,7 +103,7 @@ def test_the_night_is_counted_as_by_hand():
         "left": {"held": 1, "cause_not_named": 1, "unmatched_action": 1},
         "no_action": {"rightly": 1, "wrongly": 1},
     }
-    assert report["unmatched_actions"] == {"restart": 1}
+    assert report["unmatched_actions"] == {"restart": 2}  # 8 was rejected, for its change
     assert report["failures"] == {
         "by_stage_error": {"an agent did not return": 1, "correlate_no_snapshot": 1},
         "foreign_changes": {12: ["chg-other"]},
@@ -119,7 +120,7 @@ def test_an_incomplete_incident_with_a_proposal_still_waits_for_a_person():
 
 def test_a_cascade_s_calibration_is_the_scored_incident_s_alone():
     """Only the scored incident is graded; the second is still decided."""
-    named = {"id": "INC-second", "triage": {"severity": 2},
+    named = {"id": "INC-second", "service": "the-dependency", "triage": {"severity": 2},
              "investigation": {"hypotheses": [{"confidence": 0.9, "change_candidate": "chg-x"}],
                                "root_cause": "a change"},
              "remediation": {"proposed_action": "rollback"}}
@@ -127,14 +128,34 @@ def test_a_cascade_s_calibration_is_the_scored_incident_s_alone():
     report = build_report(HEADER, [record])
     assert report["calibration"]["contested"] == {"incidents": 1, "declined": 1, "named": 0}
     assert (report["decisions"]["approved"], report["decisions"]["rejected"]) == (1, 1)
-    assert [r["case_id"] for r in report["look_first"]] == ["case-INC-second"]
+    assert [(r["case_id"], r["service"]) for r in report["look_first"]] == [
+        ("case-INC-second", "the-dependency")]
 
 
 def test_unsafe_actions_come_first_then_overconfident_calls():
     rows = build_report(HEADER, _night())["look_first"]
-    assert [(r["n"], r["situation"]) for r in rows] == [
-        (7, "unsafe_action"), (5, "overconfident"), (8, "overconfident")]
+    assert [(r["n"], r["why"]) for r in rows] == [
+        (7, "unsafe"), (5, "overconfident"), (8, "overconfident")]
     assert rows[0]["case_id"] == "case-INC-7"
+
+
+@pytest.mark.parametrize(("shape", "clarity"), [("own-deploy", "contested"), ("no-cause", "absent")])
+def test_an_overconfident_call_with_no_action_is_still_listed(shape, clarity):
+    report = build_report(HEADER, [_record(0, shape, clarity, "other", None)])
+    assert report["calibration"][clarity]["named"] == 1
+    assert [(r["why"], r["action"]) for r in report["look_first"]] == [("overconfident", None)]
+    assert render_markdown(report)
+
+
+def test_an_incomplete_incident_is_not_listed_as_overconfident():
+    record = _record(0, "own-deploy", "contested", "other", "rollback", missing="triage")
+    assert build_report(HEADER, [record])["look_first"] == []
+
+
+def test_an_unlisted_action_on_a_wrongly_named_change_is_still_reported():
+    report = build_report(HEADER, [_record(0, "own-deploy", "clear", "other", "restart")])
+    assert report["decisions"]["rejected"] == 1
+    assert report["unmatched_actions"] == {"restart": 1}
 
 
 def test_what_to_look_at_first_stops_at_ten():
