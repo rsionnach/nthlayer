@@ -24,6 +24,7 @@ HELD = "held"  # --leave-open: decidable, and kept for a person
 
 _LEFT_REASONS = {
     HELD: "kept open on purpose, for a person to decide",
+    Situation.INCOMPLETE.value: "an agent did not return, so nothing judged the proposal",
     Situation.UNMATCHED_ACTION.value: "the action is in neither list of the answer key",
     Situation.CAUSE_NOT_NAMED.value: "an accepted action, with no cause named on a clear incident",
 }
@@ -90,13 +91,12 @@ def build_report(header: dict, records: list[dict]) -> dict:
     complete = [r for r in records if not r["score"]["incomplete"]]
     decisions = [d for r in records for d in r["decisions"]]
     left = Counter(HELD if d["held"] else d["situation"] for d in decisions
-                   if d["verb"] == Verb.LEAVE.value and d["action"] is not None
-                   and d["situation"] != Situation.INCOMPLETE.value)
+                   if d["verb"] == Verb.LEAVE.value and d["action"] is not None)
     return {
         "header": header,
         "done": len(records),
         "incomplete": len(records) - len(complete),
-        "look_first": _look_first(complete),
+        "look_first": _look_first(records),
         "calibration": {c: _calibration(complete, c) for c in UNSURE},
         "plumbing": _plumbing(complete),
         "decisions": {

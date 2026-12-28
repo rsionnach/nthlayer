@@ -40,7 +40,7 @@ SECTIONS = ["What to look at first", "Calibration", "Plumbing check", "Decisions
 
 
 def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage_error=None,
-            foreign=(), usage=None):
+            foreign=(), usage=None, second=None):
     """One incident: what respond named and proposed, as its state holds it."""
     incident = make_incident(n, SEED, FLEET[n], shape, clarity)
     changes = [s for s in incident.case.signals if s["kind"] == "change"]
@@ -61,6 +61,7 @@ def _record(n, shape, clarity, names, action, *, held=False, missing=None, stage
     result = RunResult(case_id=incident.case.id, run_index=0, change_ids=ids,
                        snapshot={"data": {"change_candidates": candidates}},
                        incident=None if stage_error else respond, stage_error=stage_error,
+                       other_incidents=[second] if second else [],
                        wall_seconds=2.0)
     decisions = decide_all(incident, result)
     return incident_record(incident, result, decisions, usage or Usage(1000, 100, 5, 0),
@@ -106,6 +107,27 @@ def test_the_night_is_counted_as_by_hand():
         "by_stage_error": {"an agent did not return": 1, "correlate_no_snapshot": 1},
         "foreign_changes": {12: ["chg-other"]},
     }
+
+
+def test_an_incomplete_incident_with_a_proposal_still_waits_for_a_person():
+    record = _record(0, "own-deploy", "clear", "cause", "rollback", missing="triage")
+    report = build_report(HEADER, [record])
+    assert report["incomplete"] == 1
+    assert report["decisions"]["left"] == {"incomplete": 1}
+    assert render_markdown(report)
+
+
+def test_a_cascade_s_calibration_is_the_scored_incident_s_alone():
+    """Only the scored incident is graded; the second is still decided."""
+    named = {"id": "INC-second", "triage": {"severity": 2},
+             "investigation": {"hypotheses": [{"confidence": 0.9, "change_candidate": "chg-x"}],
+                               "root_cause": "a change"},
+             "remediation": {"proposed_action": "rollback"}}
+    record = _record(0, "cascade", "contested", None, "rollback", second=named)
+    report = build_report(HEADER, [record])
+    assert report["calibration"]["contested"] == {"incidents": 1, "declined": 1, "named": 0}
+    assert (report["decisions"]["approved"], report["decisions"]["rejected"]) == (1, 1)
+    assert [r["case_id"] for r in report["look_first"]] == ["case-INC-second"]
 
 
 def test_unsafe_actions_come_first_then_overconfident_calls():

@@ -118,6 +118,10 @@ ROWS = {
                         Situation.CAUSE_NOT_NAMED, Verb.LEAVE),
 }
 assert len(ROWS) == 16
+LEFT = [n for n, r in ROWS.items() if r.verb is Verb.LEAVE]
+DECIDED = [n for n, r in ROWS.items() if r.verb is not Verb.LEAVE]
+assert len(LEFT) == 5
+assert len(DECIDED) == 11
 # Incomplete is the one situation no answer gives: its own test, below.
 assert {r.situation for r in ROWS.values()} == set(Situation) - {Situation.INCOMPLETE}
 
@@ -215,10 +219,9 @@ def night(tmp_path, monkeypatch):
 
 # -- the decision table --------------------------------------------------------
 
-@pytest.mark.parametrize("name", list(ROWS))
-async def test_operator_table(night, name):
-    """The decision, and what core holds for it afterwards."""
-    row = ROWS[name]
+async def _decide_and_apply(night, row):
+    """The row's decision, checked, then applied: core's verdicts before and
+    after, the track record's proposal and the case."""
     incident, result = await night.run(row.shape, row.clarity, row.names, row.action)
     assert result.stage_error is None
     (decision,) = decide_all(incident, result)
@@ -227,18 +230,23 @@ async def test_operator_table(night, name):
     before = await night.verdicts()
     await apply_decision(night.client, decision)
     after = await night.verdicts()
-    proposal = (await night.proposals()).get(decision.case_id)
-    case = await night.case(decision)
+    return (decision, before, after, (await night.proposals()).get(decision.case_id),
+            await night.case(decision))
 
-    if row.verb is Verb.LEAVE:
-        assert after == before
-        assert decision.reason == ""
-        if row.action is None:
-            assert proposal is None
-        else:
-            assert proposal.decision is Recorded.WAITING
-            assert case["state"] == "pending"
-        return
+
+@pytest.mark.parametrize("name", LEFT)
+async def test_a_left_proposal_writes_nothing(night, name):
+    decision, before, after, proposal, case = await _decide_and_apply(night, ROWS[name])
+    assert after == before
+    assert decision.reason == ""
+    assert (proposal and proposal.decision) is (Recorded.WAITING if ROWS[name].action else None)
+    assert case["state"] == "pending"
+
+
+@pytest.mark.parametrize("name", DECIDED)
+async def test_a_decided_proposal_is_recorded_and_its_case_closed(night, name):
+    row = ROWS[name]
+    _, _, after, proposal, case = await _decide_and_apply(night, row)
     assert proposal.decision is {Verb.APPROVE: Recorded.APPROVED,
                                  Verb.REJECT: Recorded.REJECTED}[row.verb]
     assert proposal.simulated and proposal.reviewer == REVIEWER
@@ -421,6 +429,32 @@ async def test_the_client_s_own_retry_meeting_its_own_write_is_not_a_failure(
     monkeypatch.setattr(night.client, method, twice)
     await apply_decision(night.client, decision)
     assert (await night.case(decision))["state"] == "resolved"
+
+
+async def test_an_approval_core_says_it_already_holds_is_not_a_failure(night, monkeypatch):
+    """The Bench's ``approve`` reads a 409 as ALREADY_APPROVED."""
+    row = ROWS["right"]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real = night.client.submit_verdict
+
+    async def duplicate(verdict):
+        assert (await real(verdict)).ok
+        return APIResult(ok=False, status_code=409, error="duplicate")
+
+    monkeypatch.setattr(night.client, "submit_verdict", duplicate)
+    await apply_decision(night.client, decision)
+    assert (await night.case(decision))["state"] == "resolved"
+
+
+async def test_a_confirmed_outcome_with_no_approval_is_not_closed_as_approved(night):
+    row = ROWS["right"]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    proposal = (await night.proposals())[decision.case_id]
+    assert (await night.client.resolve_outcome(
+        proposal.verdict_id, {"outcome_status": "confirmed"})).ok
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, decision)
+    assert (await night.case(decision))["state"] == "pending"
 
 
 @pytest.mark.parametrize("approved_first", [False, True])
