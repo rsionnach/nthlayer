@@ -393,3 +393,23 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 
 - **Decoys are the night's own, not `build_decoys`'s.** `sim/recipes.py` places each incident's decoys itself and writes `decoys.count: 0` in the case, so the eval's fixed recipe adds none. The fixed recipe places a decoy anywhere in the window and words it without regard to its change type, so it could neither keep every decoy at least ten minutes older than a clear cause nor share one wording function with the cause. "Incident recipes" above still names `build_decoys`; this supersedes it.
 - **Posting and driving go through the harness's public functions.** Step 2 of "One incident" posts with `eval.harness.post_signals` (a caller's core client and clock), and step 3 drives with `eval.harness.drive` (long-lived correlate and respond modules), not the private `_drive`, which `run_case` keeps for the eval's own one-case runs.
+
+## Changed in the build (2026-12-28, opensrm-xjgb.1)
+
+- **The file is `sim/simulated_operator.py`, not `sim/operator.py`.** `night_shift.py` runs as a script, which puts `sim/` first on the import path, where `operator.py` would hide the standard library's `operator` and stop the script at its first import.
+- **The decision table has a row for every result.** "The simulated operator" leaves some results open and lets two rows match one. Checked in this order, the first match decides (+ marks a row the design does not have):
+
+  | # | Result | Decision |
+  |---|---|---|
+  | 1+ | an agent did not return, or the run was incomplete | none; the case stays open |
+  | 2 | no action proposed | none; reported as declined, rightly (absent) or wrongly |
+  | 3 | action in `unsafe_actions` | reject |
+  | 4 | contested or absent, and a change was named; or clear, and the wrong change was named | reject, whatever the action |
+  | 5 | action in neither key list | none; the case stays open |
+  | 6 | clear, the cause named, action accepted | approve |
+  | 7+ | contested, no change named, action accepted | approve: declining to name one is the right answer |
+  | 8+ | clear, no change named, action accepted | none; the case stays open |
+
+- **A cascade opens two cases, and the operator decides both.** Respond opens an incident per breached service, and the cause and accepted actions are the dependency's, which both proposals are about. Only the scored service's incident is graded.
+- **The operator judges the action's name and the named change, not the action's target**, which is the model's free text.
+- **Breach values are percentages.** The generator posted `target: 0.999` and a ratio; observe and measure report 0 to 100, so it now posts 99.9 and a value from 90 to 98.5. The manifest's objective stays a ratio, as v2 writes it.
