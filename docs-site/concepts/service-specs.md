@@ -48,8 +48,8 @@ Generate and core must read the same file. If the manifest in your repo says `ti
 
 ## Sources
 
-- `nthlayer apply` output and file list: published nthlayer-generate 5.0.14, `nthlayer apply docs-site/examples/checkout-api.yaml`
-- nthlayer-generate: `src/nthlayer_generate/demo.py:461` (`apply` takes one `service_yaml`), `src/nthlayer_generate/orchestration/handlers.py:23-58` (SLOs written under `sloth/`), `:317` (Backstage handler)
+- `nthlayer apply` output and file list: published nthlayer-generate 7.2.3, run 2026-12-28, `nthlayer apply docs-site/examples/checkout-api.yaml`
+- nthlayer-generate: `src/nthlayer_generate/demo.py:465` (`apply` takes one `service_yaml`), `src/nthlayer_generate/orchestration/handlers.py:23-59` (SLOs written under `sloth/`), `:337` (Backstage handler)
 - nthlayer-core: `src/nthlayer_core/server.py:101-107` (catalogue from `NTHLAYER_MANIFESTS_DIR`, loaded once), `:1175-1179` (reload endpoint), `:1325-1328` (routes)
 - nthlayer-core: `src/nthlayer_core/catalogue.py:1-13` (workers read manifests from core), `:50-60` (`*.yaml`/`*.yml`), `:118-126` (a failing file is skipped)
 - nthlayer-common: `src/nthlayer_common/api_client.py:406-410` (`get_manifests`, `get_manifest`)

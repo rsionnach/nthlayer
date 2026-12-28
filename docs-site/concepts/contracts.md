@@ -92,9 +92,9 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 
 - opensrm: `spec/v2/AUTHORING.md` §4.6-4.7 (lines 428-492), §6.1; `spec/v2/schema.json` (`Contract`, `Dependency`: no `critical` or `criticality`); `OPENSRM-CORE-v2.md` §6 (lines 514-597)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1299-1371` in 6.6.0 (dependencies; `critical` is always false)
-- nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-175` (`ContractRegistry`, warnings only), `:220-255` (expectation vs promise), `:258-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:612` (`--registry-dir`)
-- nthlayer-generate: `src/nthlayer_generate/specs/validator.py:263-271` (registry warnings added to validate's output)
+- nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-183` (`ContractRegistry`, warnings only), `:228-263` (expectation vs promise), `:266-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:636` (`--registry-dir`)
+- nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `:403,449-500` (dependency guarantee check)
 - nthlayer-core: `src/nthlayer_core/catalogue.py:176-183` (dependencies served without expectations), `src/nthlayer_workers/cli.py:56,149` (interval, default 3600)
 - nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
-- `validate --registry-dir` output and label excerpts: published nthlayer-generate 5.0.14 on `docs-site/examples/`
+- `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`

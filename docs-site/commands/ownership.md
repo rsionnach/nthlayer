@@ -2,12 +2,13 @@
 
 `nthlayer ownership` (from nthlayer-generate) shows who owns a service: the team declared in the manifest, plus any other ownership signals it can find, each with a confidence, and the owner it settles on.
 
-In practice, in 5.0.14, the only sources that return anything are the manifest and a CODEOWNERS file. The Backstage, PagerDuty and Kubernetes providers fail to load and are dropped without a message (see [limits](#limits)). And because an srm/v2 manifest must declare `spec.owner.group`, the declared team (confidence 1.0) always wins.
+The other sources are CODEOWNERS, Backstage, PagerDuty and Kubernetes. Because an srm/v2 manifest must declare `spec.owner.group`, the declared team (confidence 1.0) always wins, so for v2 the command is a way to compare that team with what the other sources say.
 
 ## Usage
 
 ```
-usage: nthlayer ownership [-h] [--env ENVIRONMENT] [--format {table,json}]
+usage: nthlayer ownership [-h] [--ref-root DIR] [--env ENVIRONMENT]
+                          [--format {table,json}]
                           [--backstage-url BACKSTAGE_URL]
                           [--pagerduty-token PAGERDUTY_TOKEN]
                           [--k8s-namespace K8S_NAMESPACE]
@@ -19,6 +20,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --env, --environment ENVIRONMENT
                         Environment name (dev, staging, prod)
   --format, -f {table,json}
@@ -28,14 +31,16 @@ options:
   --pagerduty-token PAGERDUTY_TOKEN
                         PagerDuty API token (or set PAGERDUTY_API_KEY)
   --k8s-namespace, --namespace K8S_NAMESPACE
-                        Kubernetes namespace to search
+                        Kubernetes namespace to search (or set
+                        NTHLAYER_K8S_NAMESPACE); Kubernetes is queried only
+                        when one is named
   --codeowners-root CODEOWNERS_ROOT
                         Root directory for CODEOWNERS file (default: current
                         dir)
   --demo                Show demo output with sample data
 ```
 
-Other environment variables: `NTHLAYER_BACKSTAGE_TOKEN`, `NTHLAYER_K8S_NAMESPACE`. CODEOWNERS is looked for at `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS` and `docs/CODEOWNERS` under `--codeowners-root`. `--demo` ignores the file and prints a made-up `payment-api` with all five sources.
+Other environment variables: `NTHLAYER_BACKSTAGE_TOKEN`, `NTHLAYER_K8S_NAMESPACE`. CODEOWNERS is looked for at `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS` and `docs/CODEOWNERS` under `--codeowners-root`. Kubernetes also needs the client library: `pip install 'nthlayer-generate[kubernetes]'`. `--demo` ignores the file and prints a made-up `payment-api` with all five sources.
 
 ## How the owner is chosen
 
@@ -53,14 +58,16 @@ If no source supplies a Slack channel, it is inferred as `#team-<owner>`.
 
 ## Examples
 
-`examples/checkout-api.yaml`, with a `.github/CODEOWNERS` holding `* @acme/checkout`, and a Backstage URL and PagerDuty token that are both ignored:
+`examples/checkout-api.yaml`, with a `.github/CODEOWNERS` holding `* @acme/checkout`, and a Backstage that does not answer:
 
 ```bash
 nthlayer ownership examples/checkout-api.yaml --codeowners-root . \
-  --backstage-url http://127.0.0.1:9 --pagerduty-token x
+  --backstage-url http://127.0.0.1:9
 ```
 
 ```
+backstage ownership lookup failed for checkout-api: BackstageDepProviderError('Request failed: All connection attempts failed')
+...
 ┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Source     ┃ Owner          ┃ Confidence ┃ Details             ┃
 ┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━┩
@@ -73,6 +80,8 @@ Resolved: sre-checkout (declared, confidence: 100%)
 Contact:
   Slack: #team-sre-checkout
 ```
+
+A source that fails is reported and left out; the run goes on and still exits `0`. When Backstage answers, its owner is a row of its own, with `catalog owner` as the detail.
 
 JSON, without CODEOWNERS:
 
@@ -119,15 +128,14 @@ So `jq -r .owner` gives the owner and `jq -r .contact.slack_channel` the channel
 
 ## Limits
 
-- **Backstage, PagerDuty and Kubernetes return nothing.** Their providers import modules that are not in any installed package (`nthlayer.dependencies.providers.backstage`, `nthlayer.providers.pagerduty`, `nthlayer.dependencies.providers.kubernetes`, left over from the pre-split `nthlayer` package). The import fails when the provider is queried, and the resolver discards provider exceptions, so passing `--backstage-url` or `--pagerduty-token` changes nothing and prints no warning (opensrm-tyid).
 - The details column says `service.yaml (team)` for the declared signal whatever the file is called.
 - `--env` has no effect on an srm/v2 manifest.
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer ownership --help`; runs on `docs-site/examples/checkout-api.yaml` (table, JSON, with CODEOWNERS and dummy Backstage and PagerDuty settings) and `--demo`
-- nthlayer-generate: `src/nthlayer_generate/cli/ownership.py:69-84` (load, declared team), `:89-137` (providers, env vars), `:139-163` (resolve, exit codes), `:197-198` (`service.yaml (team)`), `:243-252` (demo), `:255-298` (flags)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer ownership --help`; runs on `docs-site/examples/checkout-api.yaml` (table, JSON, with CODEOWNERS, with an unreachable Backstage, with a local stand-in for the Backstage catalog API, and with `--k8s-namespace` without the Kubernetes library) and `--demo`
+- nthlayer-generate: `src/nthlayer_generate/cli/ownership.py:74-92` (load, declared team), `:100-151` (providers, env vars), `:153-184` (resolve, exit codes), `:225-248` (table and details), `:272-281` (demo), `:284-331` (flags)
 - nthlayer-generate: `src/nthlayer_generate/identity/ownership_providers/codeowners.py:19-24` (CODEOWNERS paths)
-- nthlayer-common: `src/nthlayer_common/identity/ownership.py:35-46` (default confidences), `:87-102` (`to_dict`), `:170-205` (providers queried, exceptions ignored, highest confidence wins), `:224-225` (inferred Slack channel)
-- nthlayer-common: `src/nthlayer_common/identity/ownership_providers/backstage.py:54`, `pagerduty.py:53`, `kubernetes.py:66` (imports of modules that do not exist; `ModuleNotFoundError` confirmed in the nthlayer-generate 5.0.14 environment, nthlayer-common 5.25.0)
+- nthlayer-common: `src/nthlayer_common/identity/ownership.py` in 6.6.0: `:172-191` (providers queried, a failure logged), `:193-205` (highest confidence wins), `:235-237` (inferred Slack channel)
+- nthlayer-common: `src/nthlayer_common/identity/ownership_providers/backstage.py:110-113`, `pagerduty.py:91-94`, `kubernetes.py:106-109` in 6.6.0 (a failed lookup is logged)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:201-207`, `:409-431` (team from `spec.owner.group`); `src/nthlayer_common/manifest/parser/loader.py:139-145` (`environment` legacy only)

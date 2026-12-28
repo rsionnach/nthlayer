@@ -123,7 +123,7 @@ Resources: 4
 ✓ Ready to generate SLOs
 ```
 
-The spec's own `validate.sh` checks a file against the schema ([AUTHORING §8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#8-validating-your-manifest)).
+`validate` checks the file against the v2 schema and then loads it. The spec's own `validate.sh` checks the schema alone ([AUTHORING §8](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#8-validating-your-manifest)).
 
 ## srm/v1 manifests
 
@@ -141,5 +141,5 @@ srm/v1 is deprecated. `nthlayer migrate-manifest` (nthlayer-generate) upgrades a
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:161-166` (envelope check), `:246` (owner required), `:250-268` (tier), `:230-240` (service type required), `:1180-1245` (dependencies)
 - nthlayer-common: `src/nthlayer_common/manifest/models.py:39-44` (accepted tier values)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:405-431` (team from the owner group ref), `src/nthlayer_common/manifest/parser/_refs.py:93` (`$ref` outside the manifest's directory refused)
-- `team: sre-checkout` on alerts: `alerts.yaml` from `nthlayer apply checkout-api.yaml`, published nthlayer-generate 5.0.14
-- `nthlayer validate` and `nthlayer migrate-manifest --help` output: published nthlayer-generate 5.0.14
+- `team: sre-checkout` on alerts: `alerts.yaml` from `nthlayer apply checkout-api.yaml`, published nthlayer-generate 7.2.3, run 2026-12-28
+- `nthlayer validate` and `nthlayer migrate-manifest --help` output: published nthlayer-generate 7.2.3, run 2026-12-28

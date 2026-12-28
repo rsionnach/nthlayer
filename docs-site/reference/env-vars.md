@@ -15,6 +15,7 @@ sources:
     - nthlayer-generate:MIMIR_API_KEY
     - nthlayer-generate:MIMIR_USERNAME
     - nthlayer-generate:MIMIR_PASSWORD
+    - nthlayer-generate:MIMIR_RULES_API_PATH
     - nthlayer-generate:PAGERDUTY_API_KEY
     - nthlayer-generate:PAGERDUTY_FROM_EMAIL
     - nthlayer-generate:NTHLAYER_BACKSTAGE_URL
@@ -97,30 +98,32 @@ Paths are under `src/nthlayer_generate/`.
 
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
-| `NTHLAYER_PROMETHEUS_URL` | none (`slo collect`: `http://localhost:9090`) | `demo.py:921-923` (`apply`), `:992-994` (`generate-backstage`), `:1173-1175` (`generate-dashboard`); `cli/slo.py:239`; `cli/alerts.py:53`, `:121`; `cli/topology.py:74`; `cli/recommend_metrics.py:91` | [apply](../commands/apply.md), [Dashboards](../commands/generate-dashboard.md), [SLO management](../commands/slo.md), [Intelligent alerts](../commands/alerts.md), [Metric recommendations](../commands/recommend-metrics.md) |
-| `PROMETHEUS_URL` | none | `cli/validate_slo.py:405`, `validate-slo` only | [SLO validation](../commands/validate-slo.md) |
-| `NTHLAYER_METRICS_USER`, `NTHLAYER_METRICS_PASSWORD` | none | `cli/slo.py:319-320`, `cli/topology.py:76-77` | [SLO management](../commands/slo.md) |
-| `NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY` | none: `apply --push-grafana` warns and skips | `orchestration/handlers.py:360-361` | [Grafana](../integrations/grafana.md), [apply](../commands/apply.md) |
-| `NTHLAYER_GRAFANA_ORG_ID` | `1` for `apply --push-grafana`; none for `nthlayer grafana --org-id` | `orchestration/handlers.py:362`; `demo.py:67-73`, `:808` | [Grafana](../integrations/grafana.md) |
-| `NTHLAYER_GRAFANA_URL` (Backstage links) | empty | `generators/backstage.py:232` | none |
-| `NTHLAYER_GRAFANA_BASE_URL` | `http://localhost:8001/grafana` | `demo.py:63`, `:806` (`nthlayer grafana --base-url`) | none |
-| `NTHLAYER_GRAFANA_TOKEN` | none | `demo.py:64`, `:807` (`nthlayer grafana --token`) | none |
-| `MIMIR_RULER_URL` | none: `apply --push-ruler` warns and skips | `cli/apply.py:257` | [Mimir/Cortex](../integrations/mimir.md) |
-| `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD` | none | `cli/apply.py:264-267` | [Mimir/Cortex](../integrations/mimir.md) |
-| `PAGERDUTY_API_KEY` | none | `cli/pagerduty.py:63` (`setup-pagerduty`), `cli/setup.py:418`, `cli/ownership.py:104`, `orchestration/handlers.py:221` | [Ownership](../commands/ownership.md) |
-| `PAGERDUTY_FROM_EMAIL` | `nthlayer@example.com` | `orchestration/handlers.py:222` | none |
-| `NTHLAYER_BACKSTAGE_URL`, `NTHLAYER_BACKSTAGE_TOKEN` | none | `cli/ownership.py:90`, `:99` | [Ownership](../commands/ownership.md) |
-| `NTHLAYER_K8S_NAMESPACE` | none | `cli/ownership.py:124` | [Ownership](../commands/ownership.md) |
+| `NTHLAYER_PROMETHEUS_URL` | none (`slo collect`: `http://localhost:9090`) | `demo.py:963` (`apply`), `:1037` (`generate-backstage`), `:1224` (`generate-dashboard`); `cli/slo.py:308`; `cli/topology.py:76`; `cli/recommend_metrics.py:101` | [apply](../commands/apply.md), [Dashboards](../commands/generate-dashboard.md), [SLO management](../commands/slo.md), [Metric recommendations](../commands/recommend-metrics.md) |
+| `PROMETHEUS_URL` | none | `cli/validate_slo.py:450`, `validate-slo` only | [SLO validation](../commands/validate-slo.md) |
+| `NTHLAYER_METRICS_USER`, `NTHLAYER_METRICS_PASSWORD` | none | `cli/slo.py:407-408`, `cli/topology.py:78-79` | [SLO management](../commands/slo.md) |
+| `NTHLAYER_GRAFANA_URL`, `NTHLAYER_GRAFANA_API_KEY` | none: `apply --push-grafana` exits 1 | `orchestration/handlers.py:384-385` | [Grafana](../integrations/grafana.md), [apply](../commands/apply.md) |
+| `NTHLAYER_GRAFANA_ORG_ID` | `1` for `apply --push-grafana`; none for `nthlayer grafana --org-id` | `orchestration/handlers.py:386`; `demo.py:70` | [Grafana](../integrations/grafana.md) |
+| `NTHLAYER_GRAFANA_URL` (Backstage links) | empty | `generators/backstage.py:241` | none |
+| `NTHLAYER_GRAFANA_BASE_URL` | `http://localhost:8001/grafana` | `demo.py:65` (`nthlayer grafana --base-url`) | none |
+| `NTHLAYER_GRAFANA_TOKEN` | none | `demo.py:66` (`nthlayer grafana --token`) | none |
+| `MIMIR_RULER_URL` | none: `apply --push-ruler` exits 1 | `cli/apply.py:370` | [Mimir/Cortex](../integrations/mimir.md) |
+| `MIMIR_TENANT_ID`, `MIMIR_API_KEY`, `MIMIR_USERNAME`, `MIMIR_PASSWORD` | none | `cli/apply.py:379-382` | [Mimir/Cortex](../integrations/mimir.md) |
+| `MIMIR_RULES_API_PATH` | `/prometheus/config/v1/rules` | `cli/apply.py:384` | [Mimir/Cortex](../integrations/mimir.md) |
+| `PAGERDUTY_API_KEY` | none | `cli/pagerduty.py:66` (`setup-pagerduty`), `cli/setup.py:425`, `cli/ownership.py:114`, `orchestration/handlers.py:241` | [Ownership](../commands/ownership.md) |
+| `PAGERDUTY_FROM_EMAIL` | `nthlayer@example.com` | `orchestration/handlers.py:242` | none |
+| `NTHLAYER_BACKSTAGE_URL`, `NTHLAYER_BACKSTAGE_TOKEN` | none | `cli/ownership.py:101`, `:107` | [Ownership](../commands/ownership.md) |
+| `NTHLAYER_K8S_NAMESPACE` | none | `cli/ownership.py:129` | [Ownership](../commands/ownership.md) |
+| `KUBECONFIG`, `NTHLAYER_K8S_CONTEXT` | none | `dependencies/providers/kubernetes.py:72-73` (`ownership`, when a namespace is named) | [Ownership](../commands/ownership.md) |
 | `NTHLAYER_ENV`, `NTHLAYER_ENVIRONMENT`, `ENVIRONMENT`, `ENV`, `DEPLOY_ENV`, `K8S_NAMESPACE`, `NAMESPACE`, `AWS_ENV`, `ECS_CLUSTER`, `GITHUB_REF_NAME`, `CI_COMMIT_BRANCH`, `CIRCLE_BRANCH`, `BRANCH_NAME`, `ARGOCD_ENV_ENV`, `FLUX_ENV` | none | `specs/environment_detection.py:96-121`, `:143-144`; only with `--auto-env`, first match in this order wins | [SLOs](../commands/generate-slo.md) |
 | `VAULT_TOKEN`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID` | none | `config/secrets/backends.py:53`, `:63-64` (Vault token or AppRole auth) | none |
 | `DOPPLER_TOKEN` | none | `config/secrets/backends.py:354`; `config/secrets/__init__.py:346` | none |
 | `NTHLAYER_<PATH>` | none | `config/secrets/__init__.py:138-166`: the env secret backend maps secret path `grafana/api_key` to `NTHLAYER_GRAFANA_API_KEY` | [Configuration](../commands/config.md) |
 | any `${VAR}` | left as written if unset | `specs/alerting.py:172-175` (manifest alerting values); `config/secrets/__init__.py:411` (a secret reference's `env:` fallback) | none |
-| `NO_COLOR` | unset | `logging.py:18`; `cli/ux.py:67`, `:81` | none |
-| `FORCE_COLOR` | unset | `cli/ux.py:70`, `:80`, `:392` | none |
-| `CI`, `GITHUB_ACTIONS`, `JENKINS_URL`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS` | unset | `cli/ux.py:57-58`: any set means not interactive (no prompts, no color unless `FORCE_COLOR`) | none |
+| `NO_COLOR` | unset | `logging.py:18`; `cli/ux.py:68`, `:84` | none |
+| `FORCE_COLOR` | unset | `cli/ux.py:71`, `:83`, `:426` | none |
+| `CI`, `GITHUB_ACTIONS`, `JENKINS_URL`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS` | unset | `cli/ux.py:59`: any set means not interactive (no prompts, no color unless `FORCE_COLOR`) | none |
 
-Read by code no command reaches: `NTHLAYER_K8S_NAMESPACE`, `NTHLAYER_K8S_CONTEXT` and `KUBECONFIG` in `dependencies/providers/kubernetes.py:71-73`, a provider nothing constructs. `config/settings.py:12-67` also declares a pydantic `Settings` that reads `NTHLAYER_*` variables and a `.env` file, but no command uses its values.
+`config/settings.py:12-67` also declares a pydantic `Settings` that reads `NTHLAYER_*` variables and a `.env` file, but no command uses its values.
 
 nthlayer-generate does not read `NTHLAYER_PROFILE`, `PROMETHEUS_USERNAME` or `PROMETHEUS_PASSWORD`.
 
@@ -210,7 +213,7 @@ A model name without a `provider/` prefix is routed by its name: `claude*` goes 
 
 ## Sources
 
-- nthlayer-generate (main, `fb6e4aa`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
+- nthlayer-generate (v7.2.3, `e56fe6e2`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
 - nthlayer-core (main, `4652484`): `src/nthlayer_core/server.py:90`, `:104`
 - nthlayer-workers (main, `630d36f`): every file and line in its tables; `src/nthlayer_workers/cli.py:106-180` (what `serve` constructs), `respond/worker.py:355-378` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
 - nthlayer-bench (main, `005d4cc`): `src/nthlayer_bench/sre/operator_identity.py:32-60`, `cli.py:65`

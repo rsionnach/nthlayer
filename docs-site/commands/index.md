@@ -2,7 +2,7 @@
 
 NthLayer's commands come from several packages. `nthlayer` (also installed as `nthlayer-generate`) is the CLI of nthlayer-generate, the compiler: it reads manifests and writes files, and needs no running services. The runtime has its own commands, one per package. Every flag of every command is in the [CLI reference](../reference/cli.md).
 
-Commands below are from nthlayer-generate 5.0.14, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
+Commands below are from nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
 
 ## nthlayer (nthlayer-generate)
 
@@ -11,11 +11,11 @@ Commands below are from nthlayer-generate 5.0.14, nthlayer-core 4.6.1, nthlayer-
 | Command | What it does | |
 |---|---|---|
 | [`nthlayer setup`](setup.md) | Interactive wizard that writes `~/.nthlayer/config.yaml` and tests the connections in it | |
-| [`nthlayer init`](init.md) | Writes a starter service file | **Legacy only**: writes the flat format, not v2 (opensrm-riz4) |
+| [`nthlayer init`](init.md) | Writes a starter v2 manifest | |
 | [`nthlayer plan`](apply.md) | Shows what `apply` would generate, without writing | |
 | [`nthlayer apply`](apply.md) | Compiles one manifest into every output: Sloth spec, recording rules, alerts, dashboard, Backstage entity | |
 | [`nthlayer migrate-manifest`](migrate.md#nthlayer-migrate-manifest) | Converts an srm/v1 manifest to v2 | |
-| [`nthlayer migrate`](migrate.md#nthlayer-migrate-legacy-to-v1) | Converts the flat format to srm/v1, which is deprecated | **Legacy only** (opensrm-h2zs) |
+| [`nthlayer migrate`](migrate.md#nthlayer-migrate-legacy-to-v2) | Converts the flat format to v2 | |
 | [`nthlayer generate-slo`](generate-slo.md) | Writes the Sloth spec for the classical SLOs | |
 | [`nthlayer generate-alerts`](generate-alerts.md) | Writes the Prometheus alert rules (`alerts.yaml`) | |
 | [`nthlayer generate-dashboard`](generate-dashboard.md) | Writes the Grafana dashboard | |
@@ -28,8 +28,8 @@ Which technology templates a manifest can select: [Technology templates](../inte
 
 | Command | What it does | |
 |---|---|---|
-| [`nthlayer validate`](../validate/index.md) | Checks that the manifest loads and its contracts hold | |
-| [`nthlayer validate-spec`](validate-spec.md) | Checks the manifest against OPA/Rego policies | **Legacy only**: a directory of v2 manifests passes with nothing checked (opensrm-0rnn) |
+| [`nthlayer validate`](../validate/index.md) | Checks the manifest against the v2 schema, that it loads, and its contracts | |
+| [`nthlayer validate-spec`](validate-spec.md) | Checks the manifest against OPA/Rego policies | **Legacy only**: exits 2 on v2 manifests |
 | [`nthlayer validate-metadata`](validate-metadata.md) | Checks alert rules' labels, annotations and runbook URLs | |
 | [`nthlayer validate-slo`](validate-slo.md) | Asks Prometheus whether each SLO's metrics exist | |
 | [`nthlayer lint`](../validate/linting.md) | Runs pint over generated alert rules | |
@@ -41,7 +41,7 @@ Which technology templates a manifest can select: [Technology templates](../inte
 | [`nthlayer simulate`](simulate.md) | Monte Carlo simulation of availability against the SLO | |
 | [`nthlayer alerts`](alerts.md) | Works out which budget alerts apply and tests them against a burn | |
 | [`nthlayer recommend-metrics`](recommend-metrics.md) | Lists the metrics a service of its type should expose | |
-| [`nthlayer ownership`](ownership.md) | Shows who owns a service, from the manifest and CODEOWNERS | |
+| [`nthlayer ownership`](ownership.md) | Shows who owns a service, from the manifest, CODEOWNERS, Backstage, PagerDuty and Kubernetes | |
 | [`nthlayer identity`](identity.md) | Resolves and normalizes service names | **Demo only**, apart from `normalize` |
 | [`nthlayer list-environments`, `diff-envs`, `validate-env`](environments.md) | Lists, compares and checks environment overlays | **Legacy only**: overlays are not applied to v2 |
 | [`nthlayer slo`](slo.md) | Prints a manifest's SLOs and budgets; `collect` queries Prometheus | |
@@ -49,7 +49,7 @@ Which technology templates a manifest can select: [Technology templates](../inte
 
 ### Commands without a page
 
-These are in the parser and listed with their flags in the [CLI reference](../reference/cli.md#nthlayer-generate-5014-nthlayer).
+These are in the parser and listed with their flags in the [CLI reference](../reference/cli.md#nthlayer-generate-723-nthlayer).
 
 | Command | What it does | |
 |---|---|---|
@@ -57,10 +57,10 @@ These are in the parser and listed with their flags in the [CLI reference](../re
 | `nthlayer generate-docs` | Writes a service README from the manifest | |
 | `nthlayer setup-pagerduty` | Sets up PagerDuty for a service | |
 | `nthlayer topology export` | Exports the dependency graph as JSON, Mermaid or DOT; needs Prometheus or `--demo` | |
-| `nthlayer list-templates` | Lists `init` templates | Prints none: the wheel ships no templates (opensrm-ekx5) |
-| `nthlayer list-services`, `list-teams`, `reconcile-team`, `reconcile-service` | Print sample services and teams | **Demo only**: need `tests/fixtures/demo_data.yaml` from the source tree; exit 1 elsewhere |
+| `nthlayer list-templates` | Lists `init` templates | |
+| `nthlayer list-services`, `list-teams`, `reconcile-team`, `reconcile-service` | Print sample services and teams | **Demo only** |
 | `nthlayer grafana` | Creates a demo folder, dashboard and datasource in Grafana | **Demo only** |
-| `nthlayer prometheus-alerts` | Shows the alert templates for a technology | Fails in 5.0.14 (`FileNotFoundError`) |
+| `nthlayer prometheus-alerts` | Shows the alert templates for a technology | |
 
 ## Runtime commands
 
@@ -76,6 +76,6 @@ These are in the parser and listed with their flags in the [CLI reference](../re
 
 ## Sources
 
-- Command lists and descriptions: the parsers of the published packages, as rendered in the [CLI reference](../reference/cli.md) (nthlayer-generate `src/nthlayer_generate/demo.py:425-855` at v5.0.14; nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`).
+- Command lists and descriptions: the parsers of the published packages, as rendered in the [CLI reference](../reference/cli.md) (nthlayer-generate `src/nthlayer_generate/demo.py:428-895` at v7.2.3; nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`).
 - Legacy-only and demo-only flags: the linked pages ([init](init.md), [migrate](migrate.md), [validate-spec](validate-spec.md), [identity](identity.md), [environments](environments.md)).
-- Commands without a page: nthlayer-generate `src/nthlayer_generate/demo.py:77-84`, `:100-172`, `:235-262` (demo data), `:298-345`, `:384-400` (`grafana`), `:350-370` (`prometheus-alerts`), `:983-1018` (`generate-backstage`, `generate-docs`) at v5.0.14; runs of `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `prometheus-alerts`, `topology export` and `list-templates` with nthlayer-generate 5.0.14 (`list-templates`: [init](init.md#limits)).
+- Commands without a page: nthlayer-generate `src/nthlayer_generate/demo.py:79-87`, `:103-175`, `:238-265` (demo data), `:301-348`, `:387-403` (`grafana`), `:353-373` (`prometheus-alerts`), `:1028-1065` (`generate-backstage`, `generate-docs`) at v7.2.3; runs of `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `prometheus-alerts`, `topology export` and `list-templates` with nthlayer-generate 7.2.3, run 2026-12-28.

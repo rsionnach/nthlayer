@@ -21,7 +21,8 @@ options:
   --dry-run             Print the v2 YAML to stdout without writing a file
   --force               Overwrite an existing output file
   --allow-lossy         Write the v2 manifest even though some opensrm/v1
-                        fields have no v2 equivalent (they are listed)
+                        fields have no v2 equivalent (each one is listed in a
+                        warning)
   --service-type SERVICE_TYPE
                         spec.service.type to use when an opensrm/v1 manifest
                         has no spec.type
@@ -67,7 +68,7 @@ nthlayer migrate-manifest api-minimal.yaml
 
 ```
 ⚠ Not migrated: spec.observability.metrics — v2 instrumentation needs a type per metric (AUTHORING §7.7 step 6)
-✗ 1 field(s) in api-minimal.yaml have no v2 equivalent; nothing written. Re-run with --allow-lossy to write the v2 manifest without them.
+✗ 1 field(s) in api-minimal.yaml have no v2 equivalent (listed above); nothing written. Re-run with --allow-lossy to write the v2 manifest without them.
 ```
 
 The metric list cannot be carried over, because v2's `instrumentation` needs a type for each metric. Either accept the loss and add the metric by hand afterwards, or fix the input first. Accepting it:
@@ -144,15 +145,28 @@ So pass `-o my-service.yaml`. `plan` and `apply` do not check the name.
 | 0 | Written, printed (`--dry-run`), or the input is already v2. |
 | 1 | The file is missing or not YAML, the `apiVersion` is not `srm/v1` or `opensrm/v1`, fields would be lost without `--allow-lossy`, the converted manifest fails the v2 parse, or the output exists without `--force`. |
 
-## nthlayer migrate (legacy to v1)
+## nthlayer migrate (legacy to v2)
 
-`nthlayer migrate` converts the pre-v1 format (top-level `service:` and `resources:`) to **srm/v1**, written as `<name>.reliability.yaml`, not to v2. Its flags are `--output/-o DIR`, `--dry-run` and `--force`. Because srm/v1 is deprecated, this path is due to be dropped or retargeted to v2 (opensrm-h2zs). Until then, to get from the legacy format to v2, run `migrate` and then `migrate-manifest` on its output, and check the result: chained this way, a 500ms latency SLO came out as `target: 5.0` (opensrm-riz4).
+`nthlayer migrate` converts the pre-v1 format (top-level `service:` and `resources:`) straight to v2, written as `<name>.reliability.yaml`, a name `nthlayer validate` accepts. Its flags are `--output/-o DIR`, `--dry-run` and `--force`.
+
+```bash
+nthlayer migrate payment-api.yaml
+```
+
+```
+⚠ Not carried into v2: dependency cache: type='database' (a v2 dependency has no type)
+...
+  ✓ Converted from legacy NthLayer format to OpenSRM v2
+...
+  Output: payment-api.reliability.yaml
+```
+
+Unlike `migrate-manifest`, it writes the file even when something could not be carried over, so read the `Not carried into v2` lines. The team becomes the owner group, percentage objectives become ratios (`99.95` to `0.9995`), and a latency threshold becomes the `opensrm.nthlayer.io/latency-threshold` annotation.
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/cli/migrate_manifest.py:37-70` (flags), `:91-166` (already-v2 exit 0, opensrm/v1 vs srm/v1 branches, lossy refusal, `--service-type`/`--allow-lossy` ignored for srm/v1, default `*.v2.yaml`), `:168-195` (round-trip v2 parse before writing, header comment)
+- nthlayer-generate: `src/nthlayer_generate/cli/migrate_manifest.py:41-74` (flags), `:95-188` (already-v2 exit 0, opensrm/v1 vs srm/v1 branches, lossy refusal, `--service-type`/`--allow-lossy` ignored for srm/v1, default `*.v2.yaml`), `:190-216` (round-trip v2 parse before writing, header comment)
 - nthlayer-common: `src/nthlayer_common/manifest/opensrm_v1.py` (`convert_opensrm_v1_to_v2`); `src/nthlayer_common/manifest/v1_compat.py` (`convert_v1_to_v2`)
-- nthlayer-generate: `src/nthlayer_generate/cli/migrate.py:193-196` (`migrate` emits `apiVersion: srm/v1`), `:307-332` (flags), `:428-432` (`<name>.reliability.yaml`)
+- nthlayer-generate: `src/nthlayer_generate/cli/migrate.py` (`migrate`)
 - opensrm: `examples/api-minimal.yaml` (input, copied unchanged)
-- Command output: `nthlayer migrate-manifest api-minimal.yaml [--allow-lossy] [-o my-service.yaml]` and `nthlayer validate` on the result, nthlayer-generate 5.0.14
-- opensrm beads: opensrm-h2zs, opensrm-riz4
+- Command output: `nthlayer migrate-manifest api-minimal.yaml [--allow-lossy] [-o my-service.yaml]` and `nthlayer validate` on the result; `nthlayer migrate payment-api.yaml [--output out]` on a legacy file with two SLOs and a Redis dependency; nthlayer-generate 7.2.3, run 2026-12-28

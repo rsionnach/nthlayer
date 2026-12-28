@@ -1,6 +1,6 @@
 # Grafana
 
-nthlayer-generate writes one Grafana dashboard per service. You can load it yourself, or let `nthlayer apply --push-grafana` push it through Grafana's API. Commands below are from nthlayer-generate 5.0.14 (`nthlayer` is its CLI).
+nthlayer-generate writes one Grafana dashboard per service. You can load it yourself, or let `nthlayer apply --push-grafana` push it through Grafana's API. Commands below are from nthlayer-generate 7.2.3 (`nthlayer` is its CLI).
 
 ## Generating the dashboard
 
@@ -29,16 +29,21 @@ The UID is `<service>-overview`. The panels for [`checkout-api`](../examples/che
 
 [`refund-approver`](../examples/refund-approver.yaml) gets the same layout with four SLO panels, its two judgment SLOs included. Panels name no data source, so Grafana uses its default one, and queries name the service directly (`service="checkout-api"`); the dashboard has no template variables.
 
-## Limits of the panels
+## What the panels plot
 
-Read the SLO panels' queries before trusting them. In 5.0.14:
+Each SLO panel shows how the service did, not the budget it has left:
 
 - An SLO that declares its own good and total queries, like `checkout-latency-p99`, is charted as good over total, over 5 minutes.
-- Every other SLO panel is charted as the service's request rate, `sum(rate(http_requests_total{service="..."}[5m]))`, under the SLO's name (opensrm-z3lx). That covers `checkout-availability` and refund-approver's availability, latency and both judgment SLOs. None of them shows the SLO's ratio or its error budget.
-- `--full` is a no-op: it changes a log line, not the panels (opensrm-m10o).
-- No dependency panels: an srm/v2 dependency carries no type or technology, so the database and cache panels older pages described cannot be produced (opensrm-fyo4).
+- Any other classical SLO, like `checkout-availability`, is charted from its recording rule, times 100: `slo:availability:ratio{service="checkout-api",slo="checkout-availability"} * 100`. It has no data until generate's recording rules are loaded into Prometheus.
+- A judgment SLO is charted as the share of decisions that were good, also from its recording rule: `(1 - ai_gate:reversal_rate:ratio{...}) * 100`.
 
-For the SLO numbers themselves, query the recording rules (`slo:error_budget_remaining:ratio` and the ratios, see [Prometheus](prometheus.md)) in Grafana's Explore, or add panels on them.
+An SLO with neither a query nor a recording rule gets no panel.
+
+Known gaps:
+
+- The panels set no axis unit, and the scales differ: an SLO with its own queries is plotted from 0 to 1 (`0.99`), the others from 0 to 100 (`99.95`). Compare each with its target accordingly (opensrm-v5t1).
+- No error budget panel. Query `slo:error_budget_remaining:ratio` (see [Prometheus](prometheus.md)) in Grafana's Explore, or add a panel on it.
+- No dependency panels: an srm/v2 dependency carries no type or technology, so the database and cache panels older pages described cannot be produced (opensrm-fyo4).
 
 ## Pushing with `--push-grafana`
 
@@ -69,19 +74,19 @@ Applied 21 resources in 0.1s → generated/checkout-api/
 
 The push posts to `/api/dashboards/db` with `overwrite: true` and no folder, so the dashboard lands in the General folder, and a second push replaces it under the same UID (its version went from 1 to 2).
 
-**A failed push does not fail `apply`.** Both cases below exit `0`:
+**A push that did not happen fails `apply`.** It exits `1`, and `dashboard.json` is still written. For example:
 
-- Either required variable unset: `⚠️  Grafana not configured. Skipping push to Grafana.`
+- Either required variable unset: `--push-grafana: NTHLAYER_GRAFANA_URL and NTHLAYER_GRAFANA_API_KEY must both be set; nothing was pushed`.
 - Grafana refuses the push, for example a bad token:
 
   ```
-  📤 Pushing dashboard to Grafana...
-  ⚠️  Failed to push dashboard to Grafana: Client error '401 Unauthorized' for url 'http://localhost:13000/api/dashboards/db'
-  ...
-     Dashboard file saved locally, you can import manually.
+  Applied 21 resources with errors in 0.1s
+
+  Errors:
+    • --push-grafana: the push to http://localhost:13000 failed: Client error '401 Unauthorized' ... (out/dashboard.json was written; you can import it by hand)
   ```
 
-In CI, check the output for the `✅` line or verify the dashboard afterwards (`GET /api/dashboards/uid/<service>-overview`).
+- The manifest produced no dashboard, or `NTHLAYER_GRAFANA_ORG_ID` is not a whole number.
 
 ## Worked example: the demo
 
@@ -107,9 +112,9 @@ The same POST of checkout-api's file to Grafana 11.0.0 returned:
 
 ## Sources
 
-- nthlayer-generate 5.0.14: `nthlayer generate-dashboard --help` and `nthlayer apply --help`; `generate-dashboard` (with and without `--full`) and `apply` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`; `apply --push-grafana` against `grafana/grafana:11.0.0` with a service-account token, a wrong token and no variables; the demo's `curl` POST of the generated file
-- nthlayer-generate: `src/nthlayer_generate/orchestration/handlers.py:128-129` (push from the dashboard handler), `:352-399` (`_push_dashboard_to_grafana`: env vars, skip and failure messages, no folder)
-- nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:260-296` (SLO panels: own query, else `convert_slo_to_query`), `:717-740` (`_slo_own_query`); `src/nthlayer_generate/dashboards/sdk_adapter.py:378-430` (`convert_slo_to_query`, request-rate default)
+- nthlayer-generate 7.2.3, run 2026-12-28: `nthlayer generate-dashboard --help` and `nthlayer apply --help`; `generate-dashboard` and `apply` on `docs-site/examples/checkout-api.yaml` and `refund-approver.yaml`; `apply --push-grafana` against `grafana/grafana:11.0.0` with a service-account token, a wrong token and no variables; the demo's `curl` POST of the generated file
+- nthlayer-generate: `src/nthlayer_generate/orchestrator.py:206-222` (push after generation), `src/nthlayer_generate/orchestration/handlers.py:371-440` (`_push_dashboard_to_grafana`: env vars, failure messages, no folder)
+- nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:260-303` (SLO panels: own query, else recorded series, else none), `:724-744` (`_slo_own_query`)
 - nthlayer-common: `src/nthlayer_common/providers/grafana.py:74-76` (Bearer, `X-Grafana-Org-Id`), `:172-184` (POST `/api/dashboards/db`, `overwrite: True`)
 - nthlayer (front door): `demo/demo.sh:249-299` (`generate_dashboards`, `load_generated_dashboards`), `:643-648` (start loads them); `test/docker-compose.yml:44-62`; `test/grafana/datasources.yml`
-- Beads: opensrm-m10o (`--full` no-op), opensrm-fyo4 (v2 dependency type)
+- Beads: opensrm-v5t1 (units and scale), opensrm-fyo4 (v2 dependency type)

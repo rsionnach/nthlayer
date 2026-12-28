@@ -5,9 +5,9 @@
 ## Usage
 
 ```
-usage: nthlayer generate-recording-rules [-h] [--output OUTPUT]
-                                         [--env ENVIRONMENT] [--auto-env]
-                                         [--dry-run] [-v]
+usage: nthlayer generate-recording-rules [-h] [--ref-root DIR]
+                                         [--output OUTPUT] [--env ENVIRONMENT]
+                                         [--auto-env] [--dry-run] [-v]
                                          service_file
 
 positional arguments:
@@ -15,6 +15,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --ref-root DIR        Load root: a v2 manifest inside DIR may $ref any file
+                        inside DIR (default: the manifest's directory)
   --output, -o OUTPUT   Output file path (default: generated/recording-
                         rules/{service}.yaml)
   --env, --environment ENVIRONMENT
@@ -124,7 +126,7 @@ What these series measure: [Judgment SLOs](../concepts/judgment-slos.md).
 
 ## Loading the rules
 
-Add the file to Prometheus's `rule_files` and reload, as the command's closing text says. For Mimir or Cortex, `nthlayer apply --push-ruler` pushes the **alerts** file (not the recording rules) to the ruler named by `MIMIR_RULER_URL`; see [apply](apply.md#pushing).
+Add the file to Prometheus's `rule_files` and reload, as the command's closing text says. For Mimir or Cortex, `nthlayer apply --push-ruler` pushes them, with the alerts, to the ruler named by `MIMIR_RULER_URL`; see [Mimir/Cortex](../integrations/mimir.md).
 
 ## Exit codes
 
@@ -135,9 +137,9 @@ Add the file to Prometheus's `rule_files` and reload, as the command's closing t
 
 ## Sources
 
-- nthlayer-generate: `src/nthlayer_generate/demo.py:715-740` (flags)
-- nthlayer-generate: `src/nthlayer_generate/cli/recording_rules.py:16-127` (default path `generated/recording-rules/<service>.yaml`, exit codes)
-- nthlayer-generate: `src/nthlayer_generate/recording_rules/manifest_builder.py:130-184` (groups, `ai-gate` judgment group, thresholds window group at 5m), `:606-636` (threshold types with and without rules), `:946` (health group)
-- nthlayer-generate: `src/nthlayer_generate/cli/apply.py:243-302` (`--push-ruler` sends `alerts.yaml`)
+- nthlayer-generate: `src/nthlayer_generate/demo.py:748-774` (flags)
+- nthlayer-generate: `src/nthlayer_generate/cli/recording_rules.py:17-136` (default path `generated/recording-rules/<service>.yaml`, exit codes)
+- nthlayer-generate: `src/nthlayer_generate/recording_rules/manifest_builder.py:141-195` (groups, `ai-gate` judgment group, thresholds window group at 5m), `:602-632` (threshold types with and without rules), `:940` (health group)
+- nthlayer-generate: `src/nthlayer_generate/cli/apply.py:351-430` (`--push-ruler` sends the recording rules, then the alerts)
 - nthlayer-common: `src/nthlayer_common/manifest/parser/loader.py:125-145` (environment overlays legacy-only)
-- Command output: `nthlayer generate-recording-rules` on `docs-site/examples/refund-approver.yaml` and `checkout-api.yaml` (`--dry-run`), and `apply` on both, nthlayer-generate 5.0.14
+- Command output: `nthlayer generate-recording-rules` on `docs-site/examples/refund-approver.yaml` and `checkout-api.yaml` (`--dry-run`), and `apply` on both, nthlayer-generate 7.2.3, run 2026-12-28
