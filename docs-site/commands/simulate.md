@@ -159,5 +159,5 @@ With `--min-p-sla X`, a completed run exits 0 if P(meeting SLA) is at least X an
 - nthlayer-generate: `src/nthlayer_generate/simulate/engine.py:296-327` (critical and non-critical dependencies), `:375-413` (forecast is a remaining fraction), `:500-505` (exit codes), `:557-563` (target service by topological order)
 - nthlayer-generate: `src/nthlayer_generate/simulate/output.py:17`, `:34` (one-decimal target), `:48-58` (forecast printed as days)
 - nthlayer-generate: `src/nthlayer_generate/simulate/what_if.py:15-80`
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1211-1223` (`criticality`, not in the v2 schema)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1338-1348` in 6.6.0 (`criticality` refused)
 - Real output: `nthlayer simulate` 5.0.14 against `docs-site/examples/`
