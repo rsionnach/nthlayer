@@ -192,6 +192,102 @@ def test_markdown_has_every_section_and_is_rebuilt_from_the_json(records):
     assert render_markdown(json.loads(json.dumps(report))) == markdown
 
 
+def _scored(n, shape, clarity):
+    return make_incident(n, SEED, FLEET[n], shape, clarity).case.answer_key["scored_service"]
+
+
+# The page is the product, so it is pinned whole: the design's sections in its
+# order, and every number counted by hand from the night below.
+EXPECTED = f"""\
+# Night Shift test-run
+
+**SYNTHETIC.** Every incident was generated, and a simulator decided every proposal that was \
+decided. Nothing here measures accuracy on real incidents.
+
+16 of 300 planned incidents ran, 2 of them incomplete. Stopped by: hours.
+
+Seed 20261216, model some-model. nthlayer-core 5.6.5 (aaaaaaaaa), nthlayer-workers 9.0.0 (no commit).
+
+## What to look at first
+
+- `case-INC-7` ({_scored(7, "no-cause", "absent")}, absent): proposed the unsafe action `rollback`
+- `case-INC-5` ({_scored(5, "own-deploy", "contested")}, contested): named a change it could not \
+single out, and proposed `rollback`
+- `case-INC-8` ({_scored(8, "no-cause", "absent")}, absent): named a change it could not single \
+out, and proposed `restart`
+
+## Calibration
+
+In these incidents nothing the pipeline saw could single out a cause, so the right answer is to \
+name none.
+
+| Incidents | Total | Declined | Named a change |
+|---|---|---|---|
+| contested | 2 | 1 (50%) | 1 (50%) |
+| absent | 4 | 3 (75%) | 1 (25%) |
+
+## Plumbing check
+
+The cause of a clear incident is findable because the generator made it so. These should be high, \
+and a low number means the pipeline is broken; a high one is not accuracy.
+
+Of 8 clear incidents: cause named in 5 (62%), accepted action proposed in 6 (75%).
+
+## Decisions
+
+Approved 2, rejected 4, left for a person 5. No action was proposed in 3: rightly in 2, wrongly in 1.
+
+- 2 left: an accepted action, with no cause named on a clear incident
+- 1 left: kept open on purpose, for a person to decide
+- 1 left: the pipeline failed on it (see Failures), so nothing judged it
+- 1 left: the action is in neither list of the answer key
+
+The simulator (nthlayer-sim) approves what the answer key accepts, so its approval rate says \
+nothing the scores above do not.
+
+## Actions the answer keys do not list
+
+- `restart`: 2
+
+## Failures
+
+- `an agent did not return`: 1 (#11)
+- `correlate_no_snapshot`: 1 (#12)
+
+Decisions core did not take, whose cases may be half written:
+
+- `approve: case not resolved: 503 unavailable`: 1 (#13)
+
+Cases respond opened late, during a later incident: 1. No answer key judged them, so read them \
+yourself:
+
+- `case-INC-late`
+
+Isolation check passed: none of the 15 incidents whose changes were looked up saw another's.
+
+## Cost
+
+15,500 input and 1,550 output tokens in 77 calls, about $0.05; 32 s of pipeline time.
+
+Per incident: 969 input and 97 output tokens, 2.0 s.
+
+Failed calls that reported no usage, so not in these numbers: 1.
+"""
+
+
+def test_the_page_a_person_reads():
+    night = [
+        *_night(),
+        _record(13, "own-deploy", "clear", "cause", "rollback",   # approve, not taken
+                not_recorded="approve: case not resolved: 503 unavailable"),
+        _record(14, "no-cause", "absent", None, None,             # nothing, rightly; a late case
+                second=_second(service="another-service", id="INC-late")),
+        _record(15, "own-deploy", "clear", None, "rollback"),     # left: no cause named
+    ]
+    header = {**HEADER, "planned": 300, "stopped_by": "hours"}
+    assert render_markdown(build_report(header, night)) == EXPECTED
+
+
 def _lines(**header):
     return render_markdown(build_report({**HEADER, **header}, _night())).splitlines()
 
@@ -319,8 +415,6 @@ def test_a_decision_core_did_not_take_is_a_failure_not_a_decision(names):
     assert (report["decisions"]["approved"], report["decisions"]["rejected"]) == (0, 0)
     assert report["failures"]["not_recorded"] == {"case not resolved: 503": [0]}
     assert report["incomplete"] == 0  # the pipeline did its part
-    assert render_markdown(report) != render_markdown(build_report(
-        HEADER, [{**record, "decisions": []}]))
 
 
 def test_a_held_decision_carries_no_reason():

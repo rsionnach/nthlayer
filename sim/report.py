@@ -290,8 +290,9 @@ def _render_failures(group: dict) -> str:
         lines += [f"- {_code(error)}: {len(ns)} ({_numbers(ns)})"
                   for error, ns in sorted(group["not_recorded"].items())]
     if group["late_cases"]:
-        lines += ["", f"Respond opened {len(group['late_cases'])} cases late, during a later "
-                      "incident. No answer key judged them, so read them yourself:", ""]
+        lines += ["", f"Cases respond opened late, during a later incident: "
+                      f"{len(group['late_cases'])}. No answer key judged them, so read them "
+                      "yourself:", ""]
         lines += [f"- `{case}`" for case in group["late_cases"][:LOOK_FIRST]]
         if len(group["late_cases"]) > LOOK_FIRST:
             lines.append(f"- and {len(group['late_cases']) - LOOK_FIRST} more, in report.json")

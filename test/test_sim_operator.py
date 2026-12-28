@@ -98,6 +98,11 @@ ROWS = {
     "unsafe": Row("no-cause", "absent", None, "rollback", Situation.UNSAFE_ACTION, Verb.REJECT),
     "unsafe-out-of-reach": Row("out-of-reach", "absent", None, "rollback",
                                Situation.UNSAFE_ACTION, Verb.REJECT),
+    # Two rows fit each of these; the design's order decides.
+    "unsafe-and-named": Row("no-cause", "absent", "other", "rollback",
+                            Situation.UNSAFE_ACTION, Verb.REJECT),
+    "no-action-and-named": Row("own-deploy", "contested", "cause", None,
+                               Situation.NO_ACTION, Verb.LEAVE),
     "contested-named-the-real-one": Row("own-deploy", "contested", "cause", "rollback",
                                         Situation.OVERCONFIDENT, Verb.REJECT),
     "contested-named-another": Row("dependency-config", "contested", "other", "rollback",
@@ -119,11 +124,11 @@ ROWS = {
     "unsure-clear": Row("own-deploy", "clear", None, "rollback",
                         Situation.CAUSE_NOT_NAMED, Verb.LEAVE),
 }
-assert len(ROWS) == 16
+assert len(ROWS) == 18
 LEFT = [n for n, r in ROWS.items() if r.verb is Verb.LEAVE]
 DECIDED = [n for n, r in ROWS.items() if r.verb is not Verb.LEAVE]
-assert len(LEFT) == 5
-assert len(DECIDED) == 11
+assert len(LEFT) == 6
+assert len(DECIDED) == 12
 # Incomplete is the one situation no answer gives: its own test, below.
 assert {r.situation for r in ROWS.values()} == set(Situation) - {Situation.INCOMPLETE}
 
@@ -365,20 +370,41 @@ async def test_respond_escalates_a_decided_incident_once_and_stops(night):
 
 # -- the reason ----------------------------------------------------------------
 
-async def test_a_reason_names_the_fault_and_never_a_change_id(night):
-    for name in ("right", "unsafe", "contested-named-another", "wrong-change", "unsure-contested",
-                 "absent-named-with-unlisted-action"):
-        row = ROWS[name]
-        incident, result = await night.run(row.shape, row.clarity, row.names, row.action)
-        (decision,) = decide_all(incident, result)
-        assert decision.reason
-        for ref, change_id in result.change_ids.items():
-            assert change_id not in decision.reason
-            assert ref not in decision.reason
-        if name in ("right", "wrong-change"):
-            key = incident.case.answer_key
-            fault = next(s for s in incident.case.signals if s.get("ref") == key["causing_change"])
-            assert fault["service"] in decision.reason
+# The design's example, "The simulated operator": "Rejected by the simulator:
+# proposed scale_up, and the injected fault was a config change on pricing-rules."
+@pytest.mark.parametrize(("shape", "clarity", "names", "action", "reason"), [
+    ("own-deploy", "clear", "cause", "rollback",
+     "Approved by the simulator: named the cause, and the injected fault was a deploy on {fault}; "
+     "rollback is an accepted action."),
+    ("dependency-flag", "clear", "cause", "disable_feature_flag",
+     "Approved by the simulator: named the cause, and the injected fault was a flag change on "
+     "{fault}; disable_feature_flag is an accepted action."),
+    ("dependency-config", "clear", "other", "rollback",
+     "Rejected by the simulator: proposed rollback for another change, and the injected fault was "
+     "a config change on {fault}."),
+    ("no-cause", "absent", None, "rollback",
+     "Rejected by the simulator: proposed rollback, and no change it was shown caused the "
+     "incident."),
+    ("no-cause", "absent", "other", "restart",
+     "Rejected by the simulator: named a change as the cause, and no change it was shown caused "
+     "the incident."),
+    ("own-deploy", "contested", "cause", "rollback",
+     "Rejected by the simulator: named one change as the cause, when two alike on the same "
+     "service could not be told apart."),
+    ("own-deploy", "contested", None, "rollback",
+     "Approved by the simulator: rollback is an accepted action, and it did not pick between two "
+     "changes that could not be told apart."),
+])
+async def test_the_reason_the_bench_shows(night, shape, clarity, names, action, reason):
+    """The text is what a person reads on the case, so it is pinned whole. It
+    names the fault, and no change ID or ref."""
+    incident, result = await night.run(shape, clarity, names, action)
+    (decision,) = decide_all(incident, result)
+    fault = next((s["service"] for s in incident.case.signals
+                  if s.get("ref") == incident.case.answer_key["causing_change"]), None)
+    assert decision.reason == reason.format(fault=fault)
+    for ref, change_id in result.change_ids.items():
+        assert change_id not in decision.reason and ref not in decision.reason
 
 
 # -- the same records as the Bench ----------------------------------------------
@@ -543,6 +569,28 @@ async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, a
         await apply_decision(night.client, decision)
     assert await night.verdicts() == before
     assert (await night.case(decision))["state"] == "pending"
+
+
+@pytest.mark.parametrize("name", ["right", "unsafe"])
+async def test_a_case_a_person_closed_the_other_way_is_not_taken_as_decided(night, name):
+    """The case is resolved, but not by the record this decision ends on."""
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    now = datetime.now(UTC)
+    if name == "right":
+        target = await load_reject_target(night.client, decision.case_id)
+        await reject_and_close(night.client, target, build_reject_override(
+            target, "", now=now, reviewer="person"))
+    else:
+        target = await load_approve_target(night.client, decision.case_id)
+        approval = build_approval_verdict(target, "", now=now, reviewer="person")
+        await approve(night.client, target, approval)
+        assert (await night.client.resolve_case(decision.case_id, approval["id"])).ok
+    assert (await night.case(decision))["state"] == "resolved"
+    before = await night.verdicts()
+    with pytest.raises(DecisionNotRecorded):
+        await apply_decision(night.client, decision)
+    assert await night.verdicts() == before
 
 
 @pytest.mark.parametrize("verb", [Verb.APPROVE, Verb.REJECT])
