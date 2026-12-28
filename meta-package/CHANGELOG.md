@@ -1,5 +1,43 @@
 # Changelog
 
+## [6.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v5.0.0...meta-v6.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer installs nthlayer-workers 8.x, which removes the nthlayer-respond serve approval server and counts an approval only when core stamped who made it. Pin nthlayer<6 to keep workers 7.x.
+
+### Features
+
+* meta-package installs nthlayer-workers 8.x (opensrm-qi59) ([982cbaa](https://github.com/rsionnach/nthlayer/commit/982cbaa695e7753ae8ca13ba4dc69d2227d0991a))
+
+## [5.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v4.0.0...meta-v5.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer installs nthlayer-workers 7.x, which escalates an approved action whose verify check fails, is empty or is missing, instead of resolving it. Pin nthlayer<5 to keep workers 6.x.
+
+### Features
+
+* meta-package installs nthlayer-workers 7.x · opensrm-or4w ([9536a19](https://github.com/rsionnach/nthlayer/commit/9536a1942de47e8ae9382462cae563e7eba23a96))
+
+## [4.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v3.0.0...meta-v4.0.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* pip install nthlayer now installs nthlayer-core 5.x, whose serve refuses a non-loopback bind without a tokens file or --insecure-no-auth; nthlayer-workers 6.x, whose gate fails closed; and nthlayer-generate 7.x, whose check commands exit nonzero when they checked nothing. Pin nthlayer<4 to keep the previous majors.
+
+### Features
+
+* meta installs core 5, workers 6, generate 7 · opensrm-1yk3 ([675b8b1](https://github.com/rsionnach/nthlayer/commit/675b8b11faf471e594d480878ddc221e4394bc34))
+
+
+### Documentation
+
+* advisory fold-in for the meta ranges · opensrm-1yk3 ([7e44040](https://github.com/rsionnach/nthlayer/commit/7e440409dd3cba061d7c0c1e90b0e3939011efc9))
+
 ## [3.0.0](https://github.com/rsionnach/nthlayer/compare/meta-v2.0.0...meta-v3.0.0) (2026-12-21)
 
 

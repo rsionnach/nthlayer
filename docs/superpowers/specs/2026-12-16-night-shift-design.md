@@ -144,7 +144,7 @@ A fixed fictional fleet, built once per run from `--seed` and written as manifes
 
 ### Incident recipes
 
-A recipe turns a cluster and a seeded RNG into one incident in the eval's case schema (`eval/cases.py`, `Case`), so `load_case`'s validation and `eval.grade.grade_run` are reused unchanged. Decoys come from the eval's fixed recipe (`build_decoys`). Change IDs are the eval's opaque `chg-<8 hex>`, fresh per incident.
+A recipe turns a cluster and a seeded RNG into one incident in the eval's case schema (`eval/cases.py`, `Case`), so `load_case`'s validation and `eval.grade.grade_run` are reused unchanged. Decoys come from the eval's fixed recipe, `build_decoys`; superseded in the build, where each incident places its own (see "Changed in the build" below). Change IDs are the eval's opaque `chg-<8 hex>`, fresh per incident.
 
 Each incident has a **shape** and a **clarity**.
 
@@ -193,7 +193,7 @@ The run loop records, per incident, any change in the snapshot's `change_candida
 ### One incident
 
 1. Generate the incident. Write `incidents/<n>.json` with the full case, key, shape, clarity and seed, marked `status: started`.
-2. Post changes, decoys and breaches to core over HTTP, exactly as `eval/harness.py:_drive` does.
+2. Post changes, decoys and breaches to core over HTTP, exactly as `eval/harness.py:_drive` does (changed in the build: the public `eval.harness.post_signals`, then `eval.harness.drive` for step 3; see "Changed in the build").
 3. Drive `CorrelateSessionModule` and `RespondModule` in this process against the HTTP core, with the eval's cycle caps, until the scored incident is terminal, escalated or awaiting approval.
 4. Grade with `eval.grade.grade_run`, then apply the clarity rule on top.
 5. Unless this incident is one of the `--leave-open` set, the simulated operator decides and writes to core.
@@ -386,3 +386,10 @@ Also found: `eval/harness.py:_drive` builds a fresh correlate and respond module
 3. **Spend cap for the first full night?** 40 USD.
 4. **Should the context section be its own design doc?** Yes. Done: `2026-12-16-deterministic-context-design.md`.
 5. **File the OpenSRM follow-up now or later?** Now. The bead text is in the context design doc.
+
+## Changed in the build (2026-12-24, opensrm-b845.1)
+
+Recorded here, with a pointer from each section it changes, rather than by rewriting those sections (front-door hard rule 6). Both changes came with opensrm-ukja and opensrm-tmws (PR #343).
+
+- **Decoys are the night's own, not `build_decoys`'s.** `sim/recipes.py` places each incident's decoys itself and writes `decoys.count: 0` in the case, so the eval's fixed recipe adds none. The fixed recipe places a decoy anywhere in the window and words it without regard to its change type, so it could neither keep every decoy at least ten minutes older than a clear cause nor share one wording function with the cause. "Incident recipes" above still names `build_decoys`; this supersedes it.
+- **Posting and driving go through the harness's public functions.** Step 2 of "One incident" posts with `eval.harness.post_signals` (a caller's core client and clock), and step 3 drives with `eval.harness.drive` (long-lived correlate and respond modules), not the private `_drive`, which `run_case` keeps for the eval's own one-case runs.

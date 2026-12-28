@@ -4,6 +4,43 @@ Seven test surfaces in `test/`, three of which share a boot/teardown
 library. See script headers for invocation details; this file is the
 cross-reference.
 
+## Which checks test siblings at `main` (opensrm-nzs2.7)
+
+The consumers test the nthlayer-common their floor declares
+(`docs/superpowers/decisions/dependency-pinning-and-release-cadence.md`,
+rule 1). The front door's seam checks do the opposite on purpose: they check
+the siblings out at `main` (a checkout with no `ref:` is the default branch,
+`main` too), so a seam break between unreleased trees shows here before
+anyone releases it. Each one is a canary by design, not a version under
+test. Decided 2026-12-23; every check keeps its ref.
+
+| Workflow | Siblings at `main` | Required check |
+|---|---|---|
+| `change-ingestion-seam.yml` | common, core, workers | no |
+| `component-state-seam.yml` | common, core, workers | no |
+| `core-feed-lease-seam.yml` | common, core | no |
+| `eval-harness.yml` | common, core, workers | no |
+| `night-shift.yml` | common, core, workers | no |
+| `override-binding-smoke.yml` | common, core, override-adapter | no |
+| `retrospective-seam.yml` | common, core | no |
+| `slo-kind-seam.yml` | generate, workers, core, bench (source only) | no |
+| `docs-drift.yml` | every member (citations only) | no |
+| `demo-generate.yml` | common, generate | yes |
+| `demo-paths.yml` | common, core, bench | yes |
+
+Not in the table: `error-budget-seam.yml` and `demo-specs.yml` test the
+published packages; `integration-three-tier.yml` runs a `main` leg and a
+`released` leg (`scripts/three_tier_refs.py`); `r5-record-curamoir.yml`
+pins cúramóir and runs its `main` only nightly; `canary-watch.yml` reads
+the consumers' own canaries and floor scripts on `main` through the API,
+testing nothing itself (opensrm-nzs2.10).
+
+When one goes red because a sibling's `main` moved, the answer is a bead in
+that sibling's lane (or in the front door, if the harness is what drifted),
+as for a consumer's red common canary. It is never a pin to a release. The
+two required ones block front-door PRs while red, which is intended: `demo.sh`
+drives those siblings' `main`, and the demo breaking is the thing to fix.
+
 ## Test scripts
 
 - `test/test_demo_paths.sh` — path-resolution regression guard
@@ -79,6 +116,17 @@ cross-reference.
   (nightly, and PRs touching the test, the workflow or `pyproject.toml`).
   It also asserts the breach's SLO, value and target reach the prompt
   (opensrm-pf17.1).
+- `test/test_infra_case_seam.py` — the infrastructure-breach case seam
+  (opensrm-jxp4, from opensrm-czlx): an observe `slo_status` breach posted
+  to the real core app, workers' real correlate and respond modules run
+  against it, in one process over an ASGI transport. Asserts correlate's
+  snapshot has no `parent_ids`, and that respond's one case is anchored on
+  the first verdict of its chain, triage's, which names the snapshot as
+  context; that `GET /cases/{id}` is ok, the anchor's ancestors are a 200
+  and its descendants are the rest of the chain; and, with triage's model
+  call failing, the same of its degraded escalation. No Docker. CI:
+  `.github/workflows/infra-case-seam.yml`, siblings at `main` (nightly, and
+  PRs touching the test, the workflow or `pyproject.toml`).
 - `test/test_component_state_seam.py` — the component-state seam
   (opensrm-gjf0, from opensrm-youu): the runner `nthlayer-workers serve`
   builds, with every module it registers (a module with no entry in the

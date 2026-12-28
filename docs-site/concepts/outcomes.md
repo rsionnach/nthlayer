@@ -39,7 +39,7 @@ In [bench](../runtime/bench.md), pressing `x` on a case rejects respond's pendin
 A verdict is confirmed when something downstream shows the decision was acted on and held:
 
 - **learn** finds a downstream `execution` verdict in the verdict's lineage and records `confirmed` (see below).
-- **respond**, when `RESPOND_APPROVED_ACTIONS` is on (it is off by default), runs an approved action and then records `confirmed` on the remediation verdict, unless it was rejected while running.
+- **respond**, when `RESPOND_APPROVED_ACTIONS` is on (it is off by default), runs an approved action and records `confirmed` on the remediation verdict once the action's verify check passes, unless it was rejected while running. An action that ran but was not verified gets no outcome from respond: the incident escalates (see [Workers](../runtime/workers.md#what-counts-as-success)).
 
 `partial` and `superseded` are accepted by `POST /verdicts/{id}/outcome`, but no worker writes them today.
 
@@ -62,6 +62,6 @@ How often decisions get overridden is what a [judgment SLO](judgment-slos.md) me
 - nthlayer-override-adapter: `CLAUDE.md` (privacy boundary, fail-open), `src/nthlayer_override_adapter/routes/canonical.py:173-175` (routes), `src/nthlayer_override_adapter/routes/webhook.py:1-6`, `src/nthlayer_override_adapter/emission.py:144-171` (`bind_to_core`)
 - nthlayer-bench: `src/nthlayer_bench/sre/remediation_reject.py:1-29`, `src/nthlayer_bench/screens/case_detail.py:80,161`
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:27-31` (scores), `:157-160` (expiry), `:206-250` (`LearnOutcomeModule`), `:497-516` (lineage resolution), `:608-641` (calibration signal)
-- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:117` (`RESPOND_APPROVED_ACTIONS`), `:986-993` (confirmed after an approved run)
+- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:144` (`RESPOND_APPROVED_ACTIONS`), `:1076-1140` (confirmed after a verified run)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:62-76` (intervals and thresholds)
 - Architecture hub: `docs-site/architecture/verdict-lifecycle.html`, `docs-site/architecture/breach-to-incident.html`

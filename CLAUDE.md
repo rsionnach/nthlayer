@@ -345,15 +345,16 @@ examples, generator-specific scripts.
     only. The workspace shim is `.claude/bin/r5-merge-queue.sh`. Tests:
     `test/test_r5_merge_queue.py`, over real git merges, on the runner's
     Python and on 3.9.
-  - `r5_pull_check.py` — the pull guard (opensrm-pt22), run by the
-    workspace's PreToolUse hook `.claude/hooks/r5-pull-gate.sh`: refuses a
-    git pull, merge, rebase, reset, checkout or switch aimed at a member's
-    main checkout while another session's live lock belongs to a repo whose
-    gate reads it. Retired by per-gate locks (opensrm-d7ky.6): their install
-    unregisters the hook, and opensrm-z92k then deletes the script and its
-    test, kept until then because the live hook refuses every git command
-    when the script is missing. Tests: `test/test_r5_pull_check.py`, on the
-    runner's Python and on 3.9.
+  - `install-hooks.sh` — writes one stub per hook under `hooks/` into the
+    ecosystem root's `.claude/hooks/` (opensrm-uwvw; decision
+    `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The stub runs the
+    front door's main-checkout hook with `R5_ECOSYSTEM_ROOT` set to its own
+    root, and exits 2 when that hook is missing, so a guard fails closed.
+    Absent is installed, the current stub left, another stub or any symlink
+    replaced, an identical real copy replaced, a differing real file refused
+    (exit 1) and kept, or moved to `.claude/hooks-preinstall/` under
+    `--migrate`; writes are a rename over the target. Tests:
+    `test/test_install_hooks.sh`, run by `ci.yml`.
   - `shell_scan.py` — the shell scanner both R5 hooks read a Bash command
     with (opensrm-o930): `r5_merge_check.py` for each `gh pr merge`'s
     arguments, `r5_state.py`'s `hook` for a write to a state file. It reads
@@ -461,23 +462,50 @@ examples, generator-specific scripts.
     `docs_drift_advisory` event. Reads files and parses Python with `ast`;
     runs nothing. Needs PyYAML. Tests: `test/test_docs_drift.py`, run by
     `docs-drift.yml`.
+  - `canary_watch.py` — the consumer canary watcher (opensrm-nzs2.10;
+    decision `docs/superpowers/decisions/canary-alerting-and-floor-script.md`):
+    for core, workers, bench, override-adapter and generate, the newest
+    completed `common-main-canary.yml` run on `main` (red when it did not
+    succeed, none finished in 48 hours, or the workflow is missing) and
+    `scripts/common_floor_tag.py` compared with core's by git blob SHA; a
+    failed read is red, never green. `--issue` keeps one front-door issue
+    with a fixed title open while red and closes it on green. Standard
+    library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
+    Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest
     release is outside its range [opensrm-z1kq], or a range spans more
     than one major [opensrm-jz03].
+- `hooks/` — the R5 gate's workspace hooks, versioned here for the reason
+  `skills/` is (opensrm-uwvw): `r5-lock.sh` (the per-gate supervisor lock; `wait`
+  blocks in the background until a gate lock, or with `--lock` the merge lock,
+  is freed, stale or timed out, opensrm-qk8w),
+  `r5-parallel-block.sh` (one reviewer in flight per gate), the shims
+  `r5-merge-gate.sh` and `r5-state-guard.sh`, and `lib/resolve-ecosystem-root.sh`,
+  which finds the root from `$R5_ECOSYSTEM_ROOT` (the installed stub sets it),
+  else the working directory, never from `$NTHLAYER_ECOSYSTEM_ROOT`
+  (opensrm-d7ky.13). Installed by `scripts/install-hooks.sh`; tested by
+  `test/test_r5_hooks.sh`, which runs them through installed stubs.
 - `skills/` — the procedure skills every session in the workspace runs,
   versioned and reviewed here because the ecosystem root, where Claude Code
   loads them, is in no repo (opensrm-pcb2). `skills/lane/SKILL.md` is
   `/lane <repo>`: a lane's kickoff, work, gate, merge, release cadence and
-  loop. Installed by `scripts/install-skills.sh`; eco-doctor reports drift.
+  loop. `skills/r5-supervise/`, `skills/audit-supervise/` (with its four
+  reviewer templates) and `skills/handoff/` are the R5 gate supervisor, the
+  four-pass audit supervisor and the session handoff (opensrm-f7iv).
+  Installed by `scripts/install-skills.sh`; eco-doctor reports drift.
 - `eval/` — the respond eval (opensrm-pf17): incident cases from public
   postmortems (`cases/`, two synthetic `sample-*` cases that never count),
   `harness.py` (one case once through real core and workers in one
   process; `post_signals` and `drive` also take a caller's core client,
-  clock and long-lived modules, for Night Shift, opensrm-tmws),
+  clock and long-lived modules, for Night Shift, opensrm-tmws; and
+  `service_manifest` builds the eval's v2 manifest, which `sim/fleet.py`
+  extends, opensrm-b845.2),
   `grade.py` (scores from the pipeline's structured results),
   `run_eval.py` (all cases N times to a JSON and Markdown report in
-  `reports/`), and `models.yaml` (model to training cutoff; a model missing
+  `reports/`; the report names any case whose snapshot carried manifest
+  context, and `test_eval_harness.py` checks no case's manifest gives any,
+  opensrm-tko8.7), and `models.yaml` (model to training cutoff; a model missing
   there stops a run before any paid call). An operator tool, never imported
   by a component. Spec:
   `docs/superpowers/specs/2026-12-10-respond-eval-design.md`; how to run:
@@ -494,7 +522,7 @@ examples, generator-specific scripts.
   orchestrator, example OpenSRM specifications.
 - `.github/workflows/`:
   - `docs.yml` — docs site build + GitHub Pages deploy.
-  - `ci.yml` — `bash -n` across `demo/`, `test/` and `scripts/` *.sh
+  - `ci.yml` — `bash -n` across `demo/`, `test/`, `scripts/` and `hooks/` *.sh
     (opensrm-0buj); `ruff check` over the same three directories
     (opensrm-u5dw.1), `eval/` (opensrm-pf17.2) and `sim/` (opensrm-ukja);
     the `test_eco_doctor.sh` regression suite
@@ -508,17 +536,20 @@ examples, generator-specific scripts.
     `test/test_shell_scan.py` (opensrm-o930);
     `test/test_r5_merge_check.py` (opensrm-6kqs.6);
     `test/test_r5_state.py` (opensrm-flni);
-    `test/test_r5_pull_check.py` (opensrm-pt22, until opensrm-z92k);
+    `test/test_install_hooks.sh` and `test/test_r5_hooks.sh` (opensrm-uwvw);
     `test/test_eco_gate.py` (opensrm-d7ky.1);
     `test/test_r5_merge_queue.py` (opensrm-d7ky.8);
     `test/test_r5_gate.py` (opensrm-d7ky.5);
     `test/test_gate_overlap.py` (opensrm-d7ky.9);
     `test/test_reviewer_adapter.py` (opensrm-lw3j);
     `test/test_three_tier_refs.py` (opensrm-1uth);
+    `test/test_canary_watch.py` (opensrm-nzs2.10);
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
     fake nthlayer replaying `test/fixtures/action/`, recorded from the
     pinned generate by `record.sh`);
-    `test/test_release_please_tags.py` (opensrm-j6ou); and
+    `test/test_release_please_tags.py` (opensrm-j6ou);
+    `test/test_meta_readme.py` (opensrm-1yk3: the meta-package README's
+    stated majors and newest upgrade section match the ranges and manifest); and
     `test/test_docs_site_assets.py` (opensrm-wwfc.3: every extra_css file
     and every url() in it exists, which `mkdocs build --strict` does not
     check).
@@ -614,7 +645,17 @@ examples, generator-specific scripts.
     deploy posted to the real core app reaches workers' correlation
     snapshot and respond's investigation prompt, core and workers in one
     process, siblings at `main`; nightly, and on PRs/pushes touching the
-    test, the workflow or `pyproject.toml` (opensrm-l6qh.4).
+    test, the workflow or `pyproject.toml` (opensrm-l6qh.4). The manifest's
+    runbook and documentation reach the snapshot and the prompt too
+    (opensrm-tko8.7).
+  - `infra-case-seam.yml` — `test/test_infra_case_seam.py`: an observe
+    `slo_status` breach posted to the real core app becomes correlate's
+    snapshot with no `parent_ids`, and respond's late case is anchored on
+    triage's verdict (or its degraded escalation when triage fails), with
+    `GET /cases/{id}`, the anchor's ancestors and its descendants answered by
+    core, core and workers in one process, siblings at `main`; nightly, and on
+    PRs/pushes touching the test, the workflow or `pyproject.toml`
+    (opensrm-jxp4, from opensrm-czlx).
   - `eval-harness.yml` — `test/test_eval_harness.py`,
     `test/test_eval_grade.py` and `test/test_eval_harness_drive.py`
     (cases on one core with shared modules, opensrm-tmws): the respond
@@ -632,6 +673,17 @@ examples, generator-specific scripts.
     the runner's own save and restore, core and workers in one process,
     siblings at `main`; nightly, and on PRs/pushes touching the test, the
     workflow or `pyproject.toml` (opensrm-gjf0, from opensrm-youu).
+  - `core-feed-lease-seam.yml` — `test/test_core_feed_lease_seam.py`:
+    common's `CoreAPIClient` change feed (`get_events`, `iter_events`) and
+    named leases against the real core app in one process, siblings at
+    `main`: paging, resume, the kinds filter, an unknown kind's 422, a
+    drained long poll, and a lease granted, renewed, held, released and gone,
+    with names that need quoting; nightly, and on PRs/pushes touching the
+    test, the workflow or `pyproject.toml` (opensrm-emlf.2, from opensrm-4m8e).
+  - `canary-watch.yml` — `scripts/canary_watch.py --issue`, nightly and
+    on dispatch: every consumer's common-main canary and floor-tag script,
+    one issue kept open while red; on PRs touching the script, its test or
+    the workflow, only the tests run (opensrm-nzs2.10).
   - `action-smoke.yml` — the GitHub Action run as consumers run it
     (`uses: ./`) against the nthlayer-generate release it pins: a valid v2
     manifest passes and one the parser refuses fails the action; nightly
@@ -680,8 +732,8 @@ hub with implementation drift.
    all linted by `ci.yml`) were drift against it, and workspace tooling
    had nowhere to live but the ecosystem root — which is not a git repo
    (rule 5), so anything there is unversioned, untested, and lost with
-   the directory. `eco-worktree.sh` and the r5-lock hooks still sit
-   there for that reason.
+   the directory. `eco-worktree.sh` still sits there for that reason
+   (the r5 hooks moved to `hooks/` under opensrm-uwvw).
 
    The widening buys version control and CI for tooling whose job is
    catching silent failure. Judging it worth the cost is a decision, not

@@ -142,7 +142,7 @@ Paths are under `src/nthlayer_workers/`. The first table is what `nthlayer-worke
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
 | `NTHLAYER_MODEL` | respond's agents: `claude-sonnet-4-20250514` | `respond/config.py:20`, at import | [Workers](../runtime/workers.md#language-model) |
-| `RESPOND_APPROVED_ACTIONS` | off; on for `1`, `true`, `yes`, `on` | `respond/worker.py:117`, `:139-141` | [Workers](../runtime/workers.md#respond-proposes-you-approve), [Outcomes](../concepts/outcomes.md) |
+| `RESPOND_APPROVED_ACTIONS` | off; on for `1`, `true`, `yes`, `on` | `respond/worker.py:144`, `:167-169` | [Workers](../runtime/workers.md#respond-proposes-you-approve), [Outcomes](../concepts/outcomes.md) |
 | `NTHLAYER_WEBHOOK_ALLOWLIST` | unset: every webhook call fails closed | `respond/safe_actions/webhook.py:34`, `:140-143` | [Workers](../runtime/workers.md) |
 | `PROMETHEUS_URL` | `http://localhost:9090` | `respond/safe_actions/webhook.py:260-262`, read on each safe action's post-run check whose binding names no `prometheus_url` | [Workers](../runtime/workers.md) |
 | any `${VAR}` in a safe-action binding | unresolved: the call is refused | `respond/safe_actions/webhook.py:62-70` | none |

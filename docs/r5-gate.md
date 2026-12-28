@@ -244,6 +244,9 @@ gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only 
 (`.md`, `.rst`, `.txt`, and the static assets `.html`, `.svg`, `.png`, `.jpg`,
 `.gif`, `.webp`, `.woff2` under `docs-site/`, the MkDocs source GitHub Pages publishes;
 opensrm-73q8), which skip R5, and release-please and dependabot PRs are exempt.
+Exempt from the gate is not exempt from the cadence: a release-please PR merges
+on green CI, bound to its head, when `docs/release-runbook.md` "When to merge a
+release PR" says (nthlayer-common's on demand or at most daily; opensrm-nzs2).
 An asset outside `docs-site/`, or `mkdocs.yml`, is not a doc. A gate over several repos records no verdict: gate each repo on
 its own.
 
@@ -256,7 +259,9 @@ gates, serial merges". Before merging a gated PR, with `Q=.claude/bin/r5-merge-q
 1. `$Q lock acquire --repo <member>`: one batch verifies against a given `main`
    at a time. Release it on every way out (`$Q lock release --repo <member>`);
    a crashed holder's lease lapses after 15 minutes, and `rm
-   .claude/r5-merge-<member>.lock` is the manual escape. Acquire again (same
+   .claude/r5-merge-<member>.lock` is the manual escape. Held by another
+   session: wait for it in the background with `r5-lock.sh wait --lock
+   r5-merge-<member>.lock`, then acquire. Acquire again (same
    session) to refresh it: before the push, and between round 0's steps in
    step 4, which can outlast one lease.
 2. Fetch. If `origin/main` is an ancestor of the gated head, merge as before:
@@ -414,6 +419,15 @@ that is the provenance pass's kill check.
   from nesting. A gate shares no checkout with another gate because it runs
   in its own gate folder (`--folder`), which is how every gate but a
   `--dry-run` replay runs once per-gate locks are on.
+- **Waiting.** A session that finds a lock held waits with one background
+  command, `r5-lock.sh wait --repo <member> --target <bead> [--timeout <s>]`
+  (or `--lock r5-merge-<member>.lock` for the merge lock), never a hand-made
+  sleep loop or a scheduled poll (opensrm-qk8w; design
+  `docs/superpowers/specs/2026-12-19-lock-wait-design.md`). It blocks in the
+  shell and exits once: 0 when the lock file is gone, 4 when its lease is
+  stale (the cases `acquire` reclaims), 5 at the timeout. It never takes the
+  lock: acquire after it, and if acquire refuses (another waiter won), wait
+  again.
 - **Ownership.** `--target <bead>` keeps the lock with its run: if the
   session id changes during a long gate, the same supervisor gating the same
   bead takes its own lock over instead of being refused by it
@@ -496,17 +510,24 @@ that is the provenance pass's kill check.
   admits it (opensrm-pu5l); and PreToolUse hooks get the session's
   environment, not a variable a Bash call exported.
   `eco-worktree.sh` runs no front-door script.
-- **No pull guard.** `scripts/r5_pull_check.py` and its hook
-  `r5-pull-gate.sh` (opensrm-pt22) refused a pull of a main checkout while
-  another session's gate read it. A gate in a gate folder reads no main
-  checkout, so the guard retires with per-gate locks (opensrm-d7ky.6): the
-  per-gate install unregisters the hook, and from then on a main checkout is
-  pulled whenever you like. The script and its test stay until that install
-  has run, because the live hook runs main's copy and refuses every git
-  command when it is missing; opensrm-z92k deletes them.
+- **No pull guard.** `r5-pull-gate.sh` and `scripts/r5_pull_check.py`
+  (opensrm-pt22) refused a pull of a main checkout while another session's
+  gate read it. A gate in a gate folder reads no main checkout, so the guard
+  retired with per-gate locks (opensrm-d7ky.6) and the script was deleted
+  (opensrm-z92k): pull a main checkout whenever you like.
+- **Where the hooks live.** The four hooks and the root resolver are the front
+  door's `hooks/`. `scripts/install-hooks.sh` writes a stub for each at
+  `<root>/.claude/hooks/<name>.sh` that runs the main checkout's copy with
+  `R5_ECOSYSTEM_ROOT` set to that root, and refuses with exit 2 when the copy
+  is missing, so a guard fails closed (opensrm-uwvw; decision
+  `docs/superpowers/decisions/r5-hooks-in-front-door.md`). The resolver takes
+  `$R5_ECOSYSTEM_ROOT`, else the walk up from the working directory; never
+  `$NTHLAYER_ECOSYSTEM_ROOT`, which a gate folder sets to the folder
+  (opensrm-d7ky.13).
 - **Tests.** The lock and the hook are tested by
-  `.claude/hooks/test-sandbox.sh`, which builds a throwaway ecosystem and
-  touches nothing live; the state writer by `test/test_r5_state.py`, the transitions by
+  `test/test_r5_hooks.sh`, which installs the hooks into a throwaway ecosystem
+  and calls them through the stubs, touching nothing live, and the installer by
+  `test/test_install_hooks.sh`; the state writer by `test/test_r5_state.py`, the transitions by
   `test/test_r5_gate.py`, in the front door's CI. The sandbox covers two
   gates in one repo: both acquire, each writes only its own state, and a
   reviewer in flight in one does not block the other's dispatch.

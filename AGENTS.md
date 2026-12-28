@@ -60,7 +60,8 @@ find demo test scripts -maxdepth 2 -name '*.sh' -type f | xargs -n1 bash -n
 # Tests of the workspace tooling in scripts/ (ci.yml); no network
 uv run --no-project --with pytest --with pyyaml pytest -q test/test_r5_*.py
 # The R5 gate records as the reviewer's decision and outcome events (ci.yml)
-uv run --no-project --python 3.11 --with pytest --with pyyaml pytest -q test/test_reviewer_adapter.py
+uv run --no-project --python 3.11 --with pytest --with pyyaml \
+  --with 'nthlayer-common>=6.2.1,<7' pytest -q test/test_reviewer_adapter.py
 bash test/test_eco_doctor.sh
 
 # Round 0 through cúramóir's record validator (r5-record-curamoir.yml);
@@ -70,6 +71,9 @@ CURAMOIR_SRC=../curamoir uv run --no-project --python 3.12 --with pytest --with 
 
 # The meta-package's next release tag vs release-please and release.yml (ci.yml)
 uv run --no-project --with pytest pytest -q test/test_release_please_tags.py
+
+# The meta-package README's majors and newest upgrade section vs the ranges (ci.yml)
+uv run --no-project --with pytest pytest -q test/test_meta_readme.py
 
 # Demo regression tests; no Docker
 bash test/test_demo_paths.sh

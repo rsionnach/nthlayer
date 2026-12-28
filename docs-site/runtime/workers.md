@@ -56,7 +56,34 @@ How the records chain together: [Verdicts](../concepts/verdicts.md), [Outcomes](
 
 When respond's remediation step proposes an action, the incident waits for a decision. In bench, rejecting records an override on the remediation verdict; approving records an `approval` verdict as its child. Reject wins if both exist.
 
-An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `yes` or `on`). It is off by default: respond logs `respond_approval_execution_disabled` and the incident keeps waiting. When on, respond runs the action from the packaged safe-action registry (`registry/safe-actions.yaml`), honoring each action's cooldown. Webhook calls go only to hosts in `NTHLAYER_WEBHOOK_ALLOWLIST`; with it unset, every webhook call fails closed.
+An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `yes` or `on`). It is off by default: respond logs `respond_approval_execution_disabled` and the incident keeps waiting.
+
+!!! warning "Not for production yet"
+    Leave `RESPOND_APPROVED_ACTIONS` off in production. The rules below are in place as of nthlayer-workers 8.0.0, but the authentication work they rest on is not finished across the runtime (opensrm-1knc). There is also nothing to run yet: all five packaged actions (`rollback`, `scale_up`, `disable_feature_flag`, `reduce_autonomy`, `pause_pipeline`) are stubs, so approving one with the switch on escalates the incident (`stub_binding`).
+
+### Who can approve
+
+Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting. Bench cannot approve the same proposal twice, so reject it there and handle that incident by hand.
+
+This holds only when core runs with a tokens file (`NTHLAYER_CORE_TOKENS_FILE`; see [core's authentication reference](https://github.com/rsionnach/nthlayer-core/blob/main/docs/deploying.md#authentication)). Without one, every caller is `anonymous` with every role, so anyone who can reach core can approve. Give workers a `writer` token, never `operator`, so it cannot approve its own proposal.
+
+### What counts as success
+
+With the switch on, respond runs the action from the packaged safe-action registry (`registry/safe-actions.yaml`), honoring each action's cooldown. Webhook calls go only to hosts in `NTHLAYER_WEBHOOK_ALLOWLIST`; with it unset, every webhook call fails closed. Each call carries the approval's id as its `Idempotency-Key`, and is tried once unless the binding asks for retries.
+
+An action succeeds only when the call succeeded **and** its `verify_after` check then passed. The check is a PromQL query that must answer 1, so write it with a `bool` comparison (`... < bool 0.01`). Only then does respond resolve the incident and its case, and record `confirmed` on the remediation verdict.
+
+Anything else escalates. The incident goes to an operator with the reason, its case stays open (unless a reject already closed it), the remediation verdict's outcome is not confirmed, and the action is never run again for that approval:
+
+| Reason | What happened | Did the action run? |
+|---|---|---|
+| `verification_failed` | The call succeeded, but the check failed, could not run, returned no data, was not boolean, or is not configured | Yes |
+| `execution_failed` | The call failed, its host is not in the allowlist, or a `{{variable}}` in the binding had no value | No, unless the endpoint acted before it failed |
+| `execution_interrupted` | Workers restarted after the run started and before it had a result | Possibly |
+| `rejected_during_run` | Someone rejected the proposal while the action was running | Yes |
+| `stub_binding`, `unknown_action`, `no_proposed_action`, `cooldown` | Respond refused before calling anything | No |
+
+Binding examples and the upgrade steps: workers' [7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md) and [8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md) upgrade notes.
 
 ## Language model
 
@@ -96,7 +123,7 @@ Environment variables, besides the model settings above. Most are read once at s
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RESPOND_APPROVED_ACTIONS` | off | Run actions a person approved. |
+| `RESPOND_APPROVED_ACTIONS` | off | Run actions an operator approved. Not for production yet; see [Respond proposes, you approve](#respond-proposes-you-approve). |
 | `NTHLAYER_WEBHOOK_ALLOWLIST` | empty (all webhooks refused) | Comma-separated `host` or `host:port` a safe action may call. |
 | `PROMETHEUS_URL` | `http://localhost:9090` | Prometheus for a safe action's post-run check, when its binding names none. |
 | `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | Basic auth for observe's Prometheus queries. `NTHLAYER_METRICS_USER` and `NTHLAYER_METRICS_PASSWORD` are read if these are unset. |
@@ -153,7 +180,10 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:33-60`, `:108-135` (polled kinds; 100-per-kind limit), `:204-228` (changes, summary, `correlation_snapshot`), `:332-345`, `:419` (`topology_drift`), `:527-545`, `:620` (`contract_divergence`); `correlate/traces/tempo.py:41-43`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
-- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:114-117`, `:139-141`, `:248-292` (single-instance contract, `RESPOND_APPROVED_ACTIONS`), `:840-848`; `respond/approval.py:1-18`; `respond/safe_actions/actions.py:21`; `respond/safe_actions/webhook.py:31-34`, `:85-89`, `:142`, `:260`; `respond/worker.py:337` (no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:276-292` (single-instance contract), `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers 8.0.0, approvals and success: `src/nthlayer_workers/respond/worker.py:144` (switch), `:149-164` (escalation reasons), `:836-1140` (`_settle_approvals` to `_write_run_outcome`); `respond/approval.py` (`read_decision`, the `recorded_by` stamp); `respond/safe_actions/webhook.py` (`execute`, `_call_webhook`, `_verify`); `registry/safe-actions.yaml` (every `binding: stub`, also read from the published 8.0.0 wheel)
+- nthlayer-core 5.6.5: `src/nthlayer_core/auth.py:48-50` (roles), `server.py` (`post_verdict`); `docs/deploying.md` (Authentication)
+- Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
 - nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`

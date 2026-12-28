@@ -45,12 +45,12 @@ A v2 dependency is an entity reference plus what you expect of it:
 
 The schema's `Dependency` has `service`, `contract_ref`, `expected_availability`, `expected_latency_p99` and `fallback`, and nothing that names a technology. The spec says a database is shown by the entity ref's kind, `resource:` rather than `component:` ([AUTHORING.md §7.5](https://github.com/rsionnach/opensrm/blob/main/spec/v2/AUTHORING.md#75-dependencies-lose-critical-and-type)). nthlayer-common does not read the kind. It loads every v2 dependency as type `api`, and generate maps an `api` dependency to no technology.
 
-The v2 parser does read a `type` key on a dependency, which the schema does not declare. With `type: cache` or `type: queue`, generate guesses the technology from the dependency's name (`redis`, `memcached`; `kafka`, `rabbitmq`, `sqs`) and otherwise defaults to `redis` or `kafka`. `type: database` still selects nothing, because v2 has no key for a database's technology. That key is the disagreement opensrm-fyo4 records: do not rely on it until the bead decides whether the schema or the parser moves.
+A `type` key on a dependency does not help: the v2 schema and parser both refuse it. opensrm-fyo4 tracks giving a v2 dependency a way to name its technology.
 
 ## Sources
 
 - opensrm: `spec/v2/schema.json` (`definitions.Dependency`, `definitions.ServiceType`), `spec/v2/AUTHORING.md` §7.5
-- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1180-1245` (`type` defaults to `api`, line 1209; the ref kind is not kept)
+- nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1299-1371` in 6.6.0 (every dependency loads as `api`; `type` refused; the ref kind is not kept)
 - nthlayer-generate: `src/nthlayer_generate/specs/helpers.py:14-70` (dependency technology)
 - nthlayer-generate: `src/nthlayer_generate/dashboards/templates/__init__.py:42-79` (dashboard templates)
 - nthlayer-generate: `src/nthlayer_generate/dashboards/builder_sdk.py:358-370` (service-type fallback to HTTP)
@@ -59,4 +59,4 @@ The v2 parser does read a `type` key on a dependency, which the schema does not 
 - nthlayer-generate: `src/nthlayer_generate/loki/templates.py:839-878`
 - nthlayer-generate: `src/nthlayer_generate/metrics/templates/registry.py:22-43`, `metrics/recommender.py:65-68`
 - nthlayer-generate: `pyproject.toml:179-183` (no package data); the installed 5.0.14 package has no `alerts/templates/`
-- Real output: 5.0.14 `apply` dashboards for both examples; `generate-alerts` against a scratch copy of `checkout-api.yaml` with a `type: cache` dependency (the missing-file error)
+- Real output: 5.0.14 `apply` dashboards for both examples; `generate-alerts` against a scratch copy of `checkout-api.yaml` with a `type: cache` dependency, which 5.0.14 still accepted (the missing-file error)
