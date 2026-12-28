@@ -28,7 +28,7 @@ The last part of a schema error is usually the cause: the entry could have been 
 
 **Limits:**
 
-- A misspelled optional key passes, at any level (`instrumentaton:` under `spec`, `breach_action:` in a judgment SLO), because the schema allows keys it does not know as extensions (opensrm-vquh). Check that `nthlayer plan` lists what you expect.
+- A misspelled optional key passes almost everywhere (`instrumentaton:` under `spec`, `breach_action:` in a judgment SLO), because the schema allows keys it does not know as extensions (opensrm-vquh). A `judgment_threshold` entry is the exception: an unknown key there is refused. Check that `nthlayer plan` lists what you expect.
 - An OpenSLO target is not range-checked. `target: 99.95` instead of `0.9995` passes, and the generated rules are wrong (opensrm-3fk1). Targets are ratios.
 
 ## `nthlayer lint`: the generated alerts

@@ -54,7 +54,8 @@ if not os.path.exists(base + ".code"):
 code = int(open(base + ".code").read())
 if key == "apply" and code == 0:
     # A stand-in for the files a successful apply writes (7.2.3 writes none
-    # when it fails), named per call so a test can tell runs apart.
+    # when the manifest does not load), named per call so a test can tell runs
+    # apart.
     outdir = args[args.index("--output-dir") + 1]
     os.makedirs(outdir, exist_ok=True)
     open(os.path.join(outdir, "generated-" + str(os.getpid())), "w").close()

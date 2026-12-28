@@ -21,7 +21,7 @@ on:
   schedule:
     # After every consumer's canary has finished, so a red one is reported
     # within hours, not a day later (opensrm-34qx). Their crons are 03:47 to 06:37, but GitHub
-    # starts them 5 to 8 hours late: the latest finish seen was 14:16 UTC
+    # starts them 6 to 8 hours late: the latest finish seen was 14:16 UTC
     # (workers, 2026-12-25). It can also start this one late, never early, so
     # the time is set after that finish, not after their crons.
     - cron: "15 16 * * *"
