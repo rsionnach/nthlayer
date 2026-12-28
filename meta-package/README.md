@@ -18,8 +18,29 @@ pip install nthlayer
 ```
 
 This installs all four sub-packages at the newest releases within each one's
-current major version (core 5.x, workers 8.x, bench 1.x, generate 7.x). A new
+current major version (core 5.x, workers 9.x, bench 1.x, generate 7.x). A new
 major of any tier needs a new meta-package release.
+
+## ⚠️ Upgrading to 7.0.0: workers 9 runs a module only while it holds a lease
+
+`pip install nthlayer` now installs nthlayer-workers 9.x. Several workers
+processes can share one core, and each module runs in one of them at a time:
+
+- **workers 9:** a process takes a lease in core for each module and stands by
+  for a module another process holds. It needs nthlayer-core 5.3.0 or later.
+  With an older core no module runs, and the log says `lease_unsupported`. If
+  core runs on another host, upgrade it first.
+- Stop the old workers before starting the new ones. Workers 8.x takes no
+  lease, so both would run every module.
+- A workers process that was killed waits up to 35 seconds for its old leases
+  to expire when it starts again. After a clean stop there is no wait.
+- Give each process its own `--instance-id`.
+- Not ready? Pin `nthlayer<7`, which keeps workers 8.x.
+
+Details:
+[upgrading to 9.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md)
+and the release notes for
+[nthlayer-workers 9.0.0](https://github.com/rsionnach/nthlayer-workers/releases/tag/v9.0.0).
 
 ## ⚠️ Upgrading to 6.0.0: workers 8 removes respond's approval server
 
