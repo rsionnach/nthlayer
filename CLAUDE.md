@@ -513,8 +513,11 @@ examples, generator-specific scripts.
 - `sim/` — Night Shift (epic opensrm-b845): a fictional fleet whose
   generated incidents run through the real pipeline to fill the Bench.
   `fleet.py`, `recipes.py` (shapes and clarity in the eval's case schema),
-  `schedule.py` (the cooldown rule) and `night_shift.py plan` so far
-  (opensrm-ukja); the run loop is opensrm-xjgb. Output in `sim-output/`
+  `schedule.py` (the cooldown rule) and `night_shift.py plan`
+  (opensrm-ukja), `simulated_operator.py` (decides a proposal by the answer
+  key and writes through the Bench's own functions as `nthlayer-sim`) and
+  `report.py` (the morning report) (opensrm-xjgb.1); the run loop is
+  opensrm-xjgb.2. Output in `sim-output/`
   (gitignored). An operator tool, never imported by a component. Spec:
   `docs/superpowers/specs/2026-12-16-night-shift-design.md`; how to run:
   `sim/README.md`.
@@ -669,10 +672,13 @@ examples, generator-specific scripts.
     one process, siblings at `main`; nightly, and on PRs/pushes touching
     `eval/`, the tests or the workflow (opensrm-pf17.2).
   - `night-shift.yml` — `test/test_sim_generator.py` and
-    `test/test_sim_schedule.py` (fleet, recipes, clarity, isolation) and
-    `sim/night_shift.py plan`, rules only, in core's environment with
-    workers; nightly, and on PRs/pushes touching `sim/`, `eval/`, the tests
-    or the workflow (opensrm-ukja).
+    `test/test_sim_schedule.py` (fleet, recipes, clarity, isolation),
+    `test/test_sim_operator.py` (the decision table through the real core app,
+    correlate and respond with scripted model answers, and its records against
+    the Bench's), `test/test_sim_report.py` (opensrm-xjgb.1) and
+    `sim/night_shift.py plan`, no model, in core's environment with
+    workers and bench; nightly, and on PRs/pushes touching `sim/`, `eval/`,
+    the tests or the workflow (opensrm-ukja).
   - `component-state-seam.yml` — `test/test_component_state_seam.py`:
     every module `nthlayer-workers serve` registers saves its state to the
     real core app and restores it into a fresh module unchanged, through

@@ -1,4 +1,4 @@
-"""Night Shift CLI (opensrm-ukja: ``plan``; the run loop is opensrm-xjgb).
+"""Night Shift CLI (opensrm-ukja: ``plan``; the run loop is opensrm-xjgb.2).
 
     python sim/night_shift.py plan --incidents 300 --hours 8 --seed 20261216
 

@@ -258,6 +258,18 @@ def test_severity_and_breach_slo_names():
     assert {i.case.answer_key["severity"] for i in NIGHT} == {2, 3}
 
 
+def test_breach_values_are_percentages_like_observe_s():
+    """Core and the prompts read an SLO's objective and value as percentages
+    (workers observe/slo/collector.py: ``0 < objective < 100``, a budget of
+    ``100 - objective``), so a ratio would read as a 0.999% target."""
+    for incident in NIGHT:
+        for signal in incident.case.signals:
+            if signal["kind"] == "change":
+                continue
+            assert signal["target"] == 99.9
+            assert 90 <= signal["current"] < signal["target"]
+
+
 # -- no tell ------------------------------------------------------------------
 
 # Each template's one distinctive word, to tell which template worded a change.
