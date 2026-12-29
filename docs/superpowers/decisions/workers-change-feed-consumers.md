@@ -1,0 +1,88 @@
+# Decision: how the workers read the change feed
+
+**Status:** DECIDED 2026-12-29 by the nthlayer-workers lane (decide, don't
+block), for opensrm-iibu and opensrm-ace3 (batch opensrm-emlf.3). It carries
+out item 2 of `workers-event-triggered-reconcilers.md` and departs from it in
+two places, both named below. Rob reverses by reading.
+
+## Context
+
+Item 2 says that correlate, respond and learn keep a `seq` cursor, wake when
+the feed returns rows, and resync slowly from current state. Reading the three
+modules showed what each one loses today, and what waking would do to it:
+
+| Module | Reads now | What it can lose |
+|---|---|---|
+| correlate (session) | verdicts after a timestamp, newest 100 per type; newest 100 assessments per kind | the oldest of a burst over 100 |
+| respond | newest 100 snapshots after a timestamp, newest 100 breaches after another | the same, and a snapshot stored after a later-stamped one |
+| learn.retrospective | newest 100 snapshots after a timestamp | the same |
+| learn.outcome | every verdict, oldest first, as it passes one hour and again seven days of age | nothing |
+
+Core 5.7.0 returns each feed row's record (`include=record`), and
+nthlayer-common 6.7.0 reads it (`iter_events(records=True)`).
+
+## Decision
+
+1. **One reader, `ChangeFeed`, shared by the three modules that lose rows.** It
+   returns each new record of the types a module names, once, in `seq` order,
+   and gives the module one value to keep in `component_state`.
+2. **List, then follow**, as a Kubernetes informer does. The reader notes core's
+   `last_seq`, lists the newest records, then follows the feed from that `seq`.
+   One path serves four cases: the first run, an upgrade from a timestamp
+   cursor, a replaced store, and the resync.
+3. **The resync** repeats the list every five minutes, and at once after a
+   restart. It covers records created since the last one, less three minutes for
+   late arrivals. Records already read are known by id. It finds what a `seq`
+   cursor cannot: rows a restored store wrote under numbers the cursor had
+   already passed.
+4. **Old cursors are carried over.** A saved timestamp cursor becomes the point
+   the first list starts from, and the ids saved with it stay known.
+5. **A cursor ahead of the feed (opensrm-ace3)** is read a second time, because
+   core can report `last_seq` 0 on a database error (opensrm-ja4ai). If it is
+   still ahead, the reader logs it and starts again at step 2. It does not
+   replay from 0: that would read the store's whole history as new.
+6. **A core that cannot serve the feed with records** (before 5.7.0) is read by
+   list every cycle, as now, with one warning. So neither side has to be
+   upgraded first, and the change is not breaking.
+7. **An open correlate window holds the saved cursor back** to before its first
+   event, because windows are saved without their events.
+8. **respond keeps the breaches it has read** until each is old enough for the
+   fallback. A snapshot always follows its breaches in the feed, so when one
+   arrives its breaches are dropped, with no list of snapshots to search.
+
+## Departures from item 2
+
+- **Only respond is woken by the feed**, by a correlation snapshot or an
+  approval. The interval still runs its time-based steps.
+  - *correlate* closes a window as soon as it reads a breach. Woken by a
+    breach's first row, it would close before that breach's neighbours landed,
+    and one incident would become several. Its 10-second interval is what
+    groups them, and stays.
+  - *learn.retrospective* writes once an incident has been quiet for ten
+    minutes. Waking sooner changes nothing and rereads every pending chain.
+- **learn.outcome does not read the feed.** It acts when a verdict reaches an
+  age, which no new row announces, and its sweeps already page through every
+  verdict oldest first.
+
+## Rejected
+
+- **Replaying the feed from 0** on a first run or a replaced store: up to a
+  year of breaches would open incidents.
+- **Resetting to `last_seq` alone**: skips whatever landed since the last read.
+- **Waking correlate after a settling delay**: a delay long enough to group a
+  burst is about the interval it would replace.
+- **Requiring core 5.7.0**: a breaking release for a case the list covers.
+
+## Limits
+
+- A list holds the newest 1000 records of a type (100 on a first run, as
+  before). Past that the reader warns (`feed_list_truncated`). This matters
+  only to an upgrade, a replaced store or an old core: otherwise the feed has
+  the rest.
+- A record the feed missed is found only if its `created_at` falls inside the
+  resync's span.
+
+## Unwinds when
+
+- correlate groups breaches by something other than arrival within an interval:
+  then it can be woken too.
