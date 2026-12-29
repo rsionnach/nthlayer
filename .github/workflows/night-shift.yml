@@ -1,6 +1,6 @@
 # Night Shift (epic opensrm-b845): the generator and scheduler tests
-# (opensrm-ukja), the simulated operator's and the report's (opensrm-xjgb.1);
-# the run loop's stub night joins them under opensrm-xjgb.2.
+# (opensrm-ukja), the simulated operator's and the report's (opensrm-xjgb.1),
+# and the run loop's stub nights, killed and resumed (opensrm-xjgb.2).
 #
 # No model and nothing paid for: test/test_sim_*.py. The generator writes v2
 # manifests that core's real catalogue loads, its incidents are eval cases, and
@@ -94,6 +94,7 @@ jobs:
           ../nthlayer/test/test_sim_schedule.py
           ../nthlayer/test/test_sim_operator.py
           ../nthlayer/test/test_sim_report.py
+          ../nthlayer/test/test_sim_run_loop.py
 
       - name: The plan command runs
         run: >

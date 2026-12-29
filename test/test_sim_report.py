@@ -32,7 +32,7 @@ HEADER = {
     "run_id": "test-run", "seed": SEED, "model": "some-model", "llm_stub": False,
     "versions": {"nthlayer-core": {"version": "5.6.5", "commit": "a" * 40},
                  "nthlayer-workers": {"version": "9.0.0", "commit": None}},
-    "planned": 13, "stopped_by": "incidents", "price": {"input": 2.0, "output": 10.0},
+    "resumed_on": [], "planned": 13, "stopped_by": "incidents", "price": {"input": 2.0, "output": 10.0},
 }
 # The design's list, "The morning report", in its order.
 SECTIONS = ["What to look at first", "Calibration", "Plumbing check", "Decisions",
@@ -317,6 +317,12 @@ def test_the_top_says_synthetic_and_says_when_it_was_the_stub():
     assert [line for line in stub if line not in _lines()] == [notice]
     assert len(stub) == len(_lines()) + 2
     assert stub.index(notice) < stub.index("## What to look at first")
+
+
+def test_versions_a_later_session_ran_on_are_said_as_well():
+    changed = {"nthlayer-core": {"version": "5.7.0", "commit": None}}
+    (line,) = [line for line in _lines(resumed_on=[changed]) if line not in _lines()]
+    assert "5.7.0" in line and "5.6.5" not in line
 
 
 def test_a_foreign_change_fails_the_isolation_check():

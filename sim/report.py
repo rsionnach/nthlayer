@@ -110,9 +110,10 @@ def build_report(header: dict, records: list[dict]) -> dict:
     """``report.json``: the header, every record, and the numbers from them.
 
     ``header`` holds ``run_id``, ``seed``, ``model``, ``llm_stub``,
-    ``versions``, ``planned``, ``stopped_by`` and ``price`` (US dollars per
+    ``versions``, ``resumed_on``, ``planned``, ``stopped_by`` and ``price`` (US dollars per
     million ``input`` and ``output`` tokens, or None). ``versions`` maps each
-    component to its ``version`` and its ``commit``, None where unknown.
+    component to its ``version`` and its ``commit``, None where unknown;
+    ``resumed_on`` lists the ``versions`` a later session ran on instead.
     """
     records = sorted(records, key=lambda r: r["n"])
     # By the scored incident, the one graded; ``incomplete`` looks at every case.
@@ -235,12 +236,16 @@ def _header(report: dict) -> str:
              "proposal that was decided. Nothing here measures accuracy on real incidents."]
     if head["llm_stub"]:
         lines += ["", "> Run on the canned LLM stub: this tests the plumbing, not a model."]
-    versions = ", ".join(f"{name} {v['version']} ({(v['commit'] or 'no commit')[:9]})"
-                         for name, v in head["versions"].items())
     lines += ["", f"{report['done']} of {head['planned']} planned incidents ran, "
                   f"{report['incomplete']} of them incomplete. Stopped by: {head['stopped_by']}.",
-              "", f"Seed {head['seed']}, model {head['model']}. {versions}."]
+              "", f"Seed {head['seed']}, model {head['model']}. {_versions(head['versions'])}."]
+    lines += [f"Resumed on other versions: {_versions(v)}." for v in head["resumed_on"]]
     return "\n".join(lines)
+
+
+def _versions(versions: dict) -> str:
+    return ", ".join(f"{name} {v['version']} ({(v['commit'] or 'no commit')[:9]})"
+                     for name, v in versions.items())
 
 
 def _render_look_first(rows: list[dict]) -> str:

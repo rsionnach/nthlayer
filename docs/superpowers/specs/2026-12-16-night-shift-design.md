@@ -413,3 +413,16 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 - **A cascade opens two cases, and the operator decides both.** Respond opens an incident per breached service, and the cause and accepted actions are the dependency's, which both proposals are about. Only the scored service's incident is graded.
 - **The operator judges the action's name and the named change, not the action's target**, which is the model's free text.
 - **Breach values are percentages.** The generator posted `target: 0.999` and a ratio; observe and measure report 0 to 100, so it now posts 99.9 and a value from 90 to 98.5. The manifest's objective stays a ratio, as v2 writes it.
+
+## Changed in the build (2026-12-29, opensrm-xjgb.2)
+
+- **What correlate and respond remember is kept in the run's `state.json`**, not in core's component state as the workers runner does. One replaced file then holds an incident's result and the modules' memory of it together, so no kill can fall between the two. "One incident" step 6 gains three phases, `started`, `posted` and `driven`; `sim/run_loop.py` says what a resume does from each.
+- **An incident killed while its signals were posted is reported as failed.** Some of its signals may be missing, and posting it again would send the others twice. Killed at any later point, it is finished.
+- **`--leave-open N` keeps the latest N incidents the operator could decide**, deciding one only when N newer ones exist. "The last five" cannot be known ahead when `--hours` or `--max-usd` ends the night, and a proposal the operator leaves anyway holds no place.
+- **`--hours` counts running time**, so a night stopped and resumed the next day still gets its hours.
+- **The cap counts a failed model call as the dearest one seen**, since it reports no usage and may have been charged. The report's cost leaves those calls out and says how many there were.
+- **A night also stops after three incidents in a row in which the model answered no call**: a wrong key or a retired model would otherwise fail every incident to the end.
+- **The default model is `claude-sonnet-5-5`.** The one the eval and the components default to, `claude-sonnet-4-20250514`, was retired on 2026-06-15 (opensrm-s6f4m moves those). Not tried with a paid call.
+- **`--resume` takes no other option**, and refuses to go on with a paid model where the run began on the stub, or the other way round. A run is one process at a time; a core left running by a killed one is stopped first, and recognised by the manifests directory its `GET /ready` names.
+- **`run` waits for core's `/ready`**, not `/health`, and for every manifest to be loaded, since core skips one it cannot read with only a warning.
+- **The end-to-end test runs nine incidents, not five**: five of a real mix hold no contested one, so nothing would be approved. The canned stub names no change, so the rows of the decision table that need one are covered by opensrm-xjgb.1's tests.
