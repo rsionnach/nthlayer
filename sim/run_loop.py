@@ -102,10 +102,6 @@ def create_run(run_dir: Path, settings: Settings, versions: dict) -> None:
         "last_posted": {}, "modules": {}})
 
 
-def service_count(settings: Settings) -> int:
-    return len(_services(settings))
-
-
 def _services(settings: Settings) -> list[dict]:
     return [s for c in build_fleet(settings.seed, settings.clusters) for s in c.services]
 

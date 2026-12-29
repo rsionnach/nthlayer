@@ -52,9 +52,10 @@ class Core:
     def alive(self) -> bool:
         return self.process.poll() is None
 
-    def wait_ready(self, services: int) -> None:
-        """Until core serves this run's ``services`` manifests. It skips one it
-        cannot load with only a warning, which would hide that service."""
+    def wait_ready(self) -> None:
+        """Until core serves all of this run's manifests. It skips one it cannot
+        load with only a warning, which would hide that service."""
+        services = len(list((self.run_dir / "manifests").iterdir()))
         deadline = time.monotonic() + START_SECONDS
         while time.monotonic() < deadline:
             if not self.alive():

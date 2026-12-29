@@ -74,7 +74,7 @@ async def session(run_dir: Path, *, mix=MIX, client=CoreAPIClient):
     """A core on the run, and the night on it, as ``night_shift.py`` makes them."""
     core = launch(run_dir)
     try:
-        core.wait_ready(run_loop.service_count(run_loop.read_settings(run_loop.read_state(run_dir))))
+        core.wait_ready()
         async with client(base_url=core.url) as api:
             night = run_loop.Night(run_dir, api, core.alive, say=lambda line: None)
             night.mix = list(mix)
@@ -433,6 +433,17 @@ async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_pat
             await night.run()
 
 
+async def test_bench_serves_a_run_whose_fleet_has_since_grown(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    real = run_loop.build_fleet
+    monkeypatch.setattr(run_loop, "build_fleet", lambda seed, clusters: real(seed, clusters + 1))
+    with night_shift.core_for(run_dir) as core:  # all that bench needs of the run
+        assert core.alive()
+    async with session(run_dir) as night:
+        with pytest.raises(run_loop.RunChanged):
+            await night.run()
+
+
 async def test_a_resume_refuses_a_fleet_the_code_no_longer_generates(tmp_path, monkeypatch):
     """Core would hold no manifest for a service whose name changed."""
     run_dir = make_run(tmp_path / "run")
@@ -707,10 +718,9 @@ def test_a_call_cut_short_by_a_kill_does_not_spoil_the_next(tmp_path):
 def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # not for a core on loopback
     ours, other = make_run(tmp_path / "ours"), make_run(tmp_path / "other")
-    services = run_loop.service_count(run_loop.read_settings(run_loop.read_state(ours)))
     core = launch(ours)
     try:
-        core.wait_ready(services)
+        core.wait_ready()
         assert stop_left_over(other, core.pid, core.port) is False
         gone = subprocess.Popen([sys.executable, "-c", ""])
         gone.wait()
@@ -718,7 +728,7 @@ def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
             stop_left_over(ours, gone.pid, core.port)
         monkeypatch.setattr(core_process, "START_SECONDS", 0.5)
         with pytest.raises(CoreError):  # another run's core has our port
-            Core(other, core.process, core.port).wait_ready(services)
+            Core(other, core.process, core.port).wait_ready()
         assert core.alive()
         assert stop_left_over(ours, core.pid, core.port) is True
         with pytest.raises(httpx.ConnectError):
@@ -759,8 +769,9 @@ def test_a_left_over_core_that_does_not_stop_is_an_error(tmp_path, monkeypatch):
 def test_a_core_slow_to_answer_while_it_starts_is_waited_for(tmp_path, monkeypatch):
     run_dir = make_run(tmp_path / "run")
     monkeypatch.setattr(core_process, "ANSWER_SECONDS", 0.2)
+    manifests = run_dir / "manifests"
     body = json.dumps({"checks": {"catalogue": {
-        "directory": str(run_dir / "manifests"), "manifests": 2}}}).encode()
+        "directory": str(manifests), "manifests": len(list(manifests.iterdir()))}}}).encode()
     with (socket.create_server(("127.0.0.1", 0)) as server,
           subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as process):
         def serve():
@@ -769,7 +780,7 @@ def test_a_core_slow_to_answer_while_it_starts_is_waited_for(tmp_path, monkeypat
                 second.sendall(b"HTTP/1.0 200 OK\r\n\r\n" + body)
 
         threading.Thread(target=serve, daemon=True).start()
-        Core(run_dir, process, server.getsockname()[1]).wait_ready(2)
+        Core(run_dir, process, server.getsockname()[1]).wait_ready()
 
 
 def test_a_core_that_ignores_the_signal_is_killed(tmp_path, monkeypatch):
@@ -1020,16 +1031,19 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
     assert approvals == by_verb["approve"] == report["decisions"]["approved"]
 
 
-@pytest.mark.parametrize("told", [signal.SIGTERM, signal.SIGHUP], ids=lambda s: s.name)
+@pytest.mark.parametrize("told", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT], ids=lambda s: s.name)
 def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told):
+    """With nobody left to read what it prints: a closed terminal, or a
+    ``| tee`` that died of the same Ctrl-C."""
     out = tmp_path / "new" / "out"
     night = subprocess.Popen(command("run", "--incidents", 9, "--out", out),
-                             stdout=subprocess.DEVNULL)
+                             stdout=subprocess.PIPE)
     try:
         _until(lambda: _state(out).get("done", 0) >= 1)
         core = _state(out)["core"]
         port = core["port"]
         assert os.getsid(core["pid"]) != os.getsid(night.pid)  # a Ctrl-C is not core's too
+        night.stdout.close()
         night.send_signal(told)
         assert night.wait(60) == 130
     finally:

@@ -206,7 +206,7 @@ def only_one(run_dir: Path) -> Iterator[None]:
 def core_for(run_dir: Path) -> Iterator[Any]:
     """This run's core, ready, with one a killed session left stopped first."""
     from sim.core_process import launch, stop_left_over
-    from sim.run_loop import read_settings, read_state, service_count, write_state
+    from sim.run_loop import read_state, write_state
 
     state = read_state(run_dir)
     if state["core"] and stop_left_over(run_dir, **state["core"]):
@@ -214,7 +214,7 @@ def core_for(run_dir: Path) -> Iterator[Any]:
     core = launch(run_dir)
     try:
         write_state(run_dir, {**state, "core": {"pid": core.pid, "port": core.port}})
-        core.wait_ready(service_count(read_settings(state)))
+        core.wait_ready()
         yield core
     finally:
         core.stop()
@@ -298,6 +298,16 @@ def _stop_as_ctrl_c_does() -> None:
         signal.signal(one, stop)
 
 
+def _say(line: str) -> None:
+    """Print ``line``, and carry on when nobody can read it: ``tee`` dies of the
+    Ctrl-C that stops a night, and the report is still to be written."""
+    try:
+        print(line, flush=True)
+    except OSError:
+        # What is still in the buffer would fail again, at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def _drive_night(run_dir: Path, core: Any) -> int:
     from nthlayer_common.api_client import CoreAPIClient
 
@@ -308,13 +318,13 @@ def _drive_night(run_dir: Path, core: Any) -> int:
         try:
             return await night.run()
         except asyncio.CancelledError:
-            print("Stopping, once the model call in flight has ended", flush=True)
+            _say("Stopping, once the model call in flight has ended")
             raise
         finally:
             await client.close()
 
     client = CoreAPIClient(base_url=core.url)
-    night = Night(run_dir, client, core.alive, say=lambda line: print(line, flush=True))
+    night = Night(run_dir, client, core.alive, say=_say)
     if not night.settings.stub:
         from nthlayer_common import llm_structured
 
@@ -327,10 +337,10 @@ def _drive_night(run_dir: Path, core: Any) -> int:
     except (CoreError, RunChanged) as exc:
         stopped_by, code = f"a fault: {exc}", 1
     report = night.write_report(stopped_by)
-    print(f"Stopped by: {stopped_by}. {report['done']} of {night.settings.incidents} incidents done.")
-    print(f"Report: {run_dir / 'report.md'}")
+    _say(f"Stopped by: {stopped_by}. {report['done']} of {night.settings.incidents} incidents done.")
+    _say(f"Report: {run_dir / 'report.md'}")
     if code:
-        print(f"Go on with: --resume {run_dir.name}")
+        _say(f"Go on with: --resume {run_dir.name}")
     if report["failures"]["foreign_changes"]:
         print("The isolation check FAILED: see the report's Failures", file=sys.stderr)
         code = code or 1
