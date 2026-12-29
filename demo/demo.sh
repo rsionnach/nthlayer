@@ -762,7 +762,8 @@ cmd_demo() {
     # only from a named operator. Blank is no name to the Bench either.
     # [opensrm-b0pd0]
     local operator="${NTHLAYER_OPERATOR:-}"
-    [[ -n "${operator//[[:space:]]/}" ]] || operator="$(id -un)"
+    [[ -n "${operator//[[:space:]]/}" ]] || operator="$(id -un 2>/dev/null)" \
+        || operator="uid-$(id -u)"  # a user with no name, as in some containers
 
     local -a bench_cmd=($RUN_BENCH nthlayer-bench --core-url "$CORE_URL" --operator "$operator")
     if [[ -t 0 && -t 1 ]]; then

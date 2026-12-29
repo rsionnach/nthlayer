@@ -383,6 +383,21 @@ check_argv "$OPERATOR_ENV blank" "$login"
 # A container or a cron job often has no USER; the login name needs none.
 run_tty 0 -u USER
 check_argv "USER unset" "$login"
+# A uid with no passwd entry (a container run with -u): id -un prints the uid
+# and exits 1.
+mkdir -p "$WORK/nameless"
+cat > "$WORK/nameless/id" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == -u ]]; then echo 54321; exit 0; fi
+echo "id: cannot find name for user ID 54321" >&2
+echo 54321
+exit 1
+SH
+chmod +x "$WORK/nameless/id"
+ln -s "$WORK/nameless/id" "$WORK/bin/id"
+run_tty 0
+rm "$WORK/bin/id"
+check_argv "a user with no name" "uid-54321"
 
 echo "Test 7: open_url prefers xdg-open to open"
 harness openurl 'open_url http://example.invalid/x'
