@@ -53,7 +53,13 @@ from sim.meter import Meter
 from sim.recipes import Incident, make_incident, night_mix
 from sim.report import build_report, incident_record, render_markdown
 from sim.schedule import Scheduler
-from sim.simulated_operator import DecisionNotRecorded, Verb, apply_decision, decide_all
+from sim.simulated_operator import (
+    DecidedByAnother,
+    DecisionNotRecorded,
+    Verb,
+    apply_decision,
+    decide_all,
+)
 
 ALL_RAN = "every planned incident ran"
 BY_HOURS = "--hours"
@@ -151,6 +157,12 @@ class Night:
 
     async def run(self) -> str:
         """Run until a cap or the last incident. Returns which it was."""
+        try:
+            return await self._run()
+        finally:
+            self._save()  # the time since the last incident, for --hours
+
+    async def _run(self) -> str:
         for name, module in (("correlate", self.correlate), ("respond", self.respond)):
             await module.restore_state(self.state["modules"].get(name))
         if self.state["current"]:
@@ -267,8 +279,7 @@ class Night:
             await self._decide(held.pop(0))
         usage = self.meter.usage(n)
         self._unanswered = self._unanswered + 1 if usage.uncounted_calls and not usage.calls else 0
-        self._save(current=None, held=held, done=n + 1,
-                   elapsed_seconds=self._elapsed_before + time.time() - self._began)
+        self._save(current=None, held=held, done=n + 1)
         self.say(f"#{n} {incident.cluster} {incident.shape} {incident.clarity}: "
                  f"{result.stage_error or 'ran'}, {result.wall_seconds:.0f} s, "
                  f"{usage.input_tokens + usage.output_tokens:,} tokens")
@@ -279,18 +290,22 @@ class Night:
         self._check_unchanged(incident)
         result = RunResult(**saved["result"])
         not_recorded = {}
+        held = set()
         for decision in decide_all(incident, result):
             try:
                 await apply_decision(self.client, decision)
+            except DecidedByAnother:  # in the Bench, while it was held: it stays theirs
+                held.add(decision.incident_id)
             except DecisionNotRecorded as exc:
                 self._need_core()
                 not_recorded[decision.incident_id] = exc.why
-        self._write_done(incident, result, not_recorded=not_recorded)
+        self._write_done(incident, result, held=frozenset(held), not_recorded=not_recorded)
 
     # -- the run's files ----------------------------------------------------------
 
     def _save(self, **changes: Any) -> None:
-        self.state = {**self.state, **changes}
+        self.state = {**self.state, **changes,
+                      "elapsed_seconds": self._elapsed_before + time.time() - self._began}
         # The core's pid and port are the CLI's to write, before the night begins.
         write_state(self.run_dir, self.state)
 
@@ -330,12 +345,14 @@ class Night:
             record = self._read_incident(n)["record"]
             # Counted again: a call the pipeline gave up waiting for can end later.
             records.append({**record, "usage": asdict(self.meter.usage(n))})
+        current = self.state["current"]
         first, *later = self.state["versions"]
         report = build_report({
             "run_id": self.run_dir.name, "seed": self.settings.seed, "model": self.settings.model,
             "llm_stub": self.settings.stub, "versions": first, "resumed_on": later,
             "planned": self.settings.incidents, "stopped_by": stopped_by,
-            "price": self.settings.price}, records)
+            "price": self.settings.price}, records,
+            in_flight=self.meter.usage(current["n"]) if current else None)
         _write_json(self.run_dir / "report.json", report)
         (self.run_dir / "report.md").write_text(render_markdown(report))
         return report

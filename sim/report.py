@@ -33,7 +33,7 @@ UNSURE = ("contested", "absent")  # the clarities where declining is right
 HELD = "held"  # --leave-open: decidable, and kept for a person
 
 _LEFT_REASONS = {
-    HELD: "kept open on purpose, for a person to decide",
+    HELD: "kept on purpose, for a person to decide",
     Situation.INCOMPLETE.value: "the pipeline failed on it (see Failures), so nothing judged it",
     Situation.UNMATCHED_ACTION.value: "the action is in neither list of the answer key",
     Situation.CAUSE_NOT_NAMED.value: "an accepted action, with no cause named on a clear incident",
@@ -47,7 +47,7 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     calls: int = 0
-    uncounted_calls: int = 0  # failed calls, which report no usage
+    uncounted_calls: int = 0  # requests with no answer, so no usage
 
 
 def incident_record(incident: Incident, result, decisions: list[Decision],
@@ -106,8 +106,9 @@ def _isolation(incident: Incident, result) -> list[str] | None:
     return sorted({change for s in answered for change in foreign_changes(s, result)})
 
 
-def build_report(header: dict, records: list[dict]) -> dict:
+def build_report(header: dict, records: list[dict], in_flight: Usage | None = None) -> dict:
     """``report.json``: the header, every record, and the numbers from them.
+    ``in_flight`` is what the incident a stop cut short has cost so far.
 
     ``header`` holds ``run_id``, ``seed``, ``model``, ``llm_stub``,
     ``versions``, ``resumed_on``, ``planned``, ``stopped_by`` and ``price`` (US dollars per
@@ -149,7 +150,7 @@ def build_report(header: dict, records: list[dict]) -> dict:
             "foreign_changes": [{"n": r["n"], "changes": r["foreign_changes"]}
                                 for r in records if r["foreign_changes"]],
         },
-        "cost": _cost(records, header.get("price")),
+        "cost": _cost(records, header.get("price"), in_flight or Usage()),
         "incidents": records,
     }
 
@@ -207,13 +208,14 @@ def _plumbing(records: list[dict]) -> dict:
             "action_accepted": sum(r["score"]["action"] for r in clear)}
 
 
-def _cost(records: list[dict], price: dict | None) -> dict:
-    total = {k: sum(r["usage"][k] for r in records) for k in asdict(Usage())}
+def _cost(records: list[dict], price: dict | None, in_flight: Usage) -> dict:
+    total = {k: more + sum(r["usage"][k] for r in records) for k, more in asdict(in_flight).items()}
     usd = None
     if price is not None:
         usd = (total["input_tokens"] * price["input"]
                + total["output_tokens"] * price["output"]) / 1_000_000
-    return {**total, "wall_seconds": sum(r["wall_seconds"] for r in records), "usd": usd}
+    return {**total, "wall_seconds": sum(r["wall_seconds"] for r in records), "usd": usd,
+            "in_flight": asdict(in_flight)}
 
 
 # -- Markdown -------------------------------------------------------------------
@@ -329,12 +331,16 @@ def _render_failures(group: dict) -> str:
 
 def _render_cost(cost: dict, done: int) -> str:
     each = max(done, 1)
+    unfinished = cost["in_flight"]
     usd = "" if cost["usd"] is None else f", about ${cost['usd']:.2f}"
     lines = [f"{cost['input_tokens']:,} input and {cost['output_tokens']:,} output tokens in "
              f"{cost['calls']:,} calls{usd}; {cost['wall_seconds']:,.0f} s of pipeline time.", "",
-             f"Per incident: {cost['input_tokens'] / each:,.0f} input and "
-             f"{cost['output_tokens'] / each:,.0f} output tokens, "
+             f"Per incident: {(cost['input_tokens'] - unfinished['input_tokens']) / each:,.0f} input "
+             f"and {(cost['output_tokens'] - unfinished['output_tokens']) / each:,.0f} output tokens, "
              f"{cost['wall_seconds'] / each:,.1f} s."]
+    if unfinished["calls"]:
+        lines += ["", f"{unfinished['calls']:,} of the calls were for the incident the stop cut "
+                      "short, which is not in the numbers per incident."]
     if cost["uncounted_calls"]:
         lines += ["", f"Failed calls that reported no usage, so not in these numbers: "
                       f"{cost['uncounted_calls']}."]

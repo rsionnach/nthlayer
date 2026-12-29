@@ -22,6 +22,7 @@ import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -32,6 +33,11 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import instructor  # noqa: E402
 from anthropic import Anthropic  # noqa: E402
+from nthlayer_bench.sre.remediation_reject import (  # noqa: E402
+    build_reject_override,
+    load_reject_target,
+    reject_and_close,
+)
 from nthlayer_bench.sre.track_record import Decision as Recorded  # noqa: E402
 from nthlayer_bench.sre.track_record import fetch_track_record  # noqa: E402
 from nthlayer_common import llm_structured  # noqa: E402
@@ -143,6 +149,27 @@ async def test_leave_open_keeps_the_latest_decidable_ones(tmp_path):
     assert [(d["verb"], d["held"]) for d in decisions] == [
         ("reject", False), ("leave", True), ("leave", False)]
     assert waiting == {decisions[1]["case_id"], decisions[2]["case_id"]}
+
+
+async def test_what_a_person_decided_while_the_run_was_stopped_stands(tmp_path):
+    """In the Bench, on the one held back, which a resume then goes on to."""
+    decidable = ("own-deploy", "contested")
+    mix = [decidable, decidable]
+    run_dir = make_run(tmp_path / "run", mix, leave_open=1)
+    async with session(run_dir, mix=mix) as night:
+        await night._run_incident(night._incident(0, night.scheduler.next_cluster()))
+        case_id = night.write_report("x")["incidents"][0]["decisions"][0]["case_id"]
+        target = await load_reject_target(night.client, case_id)
+        await reject_and_close(night.client, target, build_reject_override(
+            target, "", now=datetime.now(UTC), reviewer="person"))
+    async with session(run_dir, mix=mix) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        report = night.write_report("x")
+        track = await fetch_track_record(night.client)
+    assert Counter((p.decision, p.reviewer) for p in track.proposals) == {
+        (Recorded.REJECTED, "person"): 1, (Recorded.WAITING, None): 1}
+    assert [(d["verb"], d["held"], d["not_recorded"]) for r in report["incidents"]
+            for d in r["decisions"]] == [("leave", True, None)] * 2
 
 
 async def test_every_incident_a_cascade_opens_is_decided(tmp_path):
@@ -286,7 +313,7 @@ async def test_a_night_killed_before_any_write_is_finished_by_a_resume(tmp_path,
             break
         step += at_once
     assert set(phases) == {(0, "driven"), *(
-        (n, phase) for n in (1, 2) for phase in (None, "started", "posted", "driven"))}
+        (n, phase) for n in (1, 2) for phase in (None, "started", "posted", "driven")), (3, None)}
 
 
 @pytest.mark.parametrize(("phase", "method", "failures"), [
@@ -429,6 +456,7 @@ def model(monkeypatch):
     100 out per answer, or whatever ``model.answer`` is set to return."""
     class Model:
         requests = 0
+        stop_reason = "tool_use"
 
         @staticmethod
         def answer(name):
@@ -438,19 +466,21 @@ def model(monkeypatch):
             self.requests += 1
             name = json.loads(request.content)["tools"][0]["name"]
             body = self.answer(name)
+            if isinstance(body, Exception):
+                raise body
             if isinstance(body, int):
                 return httpx.Response(body, json={"type": "error", "error": {
                     "type": "not_found_error", "message": "no such model"}})
             return httpx.Response(200, json={
                 "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
                 "content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": body}],
-                "stop_reason": "tool_use", "stop_sequence": None,
+                "stop_reason": self.stop_reason, "stop_sequence": None,
                 "usage": {"input_tokens": 1000, "output_tokens": 100}})
 
     fake = Model()
     monkeypatch.delenv("NTHLAYER_LLM_STUB")
     monkeypatch.setattr(llm_structured, "_anthropic_client", instructor.from_anthropic(Anthropic(
-        api_key="not-a-key", max_retries=0,
+        api_key="not-a-key",
         http_client=httpx.Client(transport=httpx.MockTransport(fake.handle)))))
     return fake
 
@@ -466,7 +496,7 @@ async def _capped(tmp_path, **settings):
         reason = await night.run()
         # A call the pipeline gave up on can still end, and is counted then.
         before = night.write_report(reason)["cost"]["uncounted_calls"]
-        night.meter._failed(TimeoutError())
+        night.meter._sent(None)
         assert night.write_report(reason)["cost"]["uncounted_calls"] == before + 1
         return reason, night.write_report(reason)
 
@@ -502,6 +532,33 @@ async def test_a_night_no_model_answers_stops_early(tmp_path, model):
     assert report["cost"]["uncounted_calls"] == model.requests + 1 > 1  # and _capped's own
 
 
+def test_the_command_fails_a_night_no_model_answers(tmp_path, model):
+    model.answer = lambda name: 404
+    run_dir = make_run(tmp_path / "run", stub=False, incidents=9)
+    with night_shift.core_for(run_dir) as core:
+        assert night_shift._drive_night(run_dir, core) == 1
+    assert run_loop.read_state(run_dir)["done"] == 3
+
+
+async def test_the_report_counts_the_calls_of_an_incident_cut_short(tmp_path, model, monkeypatch):
+    run_dir = make_run(tmp_path / "run", FIVE, stub=False)
+    real = run_loop.drive
+
+    async def drive(*args, **kwargs):
+        await real(*args, **kwargs)
+        if night.state["done"] == 1:
+            raise asyncio.CancelledError  # as a Ctrl-C reaches it
+
+    monkeypatch.setattr(run_loop, "drive", drive)
+    async with session(run_dir, mix=FIVE) as night:
+        night.meter.install(llm_structured._get_anthropic_client())
+        with pytest.raises(asyncio.CancelledError):
+            await night.run()
+        report = night.write_report("x")
+    assert (report["done"], report["cost"]["calls"]) == (1, model.requests)
+    assert report["cost"]["in_flight"]["calls"] == PER_INCIDENT
+
+
 async def test_one_answered_call_starts_that_count_again(tmp_path, model):
     begun = []
 
@@ -522,6 +579,21 @@ async def test_hours_end_a_night_that_would_wait_for_a_cluster(tmp_path):
     async with session(run_dir) as night:
         assert (await night.run(), night.state["done"]) == (run_loop.BY_HOURS, 1)
     assert time.monotonic() - began < 60
+
+
+async def test_time_spent_waiting_counts_when_a_night_is_stopped(tmp_path):
+    run_dir = make_run(tmp_path / "run", clusters=1)
+    elapsed = lambda: run_loop.read_state(run_dir)["elapsed_seconds"]  # noqa: E731
+    async with session(run_dir) as night:
+        running = asyncio.create_task(night.run())
+        while night.state["done"] < 1:
+            await asyncio.sleep(0.05)
+        before = elapsed()
+        await asyncio.sleep(1.5)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    assert 1.4 <= elapsed() - before < 30
 
 
 async def test_hours_count_running_time_over_every_session(tmp_path):
@@ -557,26 +629,63 @@ def test_the_meter_counts_each_request_of_a_retried_call(tmp_path, model, call):
     assert meter.usage(6) == Usage()
 
 
-def test_a_failed_call_counts_as_the_dearest_one_seen(tmp_path):
+def test_the_meter_counts_what_the_sdk_sends_again(tmp_path, model):
+    """The SDK retries a request itself, and tells Instructor of none of it."""
+    answers = iter([httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow"), {"number": 4}])
+    model.answer = lambda name: next(answers)
+    meter = Meter(tmp_path / "calls.jsonl", PRICE)
+    meter.install(llm_structured._get_anthropic_client())
+    llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+    assert model.requests == 3
+    assert meter.usage(-1) == Usage(1000, 100, calls=1, uncounted_calls=2)
+    assert meter.tokens() == 3300
+
+
+def test_an_answer_cut_off_is_counted_once(tmp_path, model):
+    model.stop_reason = "max_tokens"
+    model.answer = lambda name: {"number": 4}
+    meter = Meter(tmp_path / "calls.jsonl", PRICE)
+    meter.install(llm_structured._get_anthropic_client())
+    with pytest.raises(Exception):  # noqa: B017 - Instructor's, whichever it is
+        llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+    n = model.requests
+    assert meter.usage(-1) == Usage(1000 * n, 100 * n, calls=n) != Usage()
+
+
+def test_an_answer_that_comes_late_counts_for_the_incident_that_asked(tmp_path, model):
+    meter = Meter(tmp_path / "calls.jsonl", PRICE)
+
+    def answer(name):
+        meter.incident = 8  # the night went on
+        return {"number": 4}
+
+    model.answer = answer
+    meter.install(llm_structured._get_anthropic_client())
+    meter.incident = 7
+    llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+    assert (meter.usage(7).calls, meter.usage(8)) == (1, Usage())
+
+
+def test_a_request_with_no_answer_counts_as_the_dearest_one_seen(tmp_path):
     path = tmp_path / "calls.jsonl"
-    path.write_text('{"n": 0, "input": 1000000, "output": 0}\n'
-                    '{"n": 0, "input": 0, "output": 1000000}\n'
-                    '{"n": 1, "failed": "APITimeoutError"}\n')
+    path.write_text('{"n": 0, "sent": true}\n{"n": 0, "input": 1000000, "output": 0}\n'
+                    '{"n": 0, "sent": true}\n{"n": 0, "input": 0, "output": 1000000}\n'
+                    '{"n": 1, "sent": true}\n')
     meter = Meter(path, PRICE)
     assert meter.usd() == pytest.approx(2 + 10 + 10)
     assert meter.tokens() == 3_000_000
     assert meter.usage(1) == Usage(uncounted_calls=1)
     assert Meter(path, None).usd() is None
-    path.write_text('{"n": 1, "failed": "APITimeoutError"}\n')
+    path.write_text('{"n": 1, "sent": true}\n')
     assert (Meter(path, PRICE).usd(), Meter(path, PRICE).tokens()) == (0, 0)
 
 
 def test_a_call_cut_short_by_a_kill_does_not_spoil_the_next(tmp_path):
     path = tmp_path / "calls.jsonl"
-    path.write_text('{"n": 0, "input": 10, "output": 1}\n{"n": 0, "inp')
+    path.write_text('{"n": 0, "sent": true}\n{"n": 0, "input": 10, "output": 1}\n{"n": 0, "se')
     meter = Meter(path, PRICE)
-    meter._failed(TimeoutError())
-    meter._failed(TimeoutError())
+    meter._sent(None)
+    meter._sent(None)
     again = Meter(path, PRICE)
     assert again.usage(0) == Usage(input_tokens=10, output_tokens=1, calls=1)
     assert again.usage(-1) == Usage(uncounted_calls=2)
@@ -714,8 +823,11 @@ def test_a_night_takes_no_channel_and_one_model(tmp_path, monkeypatch):
     assert {n.split("_")[0] for n in night_shift.NOT_FOR_A_NIGHT} == {"SLACK", "NTFY", "NTHLAYER"}
     for name in night_shift.NOT_FOR_A_NIGHT:
         monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("no_proxy", "example.test")
+    monkeypatch.setenv("NO_PROXY", "not-read-beside-the-other.test")
     with pytest.raises(RuntimeError):
         night_shift.main(["run", "--out", str(tmp_path)])
+    assert os.environ["no_proxy"] == os.environ["NO_PROXY"] == "example.test,127.0.0.1"
     assert not os.environ.keys() & set(night_shift.NOT_FOR_A_NIGHT)
 
 
@@ -806,7 +918,8 @@ def command(*argv) -> list[str]:
 
 
 # A night takes neither: its core is open, and this token could not be sent.
-HOSTILE = {"NTHLAYER_CORE_TOKENS_FILE": "/nowhere", "NTHLAYER_CORE_TOKEN": "not a token"}
+HOSTILE = {"NTHLAYER_CORE_TOKENS_FILE": "/nowhere", "NTHLAYER_CORE_TOKEN": "not a token",
+           "HTTP_PROXY": "http://127.0.0.1:9"}
 
 
 def _until(condition, seconds=60):

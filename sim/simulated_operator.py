@@ -34,6 +34,7 @@ from nthlayer_bench.sre.remediation_approve import (
 )
 from nthlayer_bench.sre.remediation_proposal import (
     Ineligible,
+    approved_ids,
     is_pending,
     load_case_chain,
     respond_proposal,
@@ -45,6 +46,8 @@ from nthlayer_bench.sre.remediation_reject import (
     reject_and_close,
     reject_target,
 )
+from nthlayer_bench.sre.thresholds import safe_dict
+from nthlayer_bench.sre.verdict_fields import custom_of
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from eval.grade import RunScore, grade_run, named_change, normalize_action
@@ -126,6 +129,13 @@ class DecisionNotRecorded(RuntimeError):
     def __init__(self, decision: Decision, why: str) -> None:
         self.why = f"{decision.verb.value}: {why.strip()}"
         super().__init__(f"{decision.case_id}: {self.why}")
+
+
+class DecidedByAnother(DecisionNotRecorded):
+    """A person approved or rejected the proposal first. Theirs stands."""
+
+    def __init__(self, decision: Decision) -> None:
+        super().__init__(decision, "someone else decided it first")
 
 
 def decide_all(incident: Incident, result) -> list[Decision]:
@@ -254,7 +264,8 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
                          now: Callable[[], datetime] = _utc_now) -> None:
     """Record ``decision`` in core, or nothing for a ``LEAVE``.
 
-    Raises :class:`DecisionNotRecorded` when core did not take all of it. Each
+    Raises :class:`DecisionNotRecorded` when core did not take all of it, and
+    :class:`DecidedByAnother`, writing nothing, when a person decided it. Each
     step is looked up before it is written, so a decision cut off halfway is
     finished by applying it again, provided respond has not run in between.
     """
@@ -262,7 +273,10 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     if write is None:
         return
     try:
-        await write(client, decision, now())
+        case, chain = await load_case_chain(client, decision.case_id)
+        if _another_decided(chain):
+            raise DecidedByAnother(decision)
+        await write(client, decision, case, chain, now())
     except CaseNotFoundError as exc:  # its text is only the case ID
         raise DecisionNotRecorded(decision, "core holds no such case") from exc
     except (BriefError, httpx.HTTPError) as exc:
@@ -271,10 +285,18 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
         raise DecisionNotRecorded(decision, f"{type(exc).__name__}: {exc}") from exc
 
 
-async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
+def _another_decided(chain: list[dict]) -> bool:
+    """Whether the chain holds an approval or an override the operator did not
+    write. Read as the Bench's track record reads who decided."""
+    approvers = [custom_of(row).get("reviewer") for row in chain if approved_ids(row)]
+    overrides = [safe_dict(safe_dict(row.get("outcome")).get("override")) for row in chain]
+    return any(who != REVIEWER for who in (*approvers, *(o.get("by") for o in overrides if o)))
+
+
+async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],
+                   now: datetime) -> None:
     """The approval, a ``confirmed`` outcome, then the case resolved. Respond
     does neither of the last two while its approved-actions switch is off."""
-    case, chain = await load_case_chain(client, decision.case_id)
     if _resolved_by(case, "approval-"):
         return
     proposal = respond_proposal(case, chain)
@@ -307,8 +329,8 @@ async def _approve(client: CoreAPIClient, decision: Decision, now: datetime) -> 
         raise DecisionNotRecorded(decision, f"case not resolved: {_answer(resolved)}")
 
 
-async def _reject(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
-    case, chain = await load_case_chain(client, decision.case_id)
+async def _reject(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],
+                  now: datetime) -> None:
     if _resolved_by(case, "override-"):
         return
     target = reject_target(decision.case_id, case, chain)
@@ -322,8 +344,7 @@ async def _reject(client: CoreAPIClient, decision: Decision, now: datetime) -> N
 
 def _resolved_by(case: dict[str, Any], prefix: str) -> bool:
     """Whether an earlier try already resolved the case with the record this
-    decision ends on. Nothing but the operator writes to a night's core while
-    it runs."""
+    decision ends on: ``_another_decided`` has ruled out a person's."""
     return case.get("state") == "resolved" and str(case.get("resolution_id")).startswith(prefix)
 
 

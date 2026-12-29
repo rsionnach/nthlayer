@@ -10,8 +10,8 @@ first incidents' clusters, with no model call and no core. ``run`` runs a
 night (``sim.run_loop``) and writes its report; ``bench`` serves a finished
 night's store for the Bench. sim/README.md says how to use them.
 
-Exit codes: 0 done, 1 the night broke off or failed its isolation check, 2
-refused before it began, 130 interrupted.
+Exit codes: 0 done, 1 the night broke off (a fault, or no model call answered)
+or failed its isolation check, 2 refused before it began, 130 interrupted.
 
 Spec: docs/superpowers/specs/2026-12-16-night-shift-design.md, "CLI" and
 "Safety rails".
@@ -33,6 +33,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.request import getproxies_environment
 
 import yaml
 
@@ -251,9 +252,12 @@ def _night(run_dir: Path, new: dict | None) -> int:
     from nthlayer_common.llm import DEFAULT_MODEL as SUMMARY_MODEL
 
     from eval.run_eval import versions
-    from sim.core_process import CoreError
+    from sim.core_process import HOST, CoreError
     from sim.run_loop import Settings, create_run, read_settings, read_state, write_state
 
+    # Common's client would send a proxy what is for this run's own core.
+    direct = ",".join(filter(None, [getproxies_environment().get("no"), HOST]))
+    os.environ.update(NO_PROXY=direct, no_proxy=direct)
     if model != SUMMARY_MODEL:
         raise RuntimeError(f"correlate would summarise with {SUMMARY_MODEL}, not {model}")
     running = versions()
@@ -282,7 +286,7 @@ def _drive_night(run_dir: Path, core: Any) -> int:
     from nthlayer_common.api_client import CoreAPIClient
 
     from sim.core_process import CoreError
-    from sim.run_loop import Night, RunChanged
+    from sim.run_loop import NO_MODEL, Night, RunChanged
 
     async def go() -> str:
         try:
@@ -297,7 +301,8 @@ def _drive_night(run_dir: Path, core: Any) -> int:
 
         night.meter.install(llm_structured._get_anthropic_client())
     try:
-        stopped_by, code = asyncio.run(go()), 0
+        stopped_by = asyncio.run(go())
+        code = 1 if stopped_by == NO_MODEL else 0
     except KeyboardInterrupt:
         stopped_by, code = "an interrupt", 130
     except (CoreError, RunChanged) as exc:

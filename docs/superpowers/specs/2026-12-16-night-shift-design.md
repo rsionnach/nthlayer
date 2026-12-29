@@ -418,10 +418,12 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 
 - **What correlate and respond remember is kept in the run's `state.json`**, not in core's component state as the workers runner does. One replaced file then holds an incident's result and the modules' memory of it together, so no kill can fall between the two. "One incident" step 6 gains three phases, `started`, `posted` and `driven`; `sim/run_loop.py` says what a resume does from each.
 - **An incident killed while its signals were posted is reported as failed.** Some of its signals may be missing, and posting it again would send the others twice. Killed at any later point, it is finished.
-- **`--leave-open N` keeps the latest N incidents the operator could decide**, deciding one only when N newer ones exist. "The last five" cannot be known ahead when `--hours` or `--max-usd` ends the night, and a proposal the operator leaves anyway holds no place.
+- **`--leave-open N` keeps the latest N incidents the operator could decide**, deciding one only when N newer ones exist. "The last five" cannot be known ahead when `--hours` or `--max-usd` ends the night, and a proposal the operator leaves anyway holds no place. One a person decided in the Bench while a run was stopped stays theirs: the operator writes nothing on it.
 - **`--hours` counts running time**, so a night stopped and resumed the next day still gets its hours.
-- **The cap counts a failed model call as the dearest one seen**, since it reports no usage and may have been charged. The report's cost leaves those calls out and says how many there were.
-- **A night also stops after three incidents in a row in which the model answered no call**: a wrong key or a retired model would otherwise fail every incident to the end.
+- **Requests are counted at the HTTP client**, below Anthropic's SDK, which sends a failed one again itself without telling Instructor.
+- **The cap counts a request that got no answer as the dearest one seen**, since it reports no usage and may have been charged. The report's cost leaves those out and says how many there were.
+- **A night also stops after three incidents in a row in which the model answered no call**: a wrong key or a retired model would otherwise fail every incident to the end. It exits 1, as a night a fault ended does.
+- **The run's core is never reached through a proxy**: `run` adds `127.0.0.1` to `NO_PROXY`.
 - **The default model is `claude-sonnet-5-5`.** The one the eval and the components default to, `claude-sonnet-4-20250514`, was retired on 2026-06-15 (opensrm-s6f4m moves those). Not tried with a paid call.
 - **`--resume` takes no other option**, and refuses to go on with a paid model where the run began on the stub, or the other way round. A run is one process at a time; a core left running by a killed one is stopped first, and recognised by the manifests directory its `GET /ready` names.
 - **`run` waits for core's `/ready`**, not `/health`, and for every manifest to be loaded, since core skips one it cannot read with only a warning.

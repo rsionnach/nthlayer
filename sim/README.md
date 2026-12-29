@@ -34,7 +34,8 @@ time) and the spend cap: `--max-usd`, or `--max-tokens` for a model with no
 price in `eval/models.yaml`. The incident in flight is always finished, so a
 night can pass the cap by one incident. It also stops after three incidents in
 a row in which the model answered no call. `--leave-open` (5) keeps the latest
-of the proposals the simulator could decide, for you to decide in the Bench.
+of the proposals the simulator could decide, for you to decide in the Bench:
+what you decide there stands if the run is resumed.
 
 Everything is in `sim-output/<run-id>/`: `report.md` to read, `report.json`,
 `incidents/<n>.json` with each incident, its answer key and what the pipeline

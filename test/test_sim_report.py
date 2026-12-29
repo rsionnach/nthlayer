@@ -186,6 +186,17 @@ def test_exactly_ten_to_look_at_leave_no_rest():
     assert "case-INC-9" in page and "more, in report.json" not in page
 
 
+def test_an_incident_cut_short_is_in_the_cost_and_not_in_the_cost_of_one():
+    whole = build_report(HEADER, _night())
+    cost = build_report(HEADER, _night(), Usage(500, 50, 3, 1))["cost"]
+    assert (cost["input_tokens"], cost["output_tokens"]) == (13_000, 1_300)
+    assert (cost["calls"], cost["uncounted_calls"]) == (65, 2)
+    assert cost["usd"] == pytest.approx(0.026 + 0.013)
+    each = [next(line for line in render_markdown({**whole, "cost": c}).splitlines()
+                 if line.startswith("Per incident")) for c in (whole["cost"], cost)]
+    assert each[0] == each[1]
+
+
 def test_cost_is_the_sum_at_the_model_s_price():
     cost = build_report(HEADER, _night())["cost"]
     assert (cost["input_tokens"], cost["output_tokens"]) == (12_500, 1_250)
@@ -254,7 +265,7 @@ Approved 2, rejected 4, left for a person 5. Core did not take 1 more (see Failu
 No action was proposed in 3: rightly in 2, wrongly in 1.
 
 - 2 left: an accepted action, with no cause named on a clear incident
-- 1 left: kept open on purpose, for a person to decide
+- 1 left: kept on purpose, for a person to decide
 - 1 left: the pipeline failed on it (see Failures), so nothing judged it
 - 1 left: the action is in neither list of the answer key
 
