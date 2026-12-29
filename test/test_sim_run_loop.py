@@ -742,8 +742,10 @@ def test_an_unpriced_model_runs_with_a_token_cap_or_on_the_stub():
 
 
 @pytest.mark.parametrize(("env", "stub", "model"), [
-    *(({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": on}, False, "claude-x")
-      for on in ("1", "true", "yes", "ON ")),
+    ({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": "1"}, False, "claude-x"),
+    ({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": "true"}, False, "claude-x"),
+    ({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": "yes"}, False, "claude-x"),
+    ({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": "ON "}, False, "claude-x"),
     ({**STUB_ENV, "RESPOND_APPROVED_ACTIONS": "on"}, True, "claude-x"),
     ({}, False, "claude-x"),
     (PAID_ENV, False, "gpt-x"),
