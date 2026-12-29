@@ -758,12 +758,18 @@ cmd_demo() {
     open_url "$GRAFANA_URL"
     open_url "$budget_url"
 
-    local -a bench_cmd=($RUN_BENCH nthlayer-bench --core-url "$CORE_URL")
+    # The demo core has no tokens, so the Bench takes an approve or a reject
+    # only from a named operator. Blank is no name to the Bench either.
+    # [opensrm-b0pd0]
+    local operator="${NTHLAYER_OPERATOR:-}"
+    [[ -n "${operator//[[:space:]]/}" ]] || operator="$(id -un)"
+
+    local -a bench_cmd=($RUN_BENCH nthlayer-bench --core-url "$CORE_URL" --operator "$operator")
     if [[ -t 0 && -t 1 ]]; then
         info "Starting nthlayer-bench against $CORE_URL (q quits)"
         "${bench_cmd[@]}"
     else
-        warn "No terminal here for nthlayer-bench; run it in one: ${bench_cmd[*]}"
+        warn "No terminal here for nthlayer-bench; run it in one:$(printf ' %q' "${bench_cmd[@]}")"
     fi
 }
 

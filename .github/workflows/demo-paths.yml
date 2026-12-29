@@ -48,10 +48,11 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # test_demo_live_view.sh reads the bench command from bench's declared
-      # console script and CLI, and the error-budget series from common's
-      # slo_series.py, so the expectations trace to the components
-      # [opensrm-a5dh].
-      - name: Checkout nthlayer-bench's pyproject and CLI
+      # console script and CLI, the operator's variable and default label
+      # from its operator_identity.py [opensrm-b0pd0], and the error-budget
+      # series from common's slo_series.py, so the expectations trace to the
+      # components [opensrm-a5dh].
+      - name: Checkout nthlayer-bench's pyproject, CLI and operator names
         uses: actions/checkout@v7
         with:
           repository: rsionnach/nthlayer-bench
@@ -60,6 +61,7 @@ jobs:
           sparse-checkout: |
             pyproject.toml
             src/nthlayer_bench/cli.py
+            src/nthlayer_bench/sre/operator_identity.py
           sparse-checkout-cone-mode: false
 
       - name: Checkout nthlayer-common's SLO series names
