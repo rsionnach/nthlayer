@@ -330,7 +330,7 @@ fi
 run demo CURL_OK=1 "$OPERATOR_ENV=Ada Lovelace"
 printed="$(sed -n 's/.*run it in one: //p' "$WORK/demo.out")"
 env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" bash -c "$printed" >/dev/null 2>&1 || true
-want=("$BENCH_SCRIPT" --core-url http://localhost:8000 --operator "Ada Lovelace")
+want=("$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=Ada Lovelace")
 if [[ -e "$WORK/log.bench" && "$(cat "$WORK/log.bench")" == "$(printf '%s\n' "${want[@]}")" ]]; then
     pass "the command it prints runs: $printed"
 else
@@ -338,7 +338,7 @@ else
 fi
 
 echo "Test 6: in a terminal, cmd_demo runs bench against the demo core"
-login="$(id -un)"
+login="$(id -un 2>/dev/null)" || login="uid-$(id -u)"
 if [[ "$login" != "$DEFAULT_OPERATOR" ]]; then
     pass "the login name, $login, is not the Bench's default label"
 else
@@ -360,7 +360,7 @@ run_tty() {
 check_argv() {
     local got want
     got="$(printf '%s|' "${argv[@]-}")"
-    want="$(printf '%s|' "$BENCH_SCRIPT" --core-url http://localhost:8000 --operator "$2")"
+    want="$(printf '%s|' "$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=$2")"
     if [[ "$got" == "$want" ]]; then
         pass "$1: ran $got"
     else
@@ -378,6 +378,9 @@ for want_rc in 0 3; do
 done
 run_tty 0 "$OPERATOR_ENV=Ada Lovelace"
 check_argv "$OPERATOR_ENV set" "Ada Lovelace"
+# argparse takes a value that starts with a dash only after "=".
+run_tty 0 "$OPERATOR_ENV=-ada"
+check_argv "$OPERATOR_ENV with a dash" "-ada"
 run_tty 0 "$OPERATOR_ENV= "
 check_argv "$OPERATOR_ENV blank" "$login"
 # A container or a cron job often has no USER; the login name needs none.

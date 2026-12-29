@@ -42,7 +42,7 @@ It refuses to run if a previous start is still running; run `teardown` first.
 ./demo/demo.sh demo
 ```
 
-This opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio` in your browser, and runs `nthlayer-bench --core-url http://localhost:8000 --operator <you>` in the terminal (`q` quits). `<you>` is `$NTHLAYER_OPERATOR`, or your login name: Bench takes a reject or an approval only from a [named operator](../runtime/bench.md#who-core-says-you-are), and core records a hash of the name. It needs core to be answering.
+This opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio` in your browser, and runs `nthlayer-bench --core-url http://localhost:8000 --operator=<you>` in the terminal (`q` quits). `<you>` is `$NTHLAYER_OPERATOR`, or your login name: Bench takes a reject or an approval only from a [named operator](../runtime/bench.md#who-core-says-you-are), and core records a hash of the name. It needs core to be answering.
 
 ## Run the scenario
 

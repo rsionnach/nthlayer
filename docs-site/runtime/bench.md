@@ -52,6 +52,8 @@ Bench asks core who you are (`GET /whoami`) when it connects, every 30 seconds a
 | tokens file | a token with the `reader` role | the token's principal | nothing: core takes no writes from it | no | no |
 | tokens file | no token, or one core does not know | `operator: not accepted by core` | nothing: core refuses its reads and writes | no | no |
 
+While core does not answer, or answers with an error, both keys are refused too, whatever name you gave.
+
 Where the answer is no, the key opens no dialog, sends nothing and says why:
 
 ```
