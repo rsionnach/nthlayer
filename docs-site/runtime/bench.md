@@ -14,7 +14,7 @@ nthlayer-bench --core-url http://localhost:8000 --operator alice
 Or with no install:
 
 ```bash
-uvx --from nthlayer-bench==1.12.1 nthlayer-bench --core-url http://127.0.0.1:18431
+uvx --from nthlayer-bench==1.16.0 nthlayer-bench --core-url http://127.0.0.1:18431 --operator alice
 ```
 
 `q` on the case queue quits.
@@ -25,9 +25,10 @@ uvx --from nthlayer-bench==1.12.1 nthlayer-bench --core-url http://127.0.0.1:184
 |---|---|---|
 | `--core-url URL` | `http://localhost:8000` | Core's base URL. |
 | `--case-id ID` | none | Open that case's detail screen on launch, on top of the queue. An id containing `/`, `?`, `#` or starting with `..` is refused at startup. |
-| `--operator NAME` | `$NTHLAYER_OPERATOR`, else `operator` | Who you are: the author of your notes and the reviewer of your rejects and approvals. A name with a non-printable character (a tab, a no-break space) is refused at startup. |
+| `--operator NAME` | `$NTHLAYER_OPERATOR`, else `operator` | Who you are on a core without tokens: the author of your notes and the reviewer of your rejects and approvals. The default, `operator`, may write notes but not reject or approve. Not used when core knows you by a token. A name with a non-printable character (a tab, a no-break space) is refused at startup. |
 | `NTHLAYER_OPERATOR` | unset | Used when `--operator` is not given. |
-| `--plaintext-operator` | off | Record your name in core as given. Without it, core gets the SHA-256 hex of the name. The role label `operator` is never hashed. |
+| `--plaintext-operator` | off | Record your name in core as given. Without it, core gets the SHA-256 hex of the name. The role label `operator` is never hashed. Not used when core knows you by a token. |
+| `NTHLAYER_CORE_TOKEN` | unset | The token Bench sends to a core that runs with a tokens file. Read when Bench starts. |
 | `-V`, `--version` | | Print the version. |
 
 The header of every screen shows the connection to core, then the operator:
@@ -38,7 +39,32 @@ NthLayer Bench — Connected to core · operator: alice (hashed)
 
 The connection reads `Checking core`, `Connected to core`, `Degraded core, data may be stale` (core answered `/health` with an error) or `No connection to core`; the title changes colour for the last two. Bench asks every 5 seconds, and backs off to 60 seconds while core does not answer.
 
-`(hashed)` means core gets a hash of the name, not the name. The hash is unsalted and of the name exactly as typed, the same hash the [override adapter](override-adapter.md) uses, so one person shows up the same way in both only if they give the same string.
+### Who core says you are
+
+Bench asks core who you are (`GET /whoami`) when it connects, every 30 seconds after that, and at each `x` or `a`. The answer decides the name in the header, the name core records, and whether you may reject or approve:
+
+| Core | You give | Header | Recorded as | `x` reject | `a` approve |
+|---|---|---|---|---|---|
+| no tokens file | nothing | `operator: operator` | `operator` | no | no |
+| no tokens file | `--operator alice` | `operator: alice (hashed)` | a hash of `alice` | yes | yes |
+| tokens file | a token with the `operator` role | `operator: alice`, the token's principal | the principal | yes | yes |
+| tokens file | a token with the `writer` role | the token's principal | the principal | yes | no |
+| tokens file | a token with the `reader` role | the token's principal | nothing: core takes no writes from it | no | no |
+| tokens file | no token, or one core does not know | `operator: not accepted by core` | nothing: core refuses its reads and writes | no | no |
+
+While core does not answer, or answers with an error, both keys are refused too, whatever name you gave.
+
+Where the answer is no, the key opens no dialog, sends nothing and says why:
+
+```
+TOAST [warning] : A decision needs a name: restart the Bench with --operator NAME, or set NTHLAYER_OPERATOR. Nothing was sent. Notes need no name.
+```
+
+```
+TOAST [warning] : Core did not say who you are: it needs a token in NTHLAYER_CORE_TOKEN, read when the Bench starts. Nothing was sent.
+```
+
+`(hashed)` means core gets a hash of the name, not the name. The hash is unsalted and of the name exactly as typed, the same hash the [override adapter](override-adapter.md) uses, so one person shows up the same way in both only if they give the same string. A token's principal is recorded as it is, because core stores it on every record anyway.
 
 ## Screens and keys
 
@@ -118,7 +144,7 @@ Both act on the same thing: the newest verdict respond produced on an open case,
 
 The dialog reads `Nothing is executed. The proposal is overridden and the case is closed.` On `enter`, bench makes two calls to core:
 
-1. `POST /verdicts/{remediation id}/override` with `corrected_action: "reject"`, `original_action` the proposed action, `reviewer` you (hashed unless `--plaintext-operator`), `reason` your text, `source_system: "nthlayer-bench"` and the proposal's confidence. Core writes the child `override-<remediation id>` (see [Outcomes and overrides](../concepts/outcomes.md)).
+1. `POST /verdicts/{remediation id}/override` with `corrected_action: "reject"`, `original_action` the proposed action, `reviewer` you (as [recorded](#who-core-says-you-are)), `reason` your text, `source_system: "nthlayer-bench"` and the proposal's confidence. Core writes the child `override-<remediation id>` (see [Outcomes and overrides](../concepts/outcomes.md)).
 2. `PUT /cases/{case id}/resolve` naming that child as `resolution_id`.
 
 Bench writes no verdict of its own. From the run above, after rejecting `case-1` with the reason "correlated deploy was a config no-op":
@@ -168,16 +194,16 @@ TOAST [information] : Proposal approved. Nothing runs from the Bench. Respond ru
 "metadata": {..., "custom": {"reviewer": "2bd806c9...", "proposed_action": "scale_up", "target": "checkout-api", "case_id": "case-2"}},
 ```
 
-Core stores an approval only from a principal with the `operator` role, and stamps it with that principal as `recorded_by`. That stamp, not the name in `--operator`, is who respond records as the approver. So when core runs with a tokens file, start bench with an operator token:
+Core stores an approval only from a principal with the `operator` role, and stamps it with that principal as `recorded_by`. That stamp is who respond records as the approver. So when core runs with a tokens file, start bench with an operator token:
 
 ```bash
-NTHLAYER_CORE_TOKEN=<operator token> nthlayer-bench --core-url http://localhost:8000 --operator alice
+NTHLAYER_CORE_TOKEN=<operator token> nthlayer-bench --core-url http://localhost:8000
 ```
 
-With a `writer` token instead, core refuses the approval and nothing is written (with no token, the reason is `unauthorized: token_sent=False`):
+With a `writer` token instead, `a` sends nothing:
 
 ```
-TOAST [error] : Core refused the approval. Nothing was written; the proposal still waits and can be rejected. Core said: forbidden: required_roles=['operator']
+TOAST [warning] : Core knows you as ci-bot, whose roles do not allow you to approve: it takes the operator role. Nothing was sent.
 ```
 
 What happens next is respond's. It runs the action only when `RESPOND_APPROVED_ACTIONS` is on (off by default, and not for production yet). It resolves the case only when the action ran and its verify check passed; otherwise it escalates, and the case stays in the queue for you with the reason in respond's newest verdict. A reject that lands before the run starts still wins. See [What counts as success](workers.md#what-counts-as-success). Because the id is fixed per proposal, a second approval (a retry, or another operator) gets 409 from core and writes nothing.
@@ -190,6 +216,7 @@ What happens next is respond's. It runs the action only when `RESPOND_APPROVED_A
 | `GET /verdicts/{id}`, `GET /verdicts/{id}/descendants` | the brief, notes, review, reject and approve |
 | `GET /verdicts?type=quality_breach`, `GET /assessments` | situation board, breach toasts |
 | `GET /health` | connection check |
+| `GET /whoami` | who you are, and what your token's roles allow |
 | `POST /verdicts` | operator notes, approvals |
 | `POST /verdicts/{id}/override`, `PUT /cases/{id}/resolve` | reject |
 
@@ -206,11 +233,11 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 - **Case actions do not take the case lease**, so two operators can act on one case at once (opensrm-o6c5).
 - **The note queue is in memory**: notes still queued when you quit are lost (opensrm-09d3).
 - **Approve runs nothing** unless respond's `RESPOND_APPROVED_ACTIONS` is on, and every packaged action is still a stub, so with it on an approval escalates. See [Workers](workers.md#respond-proposes-you-approve).
-- **Bench does not show who core says you are.** The header shows the `--operator` name, not the token's principal (opensrm-hz6y).
 
 ## Sources
 
-- nthlayer-bench: `src/nthlayer_bench/cli.py:20-74` (flags, `--case-id` guard), `src/nthlayer_bench/sre/operator_identity.py:1-87` (operator name, env, hashing, refusal)
+- nthlayer-bench: `src/nthlayer_bench/cli.py` (flags, `--case-id` guard), `src/nthlayer_bench/sre/operator_identity.py` (operator name, env, hashing, refusal)
+- nthlayer-bench: `src/nthlayer_bench/sre/operator_check.py` (`check_operator`, `decision_refusal`, `refusal_message`), `src/nthlayer_bench/app.py` (`operator_checked`: the header's operator)
 - nthlayer-bench: `src/nthlayer_bench/app.py:35-39` (poll cadences), `:45-48` (toast colours), `ConnectionState`, `ConnectionStatus` (states, backoff), `BenchApp` (`q` quit, header text and colours, queue pushed on mount, `--case-id`, timers)
 - nthlayer-bench: `src/nthlayer_bench/screens/case_bench.py:28-30`, `screens/situation_board.py:23-26`, `screens/case_detail.py:1-15`, `:76-82` (keys), `:161-333` (reject and approve flows, retries), `screens/case_review.py:22-25`, `screens/reject_proposal.py:22`, `:41-62`, `screens/approve_proposal.py:22`, `:41-64`
 - nthlayer-bench: `src/nthlayer_bench/widgets/case_bench.py` (`_show_rows`: 5 s refresh, cursor kept), `widgets/situation_board.py:31`, `widgets/case_brief.py:29-40`, `widgets/reasoning_capture.py:1-10`, `:104`
@@ -221,6 +248,6 @@ Each panel shows its own error inline (`Core unreachable — retrying.`) and rec
 - nthlayer-core: `src/nthlayer_core/server.py:481-515` (override child), `:559-646` (`POST /verdicts/{id}/override`)
 - nthlayer-workers: `src/nthlayer_workers/respond/approval.py` (`read_decision`), `src/nthlayer_workers/respond/worker.py:144` (`RESPOND_APPROVED_ACTIONS`), `:970-1074` (`_run_approved`)
 - Real output: published nthlayer-bench 1.12.1 and nthlayer-core 4.6.1, run 2026-12-20
-- Refused approval: published nthlayer-bench 1.12.1 (its `approve` call, with a `writer` token) against published nthlayer-core 5.6.5 with a tokens file, run 2026-12-26
+- Who core says you are, and the refusals: published nthlayer-bench 1.16.0 against published nthlayer-core 5.7.0, with and without a tokens file, driven headlessly, run 2026-12-29
 - Header and cursor: published nthlayer-bench 1.12.5 against published nthlayer-core 5.6.5, driven headlessly with a case added while it ran and core then stopped, run 2026-12-27
-- Beads: opensrm-o6c5, opensrm-09d3, opensrm-hz6y
+- Beads: opensrm-o6c5, opensrm-09d3, opensrm-hz6y, opensrm-b0pd0

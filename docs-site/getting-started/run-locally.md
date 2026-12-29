@@ -42,7 +42,7 @@ It refuses to run if a previous start is still running; run `teardown` first.
 ./demo/demo.sh demo
 ```
 
-This opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio` in your browser, and runs `nthlayer-bench --core-url http://localhost:8000` in the terminal (`q` quits). It needs core to be answering.
+This opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio` in your browser, and runs `nthlayer-bench --core-url http://localhost:8000 --operator=<you>` in the terminal (`q` quits). `<you>` is `$NTHLAYER_OPERATOR`, or your login name: Bench takes a reject or an approval only from a [named operator](../runtime/bench.md#who-core-says-you-are), and core records a hash of the name. It needs core to be answering.
 
 ## Run the scenario
 
@@ -79,7 +79,7 @@ This stops workers, core and the fake services, runs `docker compose down` (Prom
 
 ## Sources
 
-- nthlayer: `demo/demo.sh:4` (subcommands), `:36-42` (`CORE_PORT`, Prometheus, `NTHLAYER_TEST_GRAFANA_PORT`), `:52-66` (sibling repos, `uv run --frozen`), `:86-99` (Docker services, fake services and ports), `:121-137` (model selection and canned stub), `:158-187` (prerequisite commands and directories), `:445-730` (`cmd_start`: generate, Docker, scrape wait, core with `NTHLAYER_STORE_PATH`/`NTHLAYER_MANIFESTS_DIR`, workers, heartbeat), `:393-406` (workers intervals), `:744-772` (`cmd_demo`), `:798-1165` (`cmd_scenario`: steps, `DEMO_PAUSE`, `CASE_RESOLVE_WAIT`, gate, failed-step exit), `:1193-1238` (`cmd_teardown`), `:1243-1290` (`reviewer`), `:1360-1374` (usage)
+- nthlayer: `demo/demo.sh:4` (subcommands), `:36-42` (`CORE_PORT`, Prometheus, `NTHLAYER_TEST_GRAFANA_PORT`), `:52-66` (sibling repos, `uv run --frozen`), `:86-99` (Docker services, fake services and ports), `:121-137` (model selection and canned stub), `:158-187` (prerequisite commands and directories), `:445-730` (`cmd_start`: generate, Docker, scrape wait, core with `NTHLAYER_STORE_PATH`/`NTHLAYER_MANIFESTS_DIR`, workers, heartbeat), `:393-406` (workers intervals), `:744-782` (`cmd_demo`), `:808-1175` (`cmd_scenario`: steps, `DEMO_PAUSE`, `CASE_RESOLVE_WAIT`, gate, failed-step exit), `:1203-1248` (`cmd_teardown`), `:1253-1300` (`reviewer`), `:1370-1384` (usage)
 - nthlayer: `docs/integration-testing.md:198-286` (start guards, generate step, Grafana, live view, re-running the scenario), `:311-326` (Linux hosts)
 - nthlayer: `demo/_paths.sh` (workspace root is the parent of the repo)
 - nthlayer: `test/docker-compose.yml:7`, `:47` (Prometheus and Grafana ports)

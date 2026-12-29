@@ -9,8 +9,8 @@
 #
 # In the order they run:
 #
-#   1. nthlayer-bench's CLI (src/nthlayer_bench/cli.py) defines --core-url,
-#      the flag demo.sh passes it.
+#   1. nthlayer-bench's CLI (src/nthlayer_bench/cli.py) defines --core-url
+#      and --operator, the flags demo.sh passes it.
 #   2. cmd_start's docker compose call brings Grafana up (PATH docker stub).
 #   3. wait_grafana_ready polls /api/health on the port test/docker-compose.yml
 #      publishes for its grafana service, returns 0 when it answers, and fails
@@ -21,10 +21,17 @@
 #   5. With no terminal, cmd_demo opens Grafana, and the Prometheus graph of
 #      the error-budget series nthlayer-common names (manifest/slo_series.py
 #      ERROR_BUDGET_REMAINING, the series generate's recording rules write and
-#      observe reads), and does not start bench (a TUI needs a terminal).
+#      observe reads), and does not start bench (a TUI needs a terminal). It
+#      prints the command to run in one, which a shell reads back as the
+#      argv Test 6 wants, a name with a space included.
 #   6. In a terminal (script(1) gives it one), cmd_demo runs the console
 #      script nthlayer-bench declares (../nthlayer-bench/pyproject.toml)
-#      against the demo core, and bench's exit status is cmd_demo's.
+#      against the demo core, and bench's exit status is cmd_demo's. It names
+#      the operator: the demo core has no tokens, and there the Bench takes an
+#      approve or a reject only from a name other than its default label
+#      (sre/operator_check.py). The name is the variable the Bench itself reads
+#      (sre/operator_identity.py), else the login name; a blank variable is
+#      unset, as it is to the Bench [opensrm-b0pd0].
 #   7. open_url uses xdg-open when it exists, not open (on Linux `open` can
 #      be openvt).
 #   8. teardown stops a verdict-feed sidecar and HTTP server left by a start
@@ -47,11 +54,14 @@ set -euo pipefail
 # expectations below are the defaults, so a value left in the caller's shell
 # (from test_demo_dashboards.sh, say) must not reach either.
 unset NTHLAYER_TEST_GRAFANA_PORT
+# Test 6 sets the operator's name itself.
+unset NTHLAYER_OPERATOR
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FRONTDOOR="$(cd "$TEST_DIR/.." && pwd)"
 WORKSPACE="$(cd "$FRONTDOOR/.." && pwd)"
 BENCH_DIR="$WORKSPACE/nthlayer-bench"
+BENCH_IDENTITY="$BENCH_DIR/src/nthlayer_bench/sre/operator_identity.py"
 SLO_SERIES="$WORKSPACE/nthlayer-common/src/nthlayer_common/manifest/slo_series.py"
 CORE_SERVER="$WORKSPACE/nthlayer-core/src/nthlayer_core/server.py"
 
@@ -60,7 +70,7 @@ fail_count=0
 pass() { echo "  PASS: $1"; pass_count=$((pass_count + 1)); }
 fail() { echo "  FAIL: $1"; fail_count=$((fail_count + 1)); }
 
-for f in "$BENCH_DIR/pyproject.toml" "$BENCH_DIR/src/nthlayer_bench/cli.py" "$SLO_SERIES" "$CORE_SERVER"; do
+for f in "$BENCH_DIR/pyproject.toml" "$BENCH_DIR/src/nthlayer_bench/cli.py" "$BENCH_IDENTITY" "$SLO_SERIES" "$CORE_SERVER"; do
     [[ -f "$f" ]] || { echo "FAIL: $f not found (the expectations are read from it)" >&2; exit 1; }
 done
 command -v script >/dev/null || { echo "FAIL: script(1) not found" >&2; exit 1; }
@@ -76,6 +86,15 @@ scripts = tomllib.load(open(sys.argv[1], "rb"))["project"]["scripts"]
 print(next(name for name, target in scripts.items() if target == "nthlayer_bench.cli:main"))
 PY
 )"
+# The variable the Bench takes the operator's name from, and the label it uses
+# with no name, which may not approve or reject.
+read -r OPERATOR_ENV DEFAULT_OPERATOR < <(python3 - "$BENCH_IDENTITY" <<'PY'
+import ast, sys
+names = {node.targets[0].id: node.value.value for node in ast.parse(open(sys.argv[1]).read()).body
+         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)}
+print(names["OPERATOR_ENV"], names["DEFAULT_OPERATOR"])
+PY
+) || true
 BUDGET_SERIES="$(python3 - "$SLO_SERIES" <<'PY'
 import ast, sys
 tree = ast.parse(open(sys.argv[1]).read())
@@ -123,8 +142,8 @@ for line in lines[start + 1:]:
         break
 PY
 )"
-[[ -n "$BENCH_SCRIPT" && -n "$BUDGET_SERIES" && -n "$GRAFANA_PORT" && -n "$CORE_HEALTH_PATH" ]] \
-    || { echo "FAIL: could not read an expectation (bench='$BENCH_SCRIPT' series='$BUDGET_SERIES' port='$GRAFANA_PORT' health='$CORE_HEALTH_PATH')" >&2; exit 1; }
+[[ -n "$BENCH_SCRIPT" && -n "${OPERATOR_ENV:-}" && -n "${DEFAULT_OPERATOR:-}" && -n "$BUDGET_SERIES" && -n "$GRAFANA_PORT" && -n "$CORE_HEALTH_PATH" ]] \
+    || { echo "FAIL: could not read an expectation (bench='$BENCH_SCRIPT' operator='${OPERATOR_ENV:-}' '${DEFAULT_OPERATOR:-}' series='$BUDGET_SERIES' port='$GRAFANA_PORT' health='$CORE_HEALTH_PATH')" >&2; exit 1; }
 
 # --- stubs ------------------------------------------------------------------
 cat > "$WORK/bin/curl" <<'SH'
@@ -228,12 +247,42 @@ run() {
         bash "$WORK/$name.sh" </dev/null >"$WORK/$name.out" 2>&1 || rc=$?
 }
 
-echo "Test 1: nthlayer-bench's CLI defines the flag demo.sh passes it"
-if grep -q "add_argument(\"--core-url\"" "$BENCH_DIR/src/nthlayer_bench/cli.py"; then
-    pass "nthlayer-bench's CLI defines --core-url"
-else
-    fail "nthlayer-bench's CLI defines no --core-url"
-fi
+# read_argv: sets argv to what the bench stub was run with, empty if it was not.
+read_argv() {
+    argv=()
+    [[ -e "$WORK/log.bench" ]] && mapfile -t argv < "$WORK/log.bench"
+    return 0
+}
+# run_tty <exit status bench gives> [env...]: cmd_demo in a terminal; sets rc
+# and argv, bench's.
+run_tty() {
+    local bench_rc=$1; shift
+    rm -f "$WORK/log".*
+    rc=0
+    env "$@" PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC="$bench_rc" \
+        script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-tty.out" 2>&1 </dev/null || rc=$?
+    read_argv
+}
+# check_argv <case> <operator>: bench ran against the demo core as <operator>.
+check_argv() {
+    local got want
+    got="$(printf '%s|' "${argv[@]-}")"
+    want="$(printf '%s|' "$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=$2")"
+    if [[ "$got" == "$want" ]]; then
+        pass "$1: ran $got"
+    else
+        fail "$1: bench argv '$got', want '$want' (see $WORK/demo*.out)"
+    fi
+}
+
+echo "Test 1: nthlayer-bench's CLI defines the flags demo.sh passes it"
+for flag in --core-url --operator; do
+    if grep -q "add_argument(\"$flag\"" "$BENCH_DIR/src/nthlayer_bench/cli.py"; then
+        pass "nthlayer-bench's CLI defines $flag"
+    else
+        fail "nthlayer-bench's CLI defines no $flag"
+    fi
+done
 
 echo "Test 2: cmd_start's docker compose call brings Grafana up"
 mkdir -p "$WORK/workspace"/{nthlayer-core,nthlayer-workers,nthlayer-bench,nthlayer-common,nthlayer-generate}
@@ -305,26 +354,56 @@ if [[ ! -e "$WORK/log.bench" ]]; then
 else
     fail "bench started without a terminal"
 fi
+# Paste what it printed into a shell: the stub then records the argv.
+run demo CURL_OK=1 "$OPERATOR_ENV=Ada Lovelace"
+printed="$(sed -n 's/.*run it in one: //p' "$WORK/demo.out")"
+env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" bash -c "$printed" >/dev/null 2>&1 || true
+read_argv
+check_argv "the command it prints, $printed" "Ada Lovelace"
 
 echo "Test 6: in a terminal, cmd_demo runs bench against the demo core"
+login="$(id -un 2>/dev/null)" || login="uid-$(id -u)"
+if [[ "$login" != "$DEFAULT_OPERATOR" ]]; then
+    pass "the login name, $login, is not the Bench's default label"
+else
+    fail "run this as a user not called '$login': the Bench would refuse its a and x"
+fi
 for want_rc in 0 3; do
-    rm -f "$WORK/log".*
-    rc=0
-    env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC=$want_rc \
-        script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-tty.out" 2>&1 </dev/null || rc=$?
-    argv=()
-    [[ -e "$WORK/log.bench" ]] && mapfile -t argv < "$WORK/log.bench"
-    if [[ "${argv[*]-}" == "$BENCH_SCRIPT --core-url http://localhost:8000" ]]; then
-        pass "ran: ${argv[*]}"
-    else
-        fail "bench argv '${argv[*]-<not run>}', want '$BENCH_SCRIPT --core-url http://localhost:8000' (see $WORK/demo-tty.out)"
-    fi
+    run_tty $want_rc
+    check_argv "no name given" "$login"
     if [[ $rc -eq $want_rc ]]; then
         pass "cmd_demo exit $rc is bench's"
     else
         fail "cmd_demo exit $rc, bench exited $want_rc"
     fi
 done
+run_tty 0 "$OPERATOR_ENV=Ada Lovelace"
+check_argv "$OPERATOR_ENV set" "Ada Lovelace"
+# argparse takes a value that starts with a dash only after "=".
+run_tty 0 "$OPERATOR_ENV=-ada"
+check_argv "$OPERATOR_ENV with a dash" "-ada"
+for blank in " " $'\t' $' \n'; do
+    run_tty 0 "$OPERATOR_ENV=$blank"
+    check_argv "$OPERATOR_ENV blank ($(printf '%q' "$blank"))" "$login"
+done
+# A container or a cron job often has no USER; the login name needs none.
+run_tty 0 -u USER
+check_argv "USER unset" "$login"
+# A uid with no passwd entry (a container run with -u): id -un prints the uid
+# and exits 1.
+mkdir -p "$WORK/nameless"
+cat > "$WORK/nameless/id" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == -u ]]; then echo 54321; exit 0; fi
+echo "id: cannot find name for user ID 54321" >&2
+echo 54321
+exit 1
+SH
+chmod +x "$WORK/nameless/id"
+ln -s "$WORK/nameless/id" "$WORK/bin/id"
+run_tty 0
+rm "$WORK/bin/id"
+check_argv "a user with no name" "uid-54321"
 
 echo "Test 7: open_url prefers xdg-open to open"
 harness openurl 'open_url http://example.invalid/x'

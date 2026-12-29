@@ -34,5 +34,5 @@ For the picture, open the [system map](../architecture/system-map.html) in the [
 - nthlayer-bench: `src/nthlayer_bench/cli.py:48-49` (`--core-url`)
 - nthlayer-override-adapter: `src/nthlayer_override_adapter/cli.py:29-36` (`serve`), `config.py:80-86` (`core.url`), `app.py:52` (`CoreAPIClient`)
 - nthlayer-common: `src/nthlayer_common/api_client.py:49` (default base URL)
-- nthlayer: `demo/demo.sh:679-696` (core, then wait for `/health`), `:698` on (workers), `:761` (bench in `demo`); no override adapter in `demo.sh`
+- nthlayer: `demo/demo.sh:679-696` (core, then wait for `/health`), `:698` on (workers), `:771` (bench in `demo`); no override adapter in `demo.sh`
 - nthlayer: `meta-package/pyproject.toml` (what `pip install nthlayer` pulls in)

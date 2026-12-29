@@ -103,7 +103,7 @@ To run the full runtime instead:
 ```bash
 pip install nthlayer   # generate + core + workers + bench
 nthlayer-core serve
-nthlayer-bench --core-url http://localhost:8000
+nthlayer-bench --core-url http://localhost:8000 --operator alice
 ```
 
 - **Evaluating the idea:** read the [OpenSRM spec][opensrm], starting with the judgment SLO section.

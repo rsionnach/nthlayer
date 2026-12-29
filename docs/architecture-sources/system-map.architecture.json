@@ -108,7 +108,7 @@
    "label": "nthlayer-core",
    "sublabel": "HTTP API, no LLM",
    "emphasis": true,
-   "explanation": "The system of record. Every verdict, assessment and case goes in and out through its HTTP API. It never calls a model and never changes a verdict after it is written. Source: Starlette + Uvicorn on :8000. Resources: verdicts (+ outcome, override, lineage), assessments, cases, changes, change freezes, heartbeats, manifests, suppressions, component state. nthlayer-core/src/nthlayer_core/server.py:1294.",
+   "explanation": "The system of record. Every verdict, assessment and case goes in and out through its HTTP API. It never calls a model and never changes a verdict after it is written. Source: Starlette + Uvicorn on :8000. Resources: verdicts (+ outcome, override, lineage), assessments, cases, changes, change freezes, heartbeats, leases, the change feed (events), manifests, suppressions, component state. nthlayer-core/src/nthlayer_core/server.py (routes).",
    "drilldowns": [
     {
      "href": "verdict-lifecycle.html",
@@ -122,7 +122,7 @@
    "type": "database",
    "label": "Verdict store",
    "sublabel": "SQLite (WAL), core is sole writer",
-   "explanation": "Tables: verdicts, relations, lineage, assessments, cases, changes, change_freezes, heartbeats, component_state, suppressions. Retention: verdicts/cases 365d, assessments 90d, heartbeats 1d. nthlayer-core/src/nthlayer_core/store.py."
+   "explanation": "Tables: verdicts, relations, lineage, assessments, cases, changes, change_freezes, heartbeats, leases, component_state, suppressions, events, noncanonical_verdicts, rekor_anchors. Retention: verdicts/cases 365d, assessments 90d, heartbeats 1d. nthlayer-core/src/nthlayer_core/store.py."
   },
   {
    "id": "workers",
@@ -130,7 +130,7 @@
    "icon": "sync",
    "label": "nthlayer-workers",
    "sublabel": "observe, measure, correlate, respond, learn",
-   "explanation": "One long-running process with five modules on timers. Observe tracks SLOs, measure scores judgment SLOs, correlate groups signals into situations, respond drafts incident actions, learn closes the loop by recording outcomes. Source: Module intervals: observe 60s, measure 60s, correlate 10s, respond 30s, learn 60s. nthlayer-workers/src/nthlayer_workers/cli.py:95.",
+   "explanation": "Five components, run as ten modules on timers. Each module runs in one process at a time, the one that holds its lease in core, so a second process can stand by. Observe tracks SLOs, measure scores judgment SLOs, correlate groups signals into situations, respond drafts incident actions, learn closes the loop by recording outcomes. Source: Main intervals: observe 60s, measure 60s, correlate 10s, respond 30s, learn 60s. nthlayer-workers/src/nthlayer_workers/cli.py, leases.py.",
    "drilldowns": [
     {
      "href": "inside-workers.html",
