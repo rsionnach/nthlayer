@@ -140,6 +140,12 @@ to roll back at PyPI.
 Renovate is not used (Mend.io account requirement). Dependabot
 handles dep bumps:
 
+> **Consumers of nthlayer-common get no Python updates from Dependabot**: it
+> cannot read their path source to common. nthlayer-bench refreshes `uv.lock`
+> itself, weekly (`lock-refresh.yml`); the others follow. Decision:
+> [consumer-lock-refresh.md](superpowers/decisions/consumer-lock-refresh.md).
+> The rules below are for the repos and updates Dependabot does reach.
+
 - nthlayer-* siblings: grouped into one PR per cycle, labelled
   `ecosystem-bump` + `needs-review`. **Never auto-merged** — semver
   discipline across siblings isn't tight enough to trust patch bumps
