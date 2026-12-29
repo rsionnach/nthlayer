@@ -192,9 +192,12 @@ def test_an_incident_cut_short_is_in_the_cost_and_not_in_the_cost_of_one():
     assert (cost["input_tokens"], cost["output_tokens"]) == (13_000, 1_300)
     assert (cost["calls"], cost["uncounted_calls"]) == (65, 2)
     assert cost["usd"] == pytest.approx(0.026 + 0.013)
-    each = [next(line for line in render_markdown({**whole, "cost": c}).splitlines()
-                 if line.startswith("Per incident")) for c in (whole["cost"], cost)]
+    pages = [render_markdown({**whole, "cost": c}).splitlines() for c in (whole["cost"], cost)]
+    each = [next(line for line in page if line.startswith("Per incident")) for page in pages]
     assert each[0] == each[1]
+    assert [[line for line in page if "cut short" in line] for page in pages] == [
+        [], ["3 of the calls were for the incident the stop cut short, which is not in the "
+             "numbers per incident."]]
 
 
 def test_cost_is_the_sum_at_the_model_s_price():

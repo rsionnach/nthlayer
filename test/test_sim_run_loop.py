@@ -24,6 +24,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -44,12 +45,13 @@ from nthlayer_common import llm_structured  # noqa: E402
 from nthlayer_common.api_client import CoreAPIClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
+from eval.cases import signal_lead  # noqa: E402
 from sim import core_process, night_shift, run_loop  # noqa: E402
 from sim.core_process import Core, CoreError, core_url, launch, stop_left_over  # noqa: E402
 from sim.meter import Meter  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES  # noqa: E402
 from sim.report import Usage  # noqa: E402
-from sim.schedule import Scheduler  # noqa: E402
+from sim.schedule import COOLDOWN_SECONDS, Scheduler  # noqa: E402
 from sim.simulated_operator import VERBS  # noqa: E402
 
 SEED = 20261216
@@ -63,7 +65,7 @@ MIX = [("own-deploy", "clear"), ("own-deploy", "contested"), ("no-cause", "absen
 def make_run(run_dir: Path, mix=MIX, **changed) -> Path:
     settings = run_loop.Settings(**{
         "incidents": len(mix), "hours": 1.0, "max_usd": 40.0, "max_tokens": None, "leave_open": 0,
-        "seed": SEED, "clusters": 6, "model": "claude-sonnet-5-5", "stub": True, "price": PRICE,
+        "seed": SEED, "clusters": 6, "model": night_shift.DEFAULT_MODEL, "stub": True, "price": PRICE,
         **changed})
     run_loop.create_run(run_dir, settings, VERSIONS)
     return run_dir
@@ -172,6 +174,21 @@ async def test_what_a_person_decided_while_the_run_was_stopped_stands(tmp_path):
             for d in r["decisions"]] == [("leave", True, None)] * 2
 
 
+async def test_a_person_s_decision_on_one_of_a_cascade_s_two_leaves_the_other(tmp_path):
+    mix = [("cascade", "contested"), ("own-deploy", "contested")]
+    run_dir = make_run(tmp_path / "run", mix, leave_open=1)
+    async with session(run_dir, mix=mix) as night:
+        await night._run_incident(night._incident(0, night.scheduler.next_cluster()))
+        first, _ = night.write_report("x")["incidents"][0]["decisions"]
+        target = await load_reject_target(night.client, first["case_id"])
+        await reject_and_close(night.client, target, build_reject_override(
+            target, "", now=datetime.now(UTC), reviewer="person"))
+        assert await night.run() == run_loop.ALL_RAN
+        cascade = night.write_report("x")["incidents"][0]
+    assert [(d["verb"], d["held"]) for d in cascade["decisions"]] == [
+        ("leave", True), ("approve", False)]
+
+
 async def test_every_incident_a_cascade_opens_is_decided(tmp_path):
     """Respond opens one for the breach and one for the dependency's."""
     mix = [("cascade", "contested")]
@@ -229,9 +246,9 @@ class Killer:
         self.step -= 1
 
 
-async def _killed_night(run_dir: Path, killers: dict, step: int) -> Killer | None:
+async def _killed_night(run_dir: Path, killers: dict, step: int, leave_open: int) -> Killer | None:
     """A night killed at ``step`` and resumed; None when it ended before that."""
-    make_run(run_dir)
+    make_run(run_dir, leave_open=leave_open)
     killer = killers[run_dir] = Killer(step)
 
     class Client(CoreAPIClient):
@@ -265,16 +282,20 @@ def _outcome(run_dir: Path) -> list[dict]:
             for r in records]
 
 
-async def test_a_night_killed_before_any_write_is_finished_by_a_resume(tmp_path, monkeypatch):
-    """Killed before each write of incidents 1 (approved) and 2 (rejected) in
-    turn, the night comes to what one left alone does. The exception is an
-    incident killed while its signals were posted: it is reported as failed."""
-    make_run(tmp_path / "whole")
+@pytest.mark.parametrize("leave_open", [0, 1])
+async def test_a_night_killed_before_any_write_is_finished_by_a_resume(
+        tmp_path, monkeypatch, leave_open):
+    """Killed before each write of incidents 1 (approved) and 2 (rejected, or
+    held back) in turn, the night comes to what one left alone does. The
+    exception is an incident killed while its signals were posted: it is
+    reported as failed, and takes no place among those held back."""
+    make_run(tmp_path / "whole", leave_open=leave_open)
     async with session(tmp_path / "whole") as night:
         await night.run()
         night.write_report("x")
     whole = _outcome(tmp_path / "whole")
-    assert [d["verb"] for r in whole for d in r["decisions"]] == ["leave", "approve", "reject"]
+    last = {0: "reject", 1: "leave"}[leave_open]
+    assert [d["verb"] for r in whole for d in r["decisions"]] == ["leave", "approve", last]
 
     killers = {}
     real_write = run_loop._write_json
@@ -289,7 +310,7 @@ async def test_a_night_killed_before_any_write_is_finished_by_a_resume(tmp_path,
     phases, step, at_once = Counter(), 0, 8
     while True:
         dirs = [tmp_path / f"step-{step + i}" for i in range(at_once)]
-        ran = await asyncio.gather(*(_killed_night(d, killers, step + i) for i, d in enumerate(dirs)))
+        ran = await asyncio.gather(*(_killed_night(d, killers, step + i, leave_open) for i, d in enumerate(dirs)))
         for run_dir, killer in zip(dirs, ran, strict=True):
             if killer is None:
                 continue
@@ -301,12 +322,16 @@ async def test_a_night_killed_before_any_write_is_finished_by_a_resume(tmp_path,
                 assert {d["verb"] for d in got[n]["decisions"]} <= {"leave"}, run_dir
                 assert not got[n]["foreign_changes"], run_dir
                 del got[n]
-                assert got == whole[:n] + whole[n + 1:], run_dir
+                others = whole[:n] + whole[n + 1:]
+                if (n, leave_open) == (2, 1):  # so 1 is the latest, and stays held back
+                    others[1] = {**whole[1], "decisions": [
+                        {**d, "verb": "leave", "held": True} for d in whole[1]["decisions"]]}
+                assert got == others, run_dir
                 assert breaches(run_dir) in (2, 3), run_dir
             else:
                 assert got == whole, run_dir
-                assert decided == {Recorded.WAITING: 1, Recorded.APPROVED: 1,
-                                   Recorded.REJECTED: 1}, run_dir
+                assert decided == Counter({Recorded.WAITING: 1 + leave_open, Recorded.APPROVED: 1,
+                                           Recorded.REJECTED: 1 - leave_open}), run_dir
                 assert breaches(run_dir) == 3, run_dir
             assert len(json.loads((run_dir / "report.json").read_text())["incidents"]) == 3, run_dir
         if None in ran:
@@ -367,6 +392,43 @@ async def test_a_core_that_refuses_one_incident_s_writes_costs_that_one(
     if phase == "started":  # not what came of it: respond had nothing to open an incident on
         assert "while posting: ReadError" in incidents[1]["failure"]
     assert [r["n"] for r in incidents if any(d["not_recorded"] for d in r["decisions"])] == not_recorded
+
+
+async def test_an_earlier_incident_s_snapshot_never_stands_in_for_a_missing_one(
+        tmp_path, monkeypatch):
+    """Both are on the one AI service of the only cluster, and core refuses
+    the second's breach."""
+    monkeypatch.setattr(run_loop, "Scheduler", lambda names: Scheduler(names, cooldown=0))
+    mix = [("ai-quality", "contested")] * 2
+    run_dir = make_run(tmp_path / "run", mix, clusters=1)
+
+    class Client(CoreAPIClient):
+        async def _request(self, method, path, **kwargs):
+            if night.state["done"] == 1 and (method, path) == ("POST", "/assessments"):
+                raise httpx.ReadError("refused by the test")
+            return await super()._request(method, path, **kwargs)
+
+    async with session(run_dir, mix=mix, client=Client) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        first, second = night.write_report("x")["incidents"]
+    assert first["scored_service"] == second["scored_service"]
+    assert [bool(night._read_incident(n)["result"]["snapshot"]) for n in (0, 1)] == [True, False]
+    assert not second["foreign_changes"]
+
+
+def test_a_write_cut_short_leaves_the_state_as_it_was(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    before = run_loop.read_state(run_dir)
+    real = Path.write_text
+
+    def half(path, text, *args, **kwargs):
+        real(path, text[:len(text) // 2], *args, **kwargs)
+        raise Killed
+
+    monkeypatch.setattr(Path, "write_text", half)
+    with pytest.raises(Killed):
+        run_loop.write_state(run_dir, {**before, "done": 2})
+    assert run_loop.read_state(run_dir) == before
 
 
 async def test_an_incident_that_breaks_the_pipeline_costs_that_one(tmp_path, monkeypatch):
@@ -469,7 +531,26 @@ async def test_a_resume_refuses_a_manifest_that_changed_under_the_same_name(tmp_
     assert breaches(run_dir) == 0
 
 
+def test_the_command_reports_a_run_whose_fleet_changed(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    real = run_loop.manifest
+    monkeypatch.setattr(run_loop, "manifest", lambda service: {**real(service), "kind": "Other"})
+    with night_shift.core_for(run_dir) as core:
+        assert night_shift._drive_night(run_dir, core) == 1
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["done"] == 0
+    assert run_loop._START_COMMIT in report["header"]["stopped_by"]
+
+
 # -- the caps ---------------------------------------------------------------------
+
+# Anthropic's documentation, read 2026-12-29. A forced tool call is answered 400
+# by these: https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
+NO_FORCED_TOOL = {"claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-6",
+                  "claude-sonnet-5-5", "claude-sonnet-5-6"}
+# and any call 404: https://platform.claude.com/docs/en/about-claude/model-deprecations
+RETIRED = {"claude-sonnet-4-20250514"}
+
 
 ANSWERS = {
     "SnapshotSummary": {"summary": "s", "notable_omissions": [], "confidence": 0.5},
@@ -489,7 +570,8 @@ ANSWERS = {
 @pytest.fixture
 def model(monkeypatch):
     """Common's own Anthropic client over a fake transport: 1,000 tokens in and
-    100 out per answer, or whatever ``model.answer`` is set to return."""
+    100 out per answer, or whatever ``model.answer`` is set to return. A model
+    that would refuse the request refuses it here."""
     class Model:
         requests = 0
         stop_reason = "tool_use"
@@ -500,21 +582,30 @@ def model(monkeypatch):
 
         def handle(self, request):
             self.requests += 1
-            name = json.loads(request.content)["tools"][0]["name"]
-            body = self.answer(name)
+            asked = json.loads(request.content)
+            name = asked["tools"][0]["name"]
+            if asked["model"] in RETIRED:
+                body = 404
+            elif asked["model"] in NO_FORCED_TOOL and asked["tool_choice"]["type"] in ("any", "tool"):
+                body = 400
+            else:
+                body = self.answer(name)
             if isinstance(body, Exception):
                 raise body
             if isinstance(body, int):
                 return httpx.Response(body, json={"type": "error", "error": {
-                    "type": "not_found_error", "message": "no such model"}})
+                    "type": {400: "invalid_request_error", 404: "not_found_error"}[body],
+                    "message": "refused by the test"}})
             return httpx.Response(200, json={
-                "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+                "id": "msg_1", "type": "message", "role": "assistant", "model": asked["model"],
                 "content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": body}],
                 "stop_reason": self.stop_reason, "stop_sequence": None,
                 "usage": {"input_tokens": 1000, "output_tokens": 100}})
 
     fake = Model()
     monkeypatch.delenv("NTHLAYER_LLM_STUB")
+    # The summary's, which the command sets before common is imported.
+    monkeypatch.setattr(llm_structured, "DEFAULT_MODEL", night_shift.DEFAULT_MODEL)
     monkeypatch.setattr(llm_structured, "_anthropic_client", instructor.from_anthropic(Anthropic(
         api_key="not-a-key",
         http_client=httpx.Client(transport=httpx.MockTransport(fake.handle)))))
@@ -554,6 +645,15 @@ def test_the_command_counts_a_paid_night_s_calls(tmp_path, model):
     report = json.loads((run_dir / "report.json").read_text())
     assert (report["header"]["stopped_by"], report["done"]) == (run_loop.BY_USD, 1)
     assert report["cost"]["calls"] == model.requests > 0
+
+
+@pytest.mark.parametrize("refusing", ["claude-sonnet-5-5", "claude-sonnet-4-20250514"])
+async def test_a_model_that_refuses_the_pipeline_s_calls_ends_the_night(
+        tmp_path, model, monkeypatch, refusing):
+    """So a default that did would fail the tests above."""
+    monkeypatch.setattr(llm_structured, "DEFAULT_MODEL", refusing)
+    reason, report = await _capped(tmp_path, model=refusing)
+    assert (reason, report["cost"]["calls"]) == (run_loop.NO_MODEL, 0)
 
 
 async def test_the_token_cap_needs_no_price(tmp_path, model):
@@ -617,6 +717,28 @@ async def test_hours_end_a_night_that_would_wait_for_a_cluster(tmp_path):
     assert time.monotonic() - began < 60
 
 
+async def test_a_cascade_on_a_used_cluster_waits_its_lead_longer(tmp_path, monkeypatch):
+    """Its first breach comes that long before its start."""
+    mix = [("cascade", "contested")]
+    run_dir = make_run(tmp_path / "run", mix, clusters=1)
+
+    class Slept(Exception):
+        pass
+
+    async def sleep(seconds):
+        raise Slept(seconds)
+
+    async with session(run_dir, mix=mix) as night:
+        cluster = night.scheduler.next_cluster()
+        night.state["last_posted"] = {cluster: time.time()}
+        lead = signal_lead(night._incident(0, cluster).case)
+        assert lead >= 60
+        monkeypatch.setattr(run_loop, "asyncio", SimpleNamespace(sleep=sleep))
+        with pytest.raises(Slept) as slept:
+            await night.run()
+    assert slept.value.args[0] == pytest.approx(COOLDOWN_SECONDS + lead, abs=20)
+
+
 async def test_time_spent_waiting_counts_when_a_night_is_stopped(tmp_path):
     run_dir = make_run(tmp_path / "run", clusters=1)
     elapsed = lambda: run_loop.read_state(run_dir)["elapsed_seconds"]  # noqa: E731
@@ -659,7 +781,7 @@ def test_the_meter_counts_each_request_of_a_retried_call(tmp_path, model, call):
     meter = Meter(tmp_path / "calls.jsonl", PRICE)
     meter.install(llm_structured._get_anthropic_client())
     meter.incident = 7
-    call("s", "u", Answer, model="claude-sonnet-5-5")
+    call("s", "u", Answer, model=night_shift.DEFAULT_MODEL)
     assert model.requests == 2
     assert meter.usage(7) == Usage(input_tokens=2000, output_tokens=200, calls=2)
     assert meter.usage(6) == Usage()
@@ -671,7 +793,7 @@ def test_the_meter_counts_what_the_sdk_sends_again(tmp_path, model):
     model.answer = lambda name: next(answers)
     meter = Meter(tmp_path / "calls.jsonl", PRICE)
     meter.install(llm_structured._get_anthropic_client())
-    llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+    llm_structured.structured_call("s", "u", Answer, model=night_shift.DEFAULT_MODEL)
     assert model.requests == 3
     assert meter.usage(-1) == Usage(1000, 100, calls=1, uncounted_calls=2)
     assert meter.tokens() == 3300
@@ -683,7 +805,7 @@ def test_an_answer_cut_off_is_counted_once(tmp_path, model):
     meter = Meter(tmp_path / "calls.jsonl", PRICE)
     meter.install(llm_structured._get_anthropic_client())
     with pytest.raises(Exception):  # noqa: B017 - Instructor's, whichever it is
-        llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+        llm_structured.structured_call("s", "u", Answer, model=night_shift.DEFAULT_MODEL)
     n = model.requests
     assert meter.usage(-1) == Usage(1000 * n, 100 * n, calls=n) != Usage()
 
@@ -698,7 +820,7 @@ def test_an_answer_that_comes_late_counts_for_the_incident_that_asked(tmp_path, 
     model.answer = answer
     meter.install(llm_structured._get_anthropic_client())
     meter.incident = 7
-    llm_structured.structured_call("s", "u", Answer, model="claude-sonnet-5-5")
+    llm_structured.structured_call("s", "u", Answer, model=night_shift.DEFAULT_MODEL)
     assert (meter.usage(7).calls, meter.usage(8)) == (1, Usage())
 
 
@@ -795,6 +917,22 @@ def test_a_core_slow_to_answer_while_it_starts_is_waited_for(tmp_path, monkeypat
 
         threading.Thread(target=serve, daemon=True).start()
         Core(run_dir, process, server.getsockname()[1]).wait_ready()
+
+
+def test_a_core_is_on_record_before_it_is_waited_for(tmp_path, monkeypatch):
+    """A kill while it starts must leave it where a resume can find it."""
+    run_dir = make_run(tmp_path / "run")
+    seen = []
+
+    def wait_ready(core):
+        seen.append((run_loop.read_state(run_dir)["core"], {"pid": core.pid, "port": core.port}))
+        raise Killed
+
+    monkeypatch.setattr(Core, "wait_ready", wait_ready)
+    with pytest.raises(Killed), night_shift.core_for(run_dir):
+        pass
+    ((recorded, started),) = seen
+    assert recorded == started
 
 
 def test_a_core_that_ignores_the_signal_is_killed(tmp_path, monkeypatch):
@@ -1005,13 +1143,18 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
         _until(lambda: _state(tmp_path).get("done", 0) >= 3)
         (run_dir,) = tmp_path.iterdir()
         again = command("run", "--resume", run_dir.name, "--out", tmp_path)
-        assert subprocess.run(again, env=env, capture_output=True).returncode == 2  # in use
+        bench = command("bench", run_dir.name, "--out", tmp_path)
+        serving = run_loop.read_state(run_dir)["core"]
+        for refused in (again, bench):  # the run is in use
+            assert subprocess.run(refused, env=env, capture_output=True, timeout=60).returncode == 2
+        assert _answers(serving["port"])
         night.send_signal(signal.SIGKILL)
         night.wait()
         core = _state(tmp_path)["core"]
         assert _answers(core["port"])  # the kill left it running
         # Without the stub, a resume would go on with a paid model.
-        paid = {k: v for k, v in env.items() if k != "NTHLAYER_LLM_STUB"} | PAID_ENV
+        paid = {k: v for k, v in env.items() if k != "NTHLAYER_LLM_STUB"} | PAID_ENV | {
+            "ANTHROPIC_BASE_URL": "http://127.0.0.1:9"}  # were it to, not from a test
         assert subprocess.run(again, env=paid, capture_output=True).returncode == 2
         state = run_loop.read_state(run_dir)
         run_loop.write_state(run_dir, {**state, "versions": [VERSIONS]})
@@ -1045,19 +1188,24 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
     assert approvals == by_verb["approve"] == report["decisions"]["approved"]
 
 
-@pytest.mark.parametrize("told", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT], ids=lambda s: s.name)
-def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told):
+@pytest.mark.parametrize(("told", "after", "unbuffered"), [
+    (signal.SIGTERM, 0, ""), (signal.SIGHUP, 0, ""), (signal.SIGINT, 0, "1"),
+    (signal.SIGTERM, 2, "1")], ids=str)
+def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told, after, unbuffered):
     """With nobody left to read what it prints: a closed terminal, or a
-    ``| tee`` that died of the same Ctrl-C."""
+    ``| tee`` that died of the same Ctrl-C, or ``after`` incidents before.
+    ``unbuffered``, a line fails as it is printed; else at the next flush."""
     out = tmp_path / "new" / "out"
     night = subprocess.Popen(command("run", "--incidents", 9, "--out", out),
-                             stdout=subprocess.PIPE)
+                             env={**os.environ, "PYTHONUNBUFFERED": unbuffered}, stdout=subprocess.PIPE)
     try:
         _until(lambda: _state(out).get("done", 0) >= 1)
         core = _state(out)["core"]
         port = core["port"]
         assert os.getsid(core["pid"]) != os.getsid(night.pid)  # a Ctrl-C is not core's too
         night.stdout.close()
+        unread = _state(out)["done"]
+        _until(lambda: _state(out)["done"] >= unread + after)
         night.send_signal(told)
         assert night.wait(60) == 130
     finally:

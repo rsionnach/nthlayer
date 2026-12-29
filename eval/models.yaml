@@ -13,9 +13,13 @@ claude-sonnet-4-20250514:
   price: {input: 3, output: 15}
   # Retired 2026-06-15: calls to it are answered 404
   # (https://platform.claude.com/docs/en/about-claude/model-deprecations).
-claude-sonnet-5-5:
-  # Training data cutoff June 2026. Its page and the pricing page, read
+claude-sonnet-5:
+  # Training data cutoff January 2026. Its page and the pricing page, read
   # 2026-12-29 (https://platform.claude.com/docs/en/about-claude/pricing).
-  cutoff: 2026-06-30
-  source: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+  cutoff: 2026-01-31
+  source: https://platform.claude.com/docs/en/models/sonnet-5/overview
   price: {input: 2, output: 10}
+# Not Sonnet 5.5 or 5.6, Opus 5.5 or 5.6, or Fable 5.1 or 5.2: they answer 400
+# to a forced tool call, the only kind nthlayer-common's structured calls make
+# (opensrm-s6f4m; read 2026-12-29:
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools).
