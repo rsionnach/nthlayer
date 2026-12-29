@@ -41,6 +41,9 @@ Everything is in `sim-output/<run-id>/`: `report.md` to read, `report.json`,
 `incidents/<n>.json` with each incident, its answer key and what the pipeline
 made of it, `core.db`, and the logs (`core.log`, `workers.log`).
 
+Ctrl-C, SIGTERM or closing the terminal waits for the model call in flight,
+then writes the report and stops the core.
+
 A run can be stopped at any point, `kill -9` included, and resumed with the
 settings it began with. One incident can be lost to it: one stopped while its
 signals were being posted is reported as failed, not posted again. A run that

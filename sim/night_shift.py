@@ -272,14 +272,30 @@ def _night(run_dir: Path, new: dict | None) -> int:
             print("The components changed since the run stopped; the report will say so")
             write_state(run_dir, {**state, "versions": [*state["versions"], running]})
     _log_to(run_dir / "workers.log")
-    # A stop from outside ends the night as Ctrl-C does, core included.
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    _stop_as_ctrl_c_does()
     try:
         with core_for(run_dir) as core:
             return _drive_night(run_dir, core)
     except CoreError as exc:
         print(f"night_shift: {exc}\nGo on with: --resume {run_dir.name}", file=sys.stderr)
         return 1
+
+
+def _stop_as_ctrl_c_does() -> None:
+    """A stop from outside, or the terminal closing, ends the command in order,
+    core included: core is in its own session, so neither reaches it."""
+    stops = [signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:  # nohup ignores it
+        stops.append(signal.SIGHUP)
+
+    def stop(signum: int, frame: Any) -> None:
+        # One stop can come twice, as from uv, which passes on what we got too.
+        for one in stops:
+            signal.signal(one, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    for one in stops:
+        signal.signal(one, stop)
 
 
 def _drive_night(run_dir: Path, core: Any) -> int:
@@ -291,6 +307,9 @@ def _drive_night(run_dir: Path, core: Any) -> int:
     async def go() -> str:
         try:
             return await night.run()
+        except asyncio.CancelledError:
+            print("Stopping, once the model call in flight has ended", flush=True)
+            raise
         finally:
             await client.close()
 
@@ -335,7 +354,7 @@ def _bench(args: argparse.Namespace) -> int:
     from sim.core_process import CoreError
 
     run_dir = find_run(args.out.resolve(), args.run_id)
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    _stop_as_ctrl_c_does()
     try:
         with only_one(run_dir), core_for(run_dir) as core:
             print(f"Core serves {run_dir.name} at {core.url}. In another terminal, from the "

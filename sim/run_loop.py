@@ -67,10 +67,11 @@ BY_USD = "--max-usd"
 BY_TOKENS = "--max-tokens"
 NO_MODEL = "no model call was answered in 3 incidents in a row"
 _NO_MODEL_INCIDENTS = 3
+_START_COMMIT = "check out the commit the run started on, or start a new run"
 
 
 class RunChanged(RuntimeError):
-    """The code no longer generates the incident this run posted."""
+    """The code no longer generates this run's fleet, or an incident it posted."""
 
 
 @dataclass(frozen=True)
@@ -93,9 +94,8 @@ def create_run(run_dir: Path, settings: Settings, versions: dict) -> None:
     """A new run's directory, its fleet's manifests and its first state."""
     (run_dir / "manifests").mkdir(parents=True)
     (run_dir / "incidents").mkdir()
-    for service in _services(settings):
-        (run_dir / "manifests" / f"{service['name']}.yaml").write_text(
-            yaml.safe_dump(manifest(service), sort_keys=False))
+    for name, text in _manifests(settings).items():
+        (run_dir / "manifests" / name).write_text(text)
     write_state(run_dir, {
         "settings": asdict(settings), "versions": [versions], "core": None,
         "done": 0, "elapsed_seconds": 0.0, "current": None, "held": [],
@@ -108,6 +108,11 @@ def service_count(settings: Settings) -> int:
 
 def _services(settings: Settings) -> list[dict]:
     return [s for c in build_fleet(settings.seed, settings.clusters) for s in c.services]
+
+
+def _manifests(settings: Settings) -> dict[str, str]:
+    return {f"{service['name']}.yaml": yaml.safe_dump(manifest(service), sort_keys=False)
+            for service in _services(settings)}
 
 
 def read_state(run_dir: Path) -> dict:
@@ -163,6 +168,10 @@ class Night:
             self._save()  # the time since the last incident, for --hours
 
     async def _run(self) -> str:
+        on_disk = {p.name: p.read_text() for p in (self.run_dir / "manifests").iterdir()}
+        if on_disk != _manifests(self.settings):
+            raise RunChanged("sim/ no longer generates the fleet this run began with: "
+                             + _START_COMMIT)
         for name, module in (("correlate", self.correlate), ("respond", self.respond)):
             await module.restore_state(self.state["modules"].get(name))
         if self.state["current"]:
@@ -336,7 +345,7 @@ class Night:
         """The key that judges an incident must be the one it was posted with."""
         if self._read_incident(incident.n)["case"] != _plain(incident.raw):
             raise RunChanged(f"sim/ no longer generates incident {incident.n} as this run posted "
-                             "it: check out the commit the run started on, or start a new run")
+                             "it: " + _START_COMMIT)
 
     def write_report(self, stopped_by: str) -> dict:
         """``report.json`` and ``report.md`` from the incidents done so far."""

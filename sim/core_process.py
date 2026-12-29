@@ -24,6 +24,7 @@ import httpx
 HOST = "127.0.0.1"
 START_SECONDS = 60
 STOP_SECONDS = 15
+ANSWER_SECONDS = 5
 # Core reads this one to demand tokens; a night's core is open on loopback.
 _NOT_FOR_CORE = ("NTHLAYER_CORE_TOKENS_FILE",)
 
@@ -58,7 +59,10 @@ class Core:
         while time.monotonic() < deadline:
             if not self.alive():
                 raise CoreError(f"core stopped while starting; see {self.run_dir / 'core.log'}")
-            catalogue = _catalogue(self.port)
+            try:
+                catalogue = _catalogue(self.port)
+            except CoreError:  # slow to answer, as it can be while it starts
+                continue
             if catalogue is not None and _is_of(catalogue, self.run_dir):
                 if catalogue["manifests"] != services:
                     raise CoreError(f"core loaded {catalogue['manifests']} of {services} manifests; "
@@ -128,7 +132,7 @@ def _catalogue(port: int) -> dict | None:
     answers as a core that is ready."""
     try:
         # trust_env off: a proxy setting must not send this to another host.
-        answer = httpx.get(f"{core_url(port)}/ready", timeout=5, trust_env=False)
+        answer = httpx.get(f"{core_url(port)}/ready", timeout=ANSWER_SECONDS, trust_env=False)
         catalogue = answer.json()["checks"]["catalogue"]
         return catalogue if {"directory", "manifests"} <= catalogue.keys() else None
     except httpx.TimeoutException as exc:

@@ -433,6 +433,17 @@ async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_pat
             await night.run()
 
 
+async def test_a_resume_refuses_a_fleet_the_code_no_longer_generates(tmp_path, monkeypatch):
+    """Core would hold no manifest for a service whose name changed."""
+    run_dir = make_run(tmp_path / "run")
+    real = run_loop.manifest
+    monkeypatch.setattr(run_loop, "manifest", lambda service: {**real(service), "kind": "Other"})
+    async with session(run_dir) as night:
+        with pytest.raises(run_loop.RunChanged):
+            await night.run()
+    assert breaches(run_dir) == 0
+
+
 # -- the caps ---------------------------------------------------------------------
 
 ANSWERS = {
@@ -745,6 +756,22 @@ def test_a_left_over_core_that_does_not_stop_is_an_error(tmp_path, monkeypatch):
         stop_left_over(run_dir, core.pid, core.port)
 
 
+def test_a_core_slow_to_answer_while_it_starts_is_waited_for(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    monkeypatch.setattr(core_process, "ANSWER_SECONDS", 0.2)
+    body = json.dumps({"checks": {"catalogue": {
+        "directory": str(run_dir / "manifests"), "manifests": 2}}}).encode()
+    with (socket.create_server(("127.0.0.1", 0)) as server,
+          subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as process):
+        def serve():
+            with server.accept()[0], server.accept()[0] as second:  # the first gets no answer
+                second.recv(4096)
+                second.sendall(b"HTTP/1.0 200 OK\r\n\r\n" + body)
+
+        threading.Thread(target=serve, daemon=True).start()
+        Core(run_dir, process, server.getsockname()[1]).wait_ready(2)
+
+
 def test_a_core_that_ignores_the_signal_is_killed(tmp_path, monkeypatch):
     deaf = subprocess.Popen([sys.executable, "-c", "import signal, time\n"
                              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -993,7 +1020,8 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
     assert approvals == by_verb["approve"] == report["decisions"]["approved"]
 
 
-def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path):
+@pytest.mark.parametrize("told", [signal.SIGTERM, signal.SIGHUP], ids=lambda s: s.name)
+def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told):
     out = tmp_path / "new" / "out"
     night = subprocess.Popen(command("run", "--incidents", 9, "--out", out),
                              stdout=subprocess.DEVNULL)
@@ -1002,7 +1030,7 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path):
         core = _state(out)["core"]
         port = core["port"]
         assert os.getsid(core["pid"]) != os.getsid(night.pid)  # a Ctrl-C is not core's too
-        night.terminate()
+        night.send_signal(told)
         assert night.wait(60) == 130
     finally:
         night.kill()
@@ -1011,8 +1039,33 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path):
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
 
 
-@pytest.mark.parametrize(("stop", "code"), [("bench", 0), ("core", 1)])
-def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, code):
+@pytest.fixture
+def hangup():
+    """This process's own SIGHUP, as a program started in a terminal has it."""
+    kept = {s: signal.signal(s, signal.SIG_DFL) for s in (signal.SIGHUP, signal.SIGTERM)}
+    yield signal.SIGHUP
+    for s, handler in kept.items():
+        signal.signal(s, handler)
+
+
+@pytest.mark.parametrize("first", [signal.SIGTERM, signal.SIGHUP], ids=lambda s: s.name)
+def test_a_stop_that_comes_twice_does_not_cut_itself_short(hangup, first):
+    night_shift._stop_as_ctrl_c_does()
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(first)
+    signal.raise_signal(signal.SIGTERM)
+    signal.raise_signal(signal.SIGHUP)
+
+
+def test_a_night_under_nohup_outlives_its_terminal(hangup):
+    signal.signal(hangup, signal.SIG_IGN)
+    night_shift._stop_as_ctrl_c_does()
+    signal.raise_signal(hangup)
+
+
+@pytest.mark.parametrize(("stop", "told", "code"), [
+    ("bench", signal.SIGTERM, 0), ("bench", signal.SIGHUP, 0), ("core", signal.SIGTERM, 1)])
+def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, told, code):
     run_dir = make_run(tmp_path / "run")
     asyncio.run(_one_night(run_dir))
     bench = subprocess.Popen(command("bench", "run", "--out", tmp_path), env={**os.environ, **HOSTILE},
@@ -1023,7 +1076,7 @@ def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, code):
         assert len(httpx.get(f"{core_url(port)}/cases", params={"state": "resolved"}).json()) == 2
         with pytest.raises(subprocess.TimeoutExpired):
             bench.wait(1)
-        os.kill({"bench": bench.pid, "core": _state(tmp_path)["core"]["pid"]}[stop], signal.SIGTERM)
+        os.kill({"bench": bench.pid, "core": _state(tmp_path)["core"]["pid"]}[stop], told)
         assert bench.wait(30) == code
     finally:
         bench.kill()
