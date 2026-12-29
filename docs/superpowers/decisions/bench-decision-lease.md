@@ -14,12 +14,12 @@ and the approver had been told "approved".
 The Bench now writes every approve and reject like this:
 
 1. Take core's **named lease** `bench-decision-<case id>`
-   (`POST /leases/{name}`) for 5 minutes. If another Bench has it, say so and
+   (`POST /leases/{name}`) for up to 6 minutes. If another Bench has it, say so and
    send nothing.
 2. **Read the case again.** If it no longer takes this decision (closed,
-   rejected, a newer proposal, or approved since a reject was asked for), say
-   what changed and send nothing.
-3. Write, then release the lease.
+   rejected, a newer proposal, or approved since a reject was asked for), or it
+   cannot be read, say so and send nothing.
+3. Write, then release the lease, whether or not core confirmed the write.
 
 The lease is held only for steps 2 and 3, about as long as four or five
 requests. **It is not held while a dialog is open.**
@@ -57,10 +57,12 @@ one caller, and nothing but the Bench writes decisions today.
 ## What this does not cover
 
 - A decision written by anything other than the Bench.
-- A write that core takes only after the lease has run out. The lease is longer
-  than the check and one write with all of the client's retries.
+- A write that core did not confirm and takes only later, after the lease was
+  released or ran out. Keeping the lease would close most of that gap, and
+  would also stop everyone else from deciding during an outage. The lease is
+  longer than the check and one write with all of the client's retries.
 - A Bench that stops halfway through a write blocks decisions on that one case
-  until its lease ends, at most 5 minutes.
+  until its lease ends, at most 6 minutes.
 - A core before 5.3.0 has no named leases. The Bench then makes the check
   without one.
 - Showing who is looking at a case. The Bench spec's "leased by X" indicator is
