@@ -247,6 +247,34 @@ run() {
         bash "$WORK/$name.sh" </dev/null >"$WORK/$name.out" 2>&1 || rc=$?
 }
 
+# read_argv: sets argv to what the bench stub was run with, empty if it was not.
+read_argv() {
+    argv=()
+    [[ -e "$WORK/log.bench" ]] && mapfile -t argv < "$WORK/log.bench"
+    return 0
+}
+# run_tty <exit status bench gives> [env...]: cmd_demo in a terminal; sets rc
+# and argv, bench's.
+run_tty() {
+    local bench_rc=$1; shift
+    rm -f "$WORK/log".*
+    rc=0
+    env "$@" PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC="$bench_rc" \
+        script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-tty.out" 2>&1 </dev/null || rc=$?
+    read_argv
+}
+# check_argv <case> <operator>: bench ran against the demo core as <operator>.
+check_argv() {
+    local got want
+    got="$(printf '%s|' "${argv[@]-}")"
+    want="$(printf '%s|' "$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=$2")"
+    if [[ "$got" == "$want" ]]; then
+        pass "$1: ran $got"
+    else
+        fail "$1: bench argv '$got', want '$want' (see $WORK/demo*.out)"
+    fi
+}
+
 echo "Test 1: nthlayer-bench's CLI defines the flags demo.sh passes it"
 for flag in --core-url --operator; do
     if grep -q "add_argument(\"$flag\"" "$BENCH_DIR/src/nthlayer_bench/cli.py"; then
@@ -330,12 +358,8 @@ fi
 run demo CURL_OK=1 "$OPERATOR_ENV=Ada Lovelace"
 printed="$(sed -n 's/.*run it in one: //p' "$WORK/demo.out")"
 env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" bash -c "$printed" >/dev/null 2>&1 || true
-want=("$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=Ada Lovelace")
-if [[ -e "$WORK/log.bench" && "$(cat "$WORK/log.bench")" == "$(printf '%s\n' "${want[@]}")" ]]; then
-    pass "the command it prints runs: $printed"
-else
-    fail "the command it prints, '$printed', gave bench '$(tr '\n' '|' < "$WORK/log.bench" 2>/dev/null)', want '$(printf '%s|' "${want[@]}")'"
-fi
+read_argv
+check_argv "the command it prints, $printed" "Ada Lovelace"
 
 echo "Test 6: in a terminal, cmd_demo runs bench against the demo core"
 login="$(id -un 2>/dev/null)" || login="uid-$(id -u)"
@@ -344,29 +368,6 @@ if [[ "$login" != "$DEFAULT_OPERATOR" ]]; then
 else
     fail "run this as a user not called '$login': the Bench would refuse its a and x"
 fi
-# run_tty <exit status bench gives> [env...]: cmd_demo in a terminal; sets rc
-# and argv, bench's.
-run_tty() {
-    local bench_rc=$1; shift
-    rm -f "$WORK/log".*
-    rc=0
-    env "$@" PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC="$bench_rc" \
-        script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-tty.out" 2>&1 </dev/null || rc=$?
-    argv=()
-    [[ -e "$WORK/log.bench" ]] && mapfile -t argv < "$WORK/log.bench"
-    return 0
-}
-# check_argv <case> <operator>: bench ran against the demo core as <operator>.
-check_argv() {
-    local got want
-    got="$(printf '%s|' "${argv[@]-}")"
-    want="$(printf '%s|' "$BENCH_SCRIPT" --core-url http://localhost:8000 "--operator=$2")"
-    if [[ "$got" == "$want" ]]; then
-        pass "$1: ran $got"
-    else
-        fail "$1: bench argv '$got', want '$want' (see $WORK/demo-tty.out)"
-    fi
-}
 for want_rc in 0 3; do
     run_tty $want_rc
     check_argv "no name given" "$login"

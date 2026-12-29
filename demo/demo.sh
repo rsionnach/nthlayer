@@ -759,16 +759,18 @@ cmd_demo() {
     open_url "$budget_url"
 
     # The demo core has no tokens, so the Bench takes an approve or a reject
-    # only from a named operator. Blank is no name to the Bench either. One
-    # argument, or a name that starts with a dash would read as a flag.
-    # [opensrm-b0pd0]
+    # only from a named operator [opensrm-b0pd0].
     local operator="${NTHLAYER_OPERATOR:-}"
-    [[ -n "${operator//[[:space:]]/}" ]] || operator="$(id -un 2>/dev/null)" \
-        || operator="uid-$(id -u)"  # a user with no name, as in some containers
+    if [[ -z "${operator//[[:space:]]/}" ]]; then  # blank is no name to the Bench
+        # A user in a container may have a uid and no name.
+        operator="$(id -un 2>/dev/null)" || operator="uid-$(id -u)"
+    fi
 
+    # --operator=NAME, because a name that starts with a dash would otherwise
+    # read as a flag.
     local -a bench_cmd=($RUN_BENCH nthlayer-bench --core-url "$CORE_URL" "--operator=$operator")
     if [[ -t 0 && -t 1 ]]; then
-        info "Starting nthlayer-bench against $CORE_URL (q quits)"
+        info "Starting nthlayer-bench as $operator (set NTHLAYER_OPERATOR to change it) against $CORE_URL (q quits)"
         "${bench_cmd[@]}"
     else
         warn "No terminal here for nthlayer-bench; run it in one:$(printf ' %q' "${bench_cmd[@]}")"

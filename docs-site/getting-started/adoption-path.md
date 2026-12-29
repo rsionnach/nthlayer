@@ -58,7 +58,7 @@ To try phase 3 before deploying anything, [run the stack locally](run-locally.md
 
 ## Sources
 
-- nthlayer: `README.md:82-91` (start with the compiler, nothing deployed); `demo/demo.sh:62-65` and `docs/integration-testing.md:242-250` (observe's error budgets come from generate's recording rules); `demo/demo.sh:681-684` (core env vars), `:393-406` (workers serve), `:1077-1081` (gate)
+- nthlayer: `README.md:82-91` (start with the compiler, nothing deployed); `demo/demo.sh:62-65` and `docs/integration-testing.md:242-250` (observe's error budgets come from generate's recording rules); `demo/demo.sh:681-684` (core env vars), `:393-406` (workers serve), `:1087-1091` (gate)
 - nthlayer-generate: `src/nthlayer_generate/demo.py:465-517` (apply, `--output-dir`, `--lint`); `src/nthlayer_generate/orchestration/handlers.py:52, 93, 146, 186, 356` (output files); validate and apply exit codes from nthlayer-generate 7.2.3, run 2026-12-28
 - nthlayer-core: `src/nthlayer_core/cli.py:16-18` (serve, default port 8000); `src/nthlayer_core/server.py:87-108` (`NTHLAYER_STORE_PATH`, `NTHLAYER_MANIFESTS_DIR`)
 - nthlayer-workers: `src/nthlayer_workers/cli.py:33-38` (serve flags), `:81-87` (gate flags), `:193-201`, `:276-281` (gate exit codes); `src/nthlayer_workers/measure/adapters/prometheus.py:249` (reads the error-budget series); `src/nthlayer_workers/observe/gate/evaluator.py:13-24` (thresholds from tier)

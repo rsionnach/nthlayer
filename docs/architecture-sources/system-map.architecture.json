@@ -130,7 +130,7 @@
    "icon": "sync",
    "label": "nthlayer-workers",
    "sublabel": "observe, measure, correlate, respond, learn",
-   "explanation": "Five modules, run as ten timed jobs. Each job runs in one process at a time, the one that holds its lease in core, so a second process can stand by. Observe tracks SLOs, measure scores judgment SLOs, correlate groups signals into situations, respond drafts incident actions, learn closes the loop by recording outcomes. Source: Module intervals: observe 60s, measure 60s, correlate 10s, respond 30s, learn 60s. nthlayer-workers/src/nthlayer_workers/cli.py, leases.py.",
+   "explanation": "Five components, run as ten modules on timers. Each module runs in one process at a time, the one that holds its lease in core, so a second process can stand by. Observe tracks SLOs, measure scores judgment SLOs, correlate groups signals into situations, respond drafts incident actions, learn closes the loop by recording outcomes. Source: Main intervals: observe 60s, measure 60s, correlate 10s, respond 30s, learn 60s. nthlayer-workers/src/nthlayer_workers/cli.py, leases.py.",
    "drilldowns": [
     {
      "href": "inside-workers.html",

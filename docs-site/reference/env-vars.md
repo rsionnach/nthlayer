@@ -73,6 +73,7 @@ sources:
     - nthlayer-override-adapter:NTHLAYER_OVERRIDE_ADAPTER_CONFIG
     - nthlayer-override-adapter:OTEL_SDK_DISABLED
     - nthlayer-common:NTHLAYER_MODEL
+    - nthlayer-common:NTHLAYER_CORE_TOKEN
     - nthlayer-common:NTHLAYER_LLM_TIMEOUT
     - nthlayer-common:NTHLAYER_LLM_STUB
     - nthlayer-common:ANTHROPIC_API_KEY
@@ -191,7 +192,7 @@ The adapter also reads the OTLP variables in the [nthlayer-common](#nthlayer-com
 
 ## nthlayer-common
 
-Read inside the library, so they apply to whichever process imports the module: workers for the model and deployment settings, workers and the override adapter for telemetry. Paths are under `src/nthlayer_common/`.
+Read inside the library, so they apply to whichever process imports the module: workers for the model and deployment settings, workers, Bench and the override adapter for the core token, workers and the override adapter for telemetry. Paths are under `src/nthlayer_common/`.
 
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
@@ -203,6 +204,7 @@ Read inside the library, so they apply to whichever process imports the module: 
 | `OPENAI_API_BASE` | per provider | `llm.py:284`; `llm_structured.py:50` | [Workers](../runtime/workers.md#language-model) |
 | `AZURE_OPENAI_ENDPOINT` | empty | `llm.py:336` | [Workers](../runtime/workers.md#language-model) |
 | `NTHLAYER_DEPLOYMENT_ID` | `default` | `cloudevents.py:27`, at import | [Workers](../runtime/workers.md) |
+| `NTHLAYER_CORE_TOKEN` | unset: no token is sent | `api_client.py:275`, when a core client is made without one | [Bench](../runtime/bench.md#who-core-says-you-are), [Workers](../runtime/workers.md) |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT` | none: events are not exported | `telemetry.py:240-253`, after any explicit endpoint | [Workers](../runtime/workers.md), [Override adapter](../runtime/override-adapter.md) |
 | `OTEL_SDK_DISABLED` | unset; only `true` disables | `telemetry.py:256-259` | [Workers](../runtime/workers.md) |
 | `OTEL_SERVICE_NAME` | the calling process's name | `telemetry.py:291` | [Override adapter](../runtime/override-adapter.md) |
