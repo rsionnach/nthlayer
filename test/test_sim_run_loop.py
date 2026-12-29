@@ -445,7 +445,21 @@ async def test_bench_serves_a_run_whose_fleet_has_since_grown(tmp_path, monkeypa
 
 
 async def test_a_resume_refuses_a_fleet_the_code_no_longer_generates(tmp_path, monkeypatch):
-    """Core would hold no manifest for a service whose name changed."""
+    """Core would hold no manifest for a service whose name changed. Nor does
+    the new fleet hold the cluster of the incident that ran."""
+    run_dir = make_run(tmp_path / "run")
+    async with session(run_dir) as night:
+        await night._run_incident(night._incident(0, night.scheduler.next_cluster()))
+    real = run_loop.build_fleet
+    monkeypatch.setattr(run_loop, "build_fleet", lambda seed, clusters: real(seed + 1, clusters))
+    async with session(run_dir) as night:
+        assert night.state["last_posted"].keys() - night.fleet.keys()
+        with pytest.raises(run_loop.RunChanged):
+            await night.run()
+    assert breaches(run_dir) == 1
+
+
+async def test_a_resume_refuses_a_manifest_that_changed_under_the_same_name(tmp_path, monkeypatch):
     run_dir = make_run(tmp_path / "run")
     real = run_loop.manifest
     monkeypatch.setattr(run_loop, "manifest", lambda service: {**real(service), "kind": "Other"})

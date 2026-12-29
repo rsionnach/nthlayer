@@ -146,8 +146,6 @@ class Night:
         self.fleet = {c.name: c for c in build_fleet(self.settings.seed, self.settings.clusters)}
         self.mix = night_mix(self.settings.incidents, self.settings.seed)
         self.scheduler = Scheduler(list(self.fleet))
-        for cluster, at in self.state["last_posted"].items():
-            self.scheduler.record(cluster, at)
         self.meter = Meter(run_dir / "calls.jsonl", self.settings.price)
         self.config = RunConfig(model=self.settings.model)
         self.correlate = correlate_module(self.config, client)
@@ -168,6 +166,8 @@ class Night:
         if on_disk != _manifests(self.settings):
             raise RunChanged("sim/ no longer generates the fleet this run began with: "
                              + _START_COMMIT)
+        for cluster, at in self.state["last_posted"].items():
+            self.scheduler.record(cluster, at)
         for name, module in (("correlate", self.correlate), ("respond", self.respond)):
             await module.restore_state(self.state["modules"].get(name))
         if self.state["current"]:
