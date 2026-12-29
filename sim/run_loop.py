@@ -168,12 +168,11 @@ class Night:
         return reason
 
     def _reached(self) -> str | None:
-        """The cap the night has reached, checked between incidents: one in
-        flight is always finished, so a night can pass a cap by one."""
+        """The count or spending cap the night has reached, checked between
+        incidents: one in flight is always finished, so a night can pass a cap
+        by one. ``run`` holds the next start to ``--hours``."""
         if self.state["done"] >= self.settings.incidents:
             return ALL_RAN
-        if time.time() >= self._deadline():
-            return BY_HOURS
         usd = self.meter.usd()
         if usd is not None and usd >= self.settings.max_usd:
             return BY_USD
@@ -192,11 +191,15 @@ class Night:
         return make_incident(n, self.settings.seed, self.fleet[cluster], shape, clarity)
 
     async def _run_incident(self, incident: Incident) -> None:
-        known = await snapshot_ids(self.client)
+        try:
+            known = await snapshot_ids(self.client)
+        except Exception as exc:  # nothing is posted yet: end the session, and a resume runs it
+            self._need_core()
+            raise CoreError(f"core is running and did not answer: {exc}") from exc
         changes = [s for s in incident.case.signals if s["kind"] == "change"]
         self._write_incident(incident, "started")
         self._save(current={
-            "n": incident.n, "cluster": incident.cluster, "phase": "started", "failure": None,
+            "n": incident.n, "cluster": incident.cluster, "phase": "started",
             "known_snapshots": sorted(known),
             # As ``post_signals`` will draw them, for a resume that cannot ask it.
             "change_ids": assign_change_ids(changes, self._change_rng(incident))})

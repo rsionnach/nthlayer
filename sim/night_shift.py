@@ -340,7 +340,8 @@ def _bench(args: argparse.Namespace) -> int:
                   "    uv run --frozen --directory nthlayer-bench nthlayer-bench \\\n"
                   f"        --core-url {core.url} --operator \"$(id -un)\"\n\n"
                   "Ctrl-C stops it.", flush=True)
-            return core.process.wait() and 1
+            core.process.wait()
+            raise CoreError(f"core stopped; see {run_dir / 'core.log'}")
     except KeyboardInterrupt:
         return 0
     except CoreError as exc:

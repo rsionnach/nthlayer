@@ -13,9 +13,11 @@ import json
 import os
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -35,8 +37,8 @@ from nthlayer_common import llm_structured  # noqa: E402
 from nthlayer_common.api_client import CoreAPIClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from sim import night_shift, run_loop  # noqa: E402
-from sim.core_process import CoreError, core_url, launch, stop_left_over  # noqa: E402
+from sim import core_process, night_shift, run_loop  # noqa: E402
+from sim.core_process import Core, CoreError, core_url, launch, stop_left_over  # noqa: E402
 from sim.meter import Meter  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES  # noqa: E402
 from sim.report import Usage  # noqa: E402
@@ -107,11 +109,27 @@ async def test_a_night_runs_decides_and_reports(tmp_path):
     assert report["failures"]["isolation_checked"] == 3
     assert json.loads((run_dir / "report.json").read_text()) == report
     assert (run_dir / "report.md").stat().st_size
+    saved = json.loads((run_dir / "incidents" / "1.json").read_text())
+    assert {k: saved[k] for k in ("status", "n", "seed", "shape", "clarity")} == {
+        "status": "done", "n": 1, "seed": SEED, "shape": "own-deploy", "clarity": "contested"}
+
+
+async def test_what_the_modules_remember_outlives_the_session(tmp_path):
+    run_dir = make_run(tmp_path / "run")
+    async with session(run_dir) as night:
+        await night.run()
+        saved = {"correlate": await night.correlate.get_state(),
+                 "respond": await night.respond.get_state()}
+    assert saved["correlate"]["cursor"] and saved["respond"]
+    async with session(run_dir) as night:
+        await night.run()
+        assert {"correlate": await night.correlate.get_state(),
+                "respond": await night.respond.get_state()} == saved
 
 
 async def test_leave_open_keeps_the_latest_decidable_ones(tmp_path):
     decidable = ("no-cause", "absent")
-    mix = [decidable, decidable, ("own-deploy", "clear"), decidable]
+    mix = [decidable, decidable, ("own-deploy", "clear")]
     run_dir = make_run(tmp_path / "run", mix, leave_open=1)
     async with session(run_dir, mix=mix) as night:
         await night.run()
@@ -119,10 +137,22 @@ async def test_leave_open_keeps_the_latest_decidable_ones(tmp_path):
         waiting = {f"case-{p.incident_id}" for p in (await fetch_track_record(night.client)).proposals
                    if p.decision is Recorded.WAITING}
     decisions = [d for r in report["incidents"] for d in r["decisions"]]
-    # Incident 2 is the operator's own leave: it holds nobody's place.
+    # Incident 2 is the operator's own leave: it takes nobody's place.
     assert [(d["verb"], d["held"]) for d in decisions] == [
-        ("reject", False), ("reject", False), ("leave", False), ("leave", True)]
-    assert waiting == {decisions[2]["case_id"], decisions[3]["case_id"]}
+        ("reject", False), ("leave", True), ("leave", False)]
+    assert waiting == {decisions[1]["case_id"], decisions[2]["case_id"]}
+
+
+async def test_every_incident_a_cascade_opens_is_decided(tmp_path):
+    """Respond opens one for the breach and one for the dependency's."""
+    mix = [("cascade", "contested")]
+    run_dir = make_run(tmp_path / "run", mix)
+    async with session(run_dir, mix=mix) as night:
+        await night.run()
+        (incident,) = night.write_report("x")["incidents"]
+        track = await fetch_track_record(night.client)
+    assert [d["verb"] for d in incident["decisions"]] == ["approve", "approve"]
+    assert [p.decision for p in track.proposals] == [Recorded.APPROVED] * 2
 
 
 async def test_nothing_in_core_tells_what_was_injected(tmp_path):
@@ -257,27 +287,68 @@ async def test_a_night_killed_before_any_write_is_finished_by_a_resume(tmp_path,
         (n, phase) for n in (1, 2) for phase in (None, "started", "posted", "driven"))}
 
 
-async def test_a_core_that_dies_ends_the_session_and_a_resume_finishes(tmp_path):
+@pytest.mark.parametrize(("phase", "method", "failures"), [
+    (None, "GET", 0), ("started", "POST", 1), ("posted", "POST", 0), ("driven", "GET", 0)])
+async def test_a_core_that_dies_ends_the_session_and_a_resume_finishes(
+        tmp_path, phase, method, failures):
     """The modules log a core they cannot reach and carry on, so the night
-    would go on, failing every incident."""
+    would go on, failing every incident. Core dies in each phase of incident 1."""
     run_dir = make_run(tmp_path / "run")
 
     class Client(CoreAPIClient):
-        async def _request(self, method, path, **kwargs):
+        async def _request(self, asked, path, **kwargs):
             self.max_retries = 0  # not to wait out the backoff
-            if path == "/verdicts" and method == "POST" and night.state["done"] == 1:
+            now = (night.state["done"], (night.state["current"] or {}).get("phase"))
+            if now == (1, phase) and asked == method:
                 night.core.process.kill()
                 night.core.process.wait()
-            return await super()._request(method, path, **kwargs)
+            return await super()._request(asked, path, **kwargs)
 
     async with session(run_dir, client=Client) as night:
         with pytest.raises(CoreError):
             await night.run()
         assert night.write_report("x")["done"] == 1
+        assert (night.state["current"] or {}).get("phase") == phase
     async with session(run_dir) as night:
         assert await night.run() == run_loop.ALL_RAN
         report = night.write_report("x")
-    assert [r["failure"] for r in report["incidents"]] == [None] * 3
+    assert [bool(r["failure"]) for r in report["incidents"]] == [False, bool(failures), False]
+    assert [d["not_recorded"] for r in report["incidents"] for d in r["decisions"]
+            if d["not_recorded"]] == []
+
+
+@pytest.mark.parametrize(("phase", "path", "failed", "not_recorded"), [
+    ("started", "/assessments", [1], []), ("posted", "/assessments", [1], []),
+    ("driven", "/verdicts", [], [1])])
+async def test_a_core_that_refuses_one_incident_s_writes_costs_that_one(
+        tmp_path, phase, path, failed, not_recorded):
+    run_dir = make_run(tmp_path / "run")
+
+    class Client(CoreAPIClient):
+        async def _request(self, method, asked, **kwargs):
+            now = (night.state["done"], (night.state["current"] or {}).get("phase"))
+            if now == (1, phase) and asked == path and (method == "POST" or phase == "posted"):
+                raise httpx.ReadError("refused by the test")
+            return await super()._request(method, asked, **kwargs)
+
+    async with session(run_dir, client=Client) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        incidents = night.write_report("x")["incidents"]
+    assert [r["n"] for r in incidents if r["failure"]] == failed
+    assert [r["n"] for r in incidents if any(d["not_recorded"] for d in r["decisions"])] == not_recorded
+
+
+async def test_a_core_that_answers_no_read_ends_the_session(tmp_path):
+    run_dir = make_run(tmp_path / "run")
+
+    class Client(CoreAPIClient):
+        async def _request(self, method, path, **kwargs):
+            raise httpx.ReadError("refused by the test")
+
+    async with session(run_dir, client=Client) as night:
+        with pytest.raises(CoreError):
+            await night.run()
+        assert (night.state["done"], night.state["current"]) == (0, None)
 
 
 async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_path):
@@ -292,6 +363,10 @@ async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_pat
         with pytest.raises(run_loop.RunChanged):
             await night._decide(1)
         assert (await fetch_track_record(night.client)).proposals[1].decision is Recorded.WAITING
+        night.state["current"] = {"n": 1, "cluster": saved["cluster"], "phase": "driven",
+                                  "result": saved["result"]}
+        with pytest.raises(run_loop.RunChanged):
+            await night.run()
 
 
 # -- the caps ---------------------------------------------------------------------
@@ -352,6 +427,10 @@ async def _capped(tmp_path, **settings):
     async with session(run_dir, mix=FIVE) as night:
         night.meter.install(llm_structured._get_anthropic_client())
         reason = await night.run()
+        # A call the pipeline gave up on can still end, and is counted then.
+        before = night.write_report(reason)["cost"]["uncounted_calls"]
+        night.meter._failed(TimeoutError())
+        assert night.write_report(reason)["cost"]["uncounted_calls"] == before + 1
         return reason, night.write_report(reason)
 
 
@@ -365,6 +444,15 @@ async def test_the_dollar_cap_stops_the_night_after_the_incident_that_passed_it(
     assert report["cost"]["usd"] == pytest.approx(0.03)
 
 
+def test_the_command_counts_a_paid_night_s_calls(tmp_path, model):
+    run_dir = make_run(tmp_path / "run", stub=False, incidents=9, max_usd=0.001)
+    with night_shift.core_for(run_dir) as core:
+        assert night_shift._drive_night(run_dir, core) == 0
+    report = json.loads((run_dir / "report.json").read_text())
+    assert (report["header"]["stopped_by"], report["done"]) == (run_loop.BY_USD, 1)
+    assert report["cost"]["calls"] == model.requests > 0
+
+
 async def test_the_token_cap_needs_no_price(tmp_path, model):
     reason, report = await _capped(tmp_path, price=None, max_tokens=1100 * PER_INCIDENT)
     assert (reason, report["done"]) == (run_loop.BY_TOKENS, 1)
@@ -374,16 +462,16 @@ async def test_a_night_no_model_answers_stops_early(tmp_path, model):
     model.answer = lambda name: 404  # as a retired model is
     reason, report = await _capped(tmp_path)
     assert (reason, report["done"]) == (run_loop.NO_MODEL, 3)
-    assert report["cost"]["uncounted_calls"] == model.requests > 0
+    assert report["cost"]["uncounted_calls"] == model.requests + 1 > 1  # and _capped's own
 
 
-async def test_one_answered_incident_starts_that_count_again(tmp_path, model):
+async def test_one_answered_call_starts_that_count_again(tmp_path, model):
     begun = []
 
     def answer(name):
         if name == "SnapshotSummary":
             begun.append(name)
-        return ANSWERS[name] if len(begun) == 3 else 404
+        return ANSWERS[name] if name == "SnapshotSummary" and len(begun) == 2 else 404
 
     model.answer = answer
     reason, report = await _capped(tmp_path)
@@ -442,42 +530,103 @@ def test_a_failed_call_counts_as_the_dearest_one_seen(tmp_path):
     assert meter.tokens() == 3_000_000
     assert meter.usage(1) == Usage(uncounted_calls=1)
     assert Meter(path, None).usd() is None
+    path.write_text('{"n": 1, "failed": "APITimeoutError"}\n')
+    assert (Meter(path, PRICE).usd(), Meter(path, PRICE).tokens()) == (0, 0)
 
 
 def test_a_call_cut_short_by_a_kill_does_not_spoil_the_next(tmp_path):
     path = tmp_path / "calls.jsonl"
     path.write_text('{"n": 0, "input": 10, "output": 1}\n{"n": 0, "inp')
-    Meter(path, PRICE)._failed(TimeoutError())
+    meter = Meter(path, PRICE)
+    meter._failed(TimeoutError())
+    meter._failed(TimeoutError())
     again = Meter(path, PRICE)
     assert again.usage(0) == Usage(input_tokens=10, output_tokens=1, calls=1)
-    assert again.usage(-1) == Usage(uncounted_calls=1)
+    assert again.usage(-1) == Usage(uncounted_calls=2)
 
 
 # -- the core ---------------------------------------------------------------------
 
-def test_only_this_run_s_left_over_core_is_stopped(tmp_path):
+def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # not for a core on loopback
     ours, other = make_run(tmp_path / "ours"), make_run(tmp_path / "other")
     core = launch(ours)
     try:
         core.wait_ready(run_loop.service_count(run_loop.read_settings(run_loop.read_state(ours))))
         assert stop_left_over(other, core.pid, core.port) is False
+        gone = subprocess.Popen([sys.executable, "-c", ""])
+        gone.wait()
+        with pytest.raises(CoreError):  # ours, under another process id
+            stop_left_over(ours, gone.pid, core.port)
+        monkeypatch.setattr(core_process, "START_SECONDS", 0.5)
+        with pytest.raises(CoreError):  # another run's core has our port
+            Core(other, core.process, core.port).wait_ready(1)
         assert core.alive()
         assert stop_left_over(ours, core.pid, core.port) is True
+        with pytest.raises(httpx.ConnectError):
+            httpx.get(core.url, trust_env=False)
         core.process.wait(10)
         assert stop_left_over(ours, core.pid, core.port) is False
     finally:
         core.stop()
 
 
-def test_a_core_missing_a_manifest_is_not_ready(tmp_path):
+@pytest.mark.parametrize("answer", [b"", b"HTTP/1.0 200 OK\r\n\r\n{}",
+                                    b'HTTP/1.0 200 OK\r\n\r\n{"checks": {"catalogue": {}}}'], ids=len)
+def test_another_program_on_the_port_is_left_alone(tmp_path, answer):
+    run_dir = make_run(tmp_path / "run")
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve():
+            with server.accept()[0] as conn:
+                conn.recv(4096)
+                conn.sendall(answer)
+
+        threading.Thread(target=serve, daemon=True).start()
+        # Our own process id: were it taken for the core, this test would be stopped.
+        assert stop_left_over(run_dir, os.getpid(), server.getsockname()[1]) is False
+
+
+def test_a_port_that_never_answers_is_not_called_free(tmp_path):
+    with socket.create_server(("127.0.0.1", 0)) as server, pytest.raises(CoreError):
+        stop_left_over(make_run(tmp_path / "run"), os.getpid(), server.getsockname()[1])
+
+
+def test_a_left_over_core_that_does_not_stop_is_an_error(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    monkeypatch.setattr(core_process, "STOP_SECONDS", 0)
+    with night_shift.core_for(run_dir) as core, pytest.raises(CoreError):
+        stop_left_over(run_dir, core.pid, core.port)
+
+
+def test_a_core_that_ignores_the_signal_is_killed(tmp_path, monkeypatch):
+    deaf = subprocess.Popen([sys.executable, "-c", "import signal, time\n"
+                             "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                             "print(flush=True)\ntime.sleep(60)"], stdout=subprocess.PIPE)
+    deaf.stdout.readline()
+    monkeypatch.setattr(core_process, "STOP_SECONDS", 0.5)
+    Core(tmp_path, deaf, 0).stop()
+    assert deaf.returncode == -signal.SIGKILL
+
+
+def test_a_core_whose_port_was_taken_stops_at_once(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(core_process, "_free_port", lambda: taken.getsockname()[1])
+        began = time.monotonic()
+        with pytest.raises(CoreError), night_shift.core_for(run_dir):
+            pass
+    assert time.monotonic() - began < core_process.START_SECONDS / 2
+
+
+@pytest.mark.parametrize("argv", [["run", "--resume"], ["bench"]], ids=str)
+def test_a_core_missing_a_manifest_is_refused(tmp_path, argv):
     run_dir = make_run(tmp_path / "run")
     next((run_dir / "manifests").iterdir()).write_text("kind: Nonsense\n")
-    core = launch(run_dir)
-    try:
-        with pytest.raises(CoreError):
-            core.wait_ready(run_loop.service_count(run_loop.read_settings(run_loop.read_state(run_dir))))
-    finally:
-        core.stop()
+    ran = subprocess.run(command(*argv, "run", "--out", tmp_path), capture_output=True, timeout=60)
+    assert ran.returncode == 1
+    state = run_loop.read_state(run_dir)
+    assert (state["core"], state["done"]) == (None, 0)
 
 
 # -- what a run refuses -----------------------------------------------------------
@@ -499,6 +648,37 @@ def test_the_default_paid_night_is_accepted():
     night_shift.check_environment({**PAID_ENV, "RESPOND_APPROVED_ACTIONS": "off"}, False,
                                   settings["model"])
     night_shift.check_environment(STUB_ENV, True, settings["model"])
+
+
+def test_the_smallest_night_is_accepted():
+    least = {"incidents": 1, "hours": 0.5, "max_usd": 0.5, "max_tokens": 1, "leave_open": 0}
+    price = {"input": 0.5, "output": 0.5}
+    settings = night_shift.run_settings({**OPTIONS, **least}, PAID_ENV,
+                                        {night_shift.DEFAULT_MODEL: {"price": price}})
+    assert settings == {**OPTIONS, **least, "price": price, "stub": False}
+
+
+def test_a_night_that_could_act_is_refused_before_it_makes_anything(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESPOND_APPROVED_ACTIONS", "on")
+    with pytest.raises(SystemExit) as stopped:
+        night_shift.main(["run", "--out", str(tmp_path / "out")])
+    assert stopped.value.code == 2
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_night_takes_no_channel_and_one_model(tmp_path, monkeypatch):
+    """Correlate's summary uses the model common read at import: were that not
+    the night's, its calls would be counted at the wrong price."""
+    from nthlayer_common import llm
+
+    monkeypatch.setattr(llm, "DEFAULT_MODEL", "claude-other")
+    monkeypatch.setenv("NTHLAYER_MODEL", "claude-other")
+    assert {n.split("_")[0] for n in night_shift.NOT_FOR_A_NIGHT} == {"SLACK", "NTFY", "NTHLAYER"}
+    for name in night_shift.NOT_FOR_A_NIGHT:
+        monkeypatch.setenv(name, "x")
+    with pytest.raises(RuntimeError):
+        night_shift.main(["run", "--out", str(tmp_path)])
+    assert not os.environ.keys() & set(night_shift.NOT_FOR_A_NIGHT)
 
 
 @pytest.mark.parametrize("changed", [
@@ -538,7 +718,7 @@ def test_an_environment_a_night_must_not_run_in_is_refused(env, stub, model):
 
 
 @pytest.mark.parametrize("argv", [
-    ["run", "--resume", "gone"], ["bench", "gone"], ["bench", "../run"],
+    ["run", "--resume", "gone"], ["bench", "gone"], ["bench", "../out/run"],
     ["run", "--resume", "run", "--incidents", "5"], ["run", "--model", "claude-unknown"]], ids=str)
 def test_a_refused_command_makes_nothing(tmp_path, argv):
     make_run(tmp_path / "out" / "run")
@@ -559,6 +739,17 @@ def test_an_incident_that_saw_another_s_changes_fails_the_run(tmp_path, monkeypa
         with night_shift.core_for(run_dir) as core:
             codes[clusters] = night_shift._drive_night(run_dir, core)
     assert codes == {1: 1, 6: 0}
+
+
+def test_a_core_that_died_between_incidents_leaves_a_report(tmp_path):
+    run_dir = make_run(tmp_path / "run")
+    with night_shift.core_for(run_dir) as core:
+        core.process.kill()
+        core.process.wait()
+        assert night_shift._drive_night(run_dir, core) == 1
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["done"] == 0
+    assert report["header"]["stopped_by"] not in (run_loop.ALL_RAN, "an interrupt")
 
 
 def command(*argv) -> list[str]:
@@ -612,6 +803,9 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
         run_loop.write_state(run_dir, {**state, "versions": [VERSIONS]})
         assert subprocess.run(again, env=env, timeout=120).returncode == 0
         assert not _answers(core["port"])
+        # Resumed on the same versions, with nothing left to run.
+        assert subprocess.run(again, env=env, timeout=120).returncode == 0
+        assert (run_dir / "workers.log").stat().st_size
     finally:
         night.kill()
         if core and _answers(core["port"]):
@@ -638,21 +832,25 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
 
 
 def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path):
-    night = subprocess.Popen(command("run", "--incidents", 9, "--out", tmp_path),
+    out = tmp_path / "new" / "out"
+    night = subprocess.Popen(command("run", "--incidents", 9, "--out", out),
                              stdout=subprocess.DEVNULL)
     try:
-        _until(lambda: _state(tmp_path).get("done", 0) >= 1)
-        port = _state(tmp_path)["core"]["port"]
+        _until(lambda: _state(out).get("done", 0) >= 1)
+        core = _state(out)["core"]
+        port = core["port"]
+        assert os.getsid(core["pid"]) != os.getsid(night.pid)  # a Ctrl-C is not core's too
         night.terminate()
         assert night.wait(60) == 130
     finally:
         night.kill()
     assert not _answers(port)
-    (run_dir,) = tmp_path.iterdir()
+    (run_dir,) = out.iterdir()
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
 
 
-def test_bench_serves_the_run_until_it_is_stopped(tmp_path):
+@pytest.mark.parametrize(("stop", "code"), [("bench", 0), ("core", 1)])
+def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, code):
     run_dir = make_run(tmp_path / "run")
     asyncio.run(_one_night(run_dir))
     bench = subprocess.Popen(command("bench", "run", "--out", tmp_path), env={**os.environ, **HOSTILE},
@@ -661,8 +859,8 @@ def test_bench_serves_the_run_until_it_is_stopped(tmp_path):
         port = _until(lambda: (_state(tmp_path)["core"] or {}).get("port"))
         _until(lambda: _answers(port))
         assert len(httpx.get(f"{core_url(port)}/cases", params={"state": "resolved"}).json()) == 2
-        bench.send_signal(signal.SIGINT)
-        assert bench.wait(30) == 0
+        os.kill({"bench": bench.pid, "core": _state(tmp_path)["core"]["pid"]}[stop], signal.SIGTERM)
+        assert bench.wait(30) == code
     finally:
         bench.kill()
     assert not _answers(port)

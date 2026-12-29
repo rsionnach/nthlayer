@@ -68,9 +68,7 @@ class Core:
         raise CoreError(f"core was not ready in {START_SECONDS} s; see {self.run_dir / 'core.log'}")
 
     def stop(self) -> None:
-        if not self.alive():
-            return
-        self.process.terminate()
+        self.process.terminate()  # nothing, when it has already ended
         try:
             self.process.wait(STOP_SECONDS)
         except subprocess.TimeoutExpired:
