@@ -381,8 +381,10 @@ check_argv "$OPERATOR_ENV set" "Ada Lovelace"
 # argparse takes a value that starts with a dash only after "=".
 run_tty 0 "$OPERATOR_ENV=-ada"
 check_argv "$OPERATOR_ENV with a dash" "-ada"
-run_tty 0 "$OPERATOR_ENV= "
-check_argv "$OPERATOR_ENV blank" "$login"
+for blank in " " $'\t' $' \n'; do
+    run_tty 0 "$OPERATOR_ENV=$blank"
+    check_argv "$OPERATOR_ENV blank ($(printf '%q' "$blank"))" "$login"
+done
 # A container or a cron job often has no USER; the login name needs none.
 run_tty 0 -u USER
 check_argv "USER unset" "$login"
