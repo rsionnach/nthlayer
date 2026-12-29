@@ -63,6 +63,7 @@ Skip when:
 | [r5-hooks-in-front-door.md](r5-hooks-in-front-door.md) | Decided 2026-12-24 | The R5 hooks live in the front door's `hooks/`, run from the root by stubs that name it and fail closed; never from `NTHLAYER_ECOSYSTEM_ROOT` |
 | [v2-dependency-type.md](v2-dependency-type.md) | Decided 2026-12-22 | v2 dependencies have no `type`; the ref kind carries it; common warns, then refuses, after generate reads `service_ref` |
 | [v2-parser-schema-divergences.md](v2-parser-schema-divergences.md) | Decided 2026-12-23 | Six v2 parser/schema divergences (xktw): schema declares `outcomes` and restricts owner and dependency ref kinds; parser refuses `observability`, a missing service name and untyped metrics |
+| [bench-decision-lease.md](bench-decision-lease.md) | Decided 2026-12-29 | One Bench decides on a case at a time, under a named lease held for the check and the write, not while a dialog is open |
 
 ## Linking from code
 
