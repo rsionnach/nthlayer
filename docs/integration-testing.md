@@ -21,7 +21,7 @@ test. Decided 2026-12-23; every check keeps its ref.
 | `core-feed-lease-seam.yml` | common, core | no |
 | `eval-harness.yml` | common, core, workers | no |
 | `infra-case-seam.yml` | common, core, workers | no |
-| `night-shift.yml` | common, core, workers | no |
+| `night-shift.yml` | common, core, workers, bench | no |
 | `override-binding-smoke.yml` | common, core, override-adapter | no |
 | `retrospective-seam.yml` | common, core | no |
 | `slo-kind-seam.yml` | generate, workers, core, bench (source only) | no |

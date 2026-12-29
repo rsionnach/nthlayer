@@ -46,6 +46,7 @@ SKEW_SECONDS = 60
 CLEAR_GAP_SECONDS = 600  # a clear cause's decoys are at least this much older
 TWIN_GAP_SECONDS = 120  # a contested cause's twin is within this of it
 CAUSE_LEAD_SECONDS = (60, 600)  # how long before the anchor a cause lands
+BREACH_PERCENT = (90.0, 98.5)  # the breached SLO's value, against SLO_TARGET
 EDGE_SECONDS = 30  # keep in-window changes this far inside the window's ends
 
 # Answer-key actions, in the 20 eval cases' vocabulary (rule 4).
@@ -225,8 +226,11 @@ class _Builder:
         self._cause(dependency, change_type, clarity)
 
     def _breach(self, service: str, at: int, kind: str = "slo_breach") -> None:
+        # Percentages, 0 to 100, as observe and measure report an SLO
+        # (eval/README.md, "Field notes"); only the manifest's target is a ratio.
         breach = {"kind": kind, "service": service, "at": at,
-                  "target": SLO_TARGET, "current": round(self.rng.uniform(0.90, 0.985), 3)}
+                  "target": round(SLO_TARGET * 100, 3),
+                  "current": round(self.rng.uniform(*BREACH_PERCENT), 1)}
         breach["slo"] = slo_name(service) if kind == "slo_breach" else f"{service}-decision-quality"
         self.breaches.append(breach)
 

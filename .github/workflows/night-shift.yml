@@ -1,17 +1,19 @@
 # Night Shift (epic opensrm-b845): the generator and scheduler tests
-# (opensrm-ukja); the run loop's stub night joins them under opensrm-xjgb.
+# (opensrm-ukja), the simulated operator's and the report's (opensrm-xjgb.1);
+# the run loop's stub night joins them under opensrm-xjgb.2.
 #
-# Rules only, no model and nothing paid for: test/test_sim_*.py. The
-# generator writes v2 manifests that core's real catalogue loads, and its
-# incidents are eval cases, so the tests run in core's environment with
-# workers installed, as eval-harness.yml does. It runs on eval/ changes too,
-# because the generator reuses the eval's case schema and harness.
+# No model and nothing paid for: test/test_sim_*.py. The generator writes v2
+# manifests that core's real catalogue loads, its incidents are eval cases, and
+# the operator writes through the Bench's own functions, so the tests run in
+# core's environment with workers and bench installed. It runs on eval/
+# changes too, because sim/ reuses the eval's case schema, harness and grader.
 #
 # Workspace layout (as eval-harness.yml):
 #   <workspace>/nthlayer/          — this repo (sim/, eval/ and the tests)
-#   <workspace>/nthlayer-common/   — core's and workers' path source
+#   <workspace>/nthlayer-common/   — core's, workers' and bench's path source
 #   <workspace>/nthlayer-core/     — the environment the tests run in
 #   <workspace>/nthlayer-workers/  — installed editable into it
+#   <workspace>/nthlayer-bench/    — installed editable into it
 #
 # Security note: no untrusted event input reaches a shell command.
 
@@ -72,6 +74,13 @@ jobs:
           path: nthlayer-workers
           ref: main
 
+      - name: Checkout nthlayer-bench
+        uses: actions/checkout@v7
+        with:
+          repository: rsionnach/nthlayer-bench
+          path: nthlayer-bench
+          ref: main
+
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
@@ -79,10 +88,12 @@ jobs:
       - name: Run the Night Shift tests
         run: >
           uv run --directory nthlayer-core --extra dev
-          --with-editable ../nthlayer-workers
+          --with-editable ../nthlayer-workers --with-editable ../nthlayer-bench
           python -m pytest -rs --strict-markers -o asyncio_mode=auto
           ../nthlayer/test/test_sim_generator.py
           ../nthlayer/test/test_sim_schedule.py
+          ../nthlayer/test/test_sim_operator.py
+          ../nthlayer/test/test_sim_report.py
 
       - name: The plan command runs
         run: >
