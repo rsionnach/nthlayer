@@ -350,7 +350,7 @@ run_tty() {
     local bench_rc=$1; shift
     rm -f "$WORK/log".*
     rc=0
-    env PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC="$bench_rc" "$@" \
+    env "$@" PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/log" CURL_OK=1 BENCH_RC="$bench_rc" \
         script -qec "bash $WORK/demo.sh" /dev/null >"$WORK/demo-tty.out" 2>&1 </dev/null || rc=$?
     argv=()
     [[ -e "$WORK/log.bench" ]] && mapfile -t argv < "$WORK/log.bench"
@@ -380,6 +380,9 @@ run_tty 0 "$OPERATOR_ENV=Ada Lovelace"
 check_argv "$OPERATOR_ENV set" "Ada Lovelace"
 run_tty 0 "$OPERATOR_ENV= "
 check_argv "$OPERATOR_ENV blank" "$login"
+# A container or a cron job often has no USER; the login name needs none.
+run_tty 0 -u USER
+check_argv "USER unset" "$login"
 
 echo "Test 7: open_url prefers xdg-open to open"
 harness openurl 'open_url http://example.invalid/x'
