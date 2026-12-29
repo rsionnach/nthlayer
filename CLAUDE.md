@@ -590,8 +590,9 @@ examples, generator-specific scripts.
     (opensrm-92z3.1); push/PR and nightly (opensrm-7bmn). Also
     `test/test_demo_live_view.sh`: `demo.sh demo` is the live view,
     nthlayer-bench against the demo core plus Grafana and Prometheus's
-    error-budget graph, with bench's script and flag read from a sparse
-    checkout of bench and the series from common (opensrm-a5dh).
+    error-budget graph, with bench's script and flags read from a sparse
+    checkout of bench and the series from common (opensrm-a5dh); it starts
+    bench with an operator name (opensrm-b0pd0).
     And `test/test_demo_frozen_locks.sh`: every `uv run` demo.sh points at
     a sibling is `--frozen`, so a lock made stale by a common release is
     never rewritten in a sibling's checkout (opensrm-rav4).

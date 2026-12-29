@@ -52,7 +52,7 @@ The runtime records decisions as verdicts and watches the error budgets your gen
     ```
 
     It prints a JSON decision and exits 0 for `APPROVED` or `WARNING`, 2 for `BLOCKED`, and 1 when it could not evaluate. The thresholds come from the manifest's tier: a `critical` service blocks when 10% of its error budget is left; `standard` and `low` only warn. Start by logging the decision without failing the deploy, and enforce exit 2 once you trust it. See [Deploy protection](../protect/index.md).
-4. **Operators.** Run `nthlayer-bench --core-url <core>` for the case queue, and the [override adapter](../runtime/override-adapter.md) to bind human overrides to the verdicts they overturn.
+4. **Operators.** Run `nthlayer-bench --core-url <core> --operator <name>` (or with a [core token](../runtime/bench.md#who-core-says-you-are)) for the case queue, and the [override adapter](../runtime/override-adapter.md) to bind human overrides to the verdicts they overturn.
 
 To try phase 3 before deploying anything, [run the stack locally](run-locally.md).
 

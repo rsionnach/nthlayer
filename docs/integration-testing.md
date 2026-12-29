@@ -326,7 +326,10 @@ or a dashboard Grafana does not store, fails the start (opensrm-ama5; test:
 view is `./demo/demo.sh demo`: it refuses unless core answers, prints and
 opens Grafana and Prometheus's graph of `slo:error_budget_remaining:ratio`,
 and runs `nthlayer-bench --core-url` against the demo core in the terminal
-(with no terminal it prints the command instead). The demo no longer serves
+(with no terminal it prints the command instead). It passes `--operator`,
+`$NTHLAYER_OPERATOR` or else the login name, because on a core without tokens
+the Bench takes an approve or a reject only from a named operator
+(opensrm-b0pd0). The demo no longer serves
 nthlayer-site: the site's walkthrough is example data, not the running stack
 (opensrm-a5dh; test: `test/test_demo_live_view.sh`).
 
