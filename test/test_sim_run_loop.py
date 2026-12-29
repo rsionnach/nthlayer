@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -43,6 +44,7 @@ from sim.meter import Meter  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES  # noqa: E402
 from sim.report import Usage  # noqa: E402
 from sim.schedule import Scheduler  # noqa: E402
+from sim.simulated_operator import VERBS  # noqa: E402
 
 SEED = 20261216
 PRICE = {"input": 2.0, "output": 10.0}
@@ -335,7 +337,42 @@ async def test_a_core_that_refuses_one_incident_s_writes_costs_that_one(
         assert await night.run() == run_loop.ALL_RAN
         incidents = night.write_report("x")["incidents"]
     assert [r["n"] for r in incidents if r["failure"]] == failed
+    if phase == "started":  # not what came of it: respond had nothing to open an incident on
+        assert "while posting: ReadError" in incidents[1]["failure"]
     assert [r["n"] for r in incidents if any(d["not_recorded"] for d in r["decisions"])] == not_recorded
+
+
+async def test_an_incident_that_breaks_the_pipeline_costs_that_one(tmp_path, monkeypatch):
+    """Core did all it was asked, so only the exception says it broke."""
+    run_dir = make_run(tmp_path / "run")
+    real = run_loop.drive
+
+    async def drive(case, *args, **kwargs):
+        await real(case, *args, **kwargs)
+        if night.state["done"] == 1:
+            raise RuntimeError("broken by the test")
+
+    monkeypatch.setattr(run_loop, "drive", drive)
+    async with session(run_dir) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        incidents = night.write_report("x")["incidents"]
+    assert [bool(r["failure"]) for r in incidents] == [False, True, False]
+    assert "RuntimeError" in incidents[1]["failure"]
+    assert all(r["wall_seconds"] > 0 for r in incidents)
+
+
+@pytest.mark.parametrize("verbs", [("approve", "leave"), ("leave", "approve")], ids="-".join)
+async def test_an_incident_with_one_decidable_proposal_is_held(tmp_path, monkeypatch, verbs):
+    """A cascade opens two, and the operator may leave either."""
+    mix = [("cascade", "contested")]
+    run_dir = make_run(tmp_path / "run", mix, leave_open=1)
+    real = run_loop.decide_all
+    monkeypatch.setattr(run_loop, "decide_all", lambda incident, result: [
+        replace(d, situation=next(s for s, verb in VERBS.items() if verb.value == v))
+        for d, v in zip(real(incident, result), verbs, strict=True)])
+    async with session(run_dir, mix=mix) as night:
+        await night.run()
+        assert night.state["held"] == [0]
 
 
 async def test_a_core_that_answers_no_read_ends_the_session(tmp_path):
@@ -550,9 +587,10 @@ def test_a_call_cut_short_by_a_kill_does_not_spoil_the_next(tmp_path):
 def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # not for a core on loopback
     ours, other = make_run(tmp_path / "ours"), make_run(tmp_path / "other")
+    services = run_loop.service_count(run_loop.read_settings(run_loop.read_state(ours)))
     core = launch(ours)
     try:
-        core.wait_ready(run_loop.service_count(run_loop.read_settings(run_loop.read_state(ours))))
+        core.wait_ready(services)
         assert stop_left_over(other, core.pid, core.port) is False
         gone = subprocess.Popen([sys.executable, "-c", ""])
         gone.wait()
@@ -560,7 +598,7 @@ def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
             stop_left_over(ours, gone.pid, core.port)
         monkeypatch.setattr(core_process, "START_SECONDS", 0.5)
         with pytest.raises(CoreError):  # another run's core has our port
-            Core(other, core.process, core.port).wait_ready(1)
+            Core(other, core.process, core.port).wait_ready(services)
         assert core.alive()
         assert stop_left_over(ours, core.pid, core.port) is True
         with pytest.raises(httpx.ConnectError):
@@ -731,6 +769,15 @@ def test_a_refused_command_makes_nothing(tmp_path, argv):
 
 # -- the command ------------------------------------------------------------------
 
+def test_an_interrupt_before_the_night_began_is_not_an_error(monkeypatch):
+    def interrupted(args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(night_shift, "_run", interrupted)
+    assert night_shift.main(["run"]) == 130
+
+
+
 def test_an_incident_that_saw_another_s_changes_fails_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(run_loop, "Scheduler", lambda names: Scheduler(names, cooldown=0))
     codes = {}
@@ -859,6 +906,8 @@ def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, code):
         port = _until(lambda: (_state(tmp_path)["core"] or {}).get("port"))
         _until(lambda: _answers(port))
         assert len(httpx.get(f"{core_url(port)}/cases", params={"state": "resolved"}).json()) == 2
+        with pytest.raises(subprocess.TimeoutExpired):
+            bench.wait(1)
         os.kill({"bench": bench.pid, "core": _state(tmp_path)["core"]["pid"]}[stop], signal.SIGTERM)
         assert bench.wait(30) == code
     finally:

@@ -296,14 +296,12 @@ def _drive_night(run_dir: Path, core: Any) -> int:
         from nthlayer_common import llm_structured
 
         night.meter.install(llm_structured._get_anthropic_client())
-    broke = None
     try:
         stopped_by, code = asyncio.run(go()), 0
     except KeyboardInterrupt:
         stopped_by, code = "an interrupt", 130
     except (CoreError, RunChanged) as exc:
-        broke, code = str(exc), 1
-        stopped_by = "a fault: " + broke
+        stopped_by, code = f"a fault: {exc}", 1
     report = night.write_report(stopped_by)
     print(f"Stopped by: {stopped_by}. {report['done']} of {night.settings.incidents} incidents done.")
     print(f"Report: {run_dir / 'report.md'}")
