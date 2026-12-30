@@ -399,6 +399,9 @@ def test_fixes_refuses_an_open_blocking_finding_with_no_status(gate, capsys, sev
     err = capsys.readouterr().err
     assert b in err and a not in err and c not in err
     assert len(state_of(root)["audit_trail"]) == n
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{c}=fixed") == 2
+    err = capsys.readouterr().err
+    assert a in err and b in err
     # The MINOR may go without one: the skill lets a fixer skip it.
     assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed",
                f"{b}=could_not_fix") == 0
@@ -415,6 +418,8 @@ def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsy
     assert run(root, "fixes", "--pass", "correctness", "--status", f"{b}=disputed",
                "--actor", f"{b}=human") == 0
     assert state_of(root)["audit_trail"][-1]["statuses"] == {b: "disputed"}
+    # A third call names b again: a was answered two calls ago.
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{b}=fixed") == 0
     # Review 2 closes neither, so both stay open.
     assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
     write_report(root, capsys, "correctness",
@@ -422,7 +427,9 @@ def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsy
     assert run(root, "findings", "--pass", "correctness") == 0
     opened = [f["fingerprint"] for f in state_of(root)["audit_trail"][-1]["open_set"]]
     assert len(opened) == 2
+    capsys.readouterr()
     assert run(root, "fixes", "--pass", "correctness", "--status", f"{opened[0]}=fixed") == 2
+    assert opened[1] in capsys.readouterr().err
     assert run(root, "fixes", "--pass", "correctness", "--status",
                *(f"{fp}=fixed" for fp in opened)) == 0
 
