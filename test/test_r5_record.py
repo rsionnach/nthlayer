@@ -2964,7 +2964,12 @@ def test_nothing_goes_on_until_a_rerun_is_green(events, at):
     {"to": PINS["nthlayer-common"]}, {"to": "f" * 39}, {"to": "F" * 40}, {"to": None},
 ])
 def test_a_repin_that_contradicts_the_inputs_refuses(changed):
-    assert _refusal(_repinned({**REPIN, **changed}, RERUN)) == "bad_repin"
+    # The re-run and the verdict name what the repin claims, so only the repin
+    # itself is wrong.
+    event = {**REPIN, **changed}
+    pins = dict(PINS, **{"nthlayer-common": event["to"]})
+    assert _refusal(_repinned(event, _rerun(pins=pins), verdict=_pinned_verdict(pins))) \
+        == "bad_repin"
 
 
 @pytest.mark.parametrize("rerun", [
@@ -2991,6 +2996,18 @@ def test_an_input_does_not_move_under_a_reviewer():
         dispatch = trail.pop(i)
         trail.insert(i - len(events), dispatch)
         assert _refusal(record) == "bad_repin"
+
+
+def test_an_unavailable_reviewer_no_longer_holds_the_folder():
+    # reviewer_unavailable closes a dispatch as a report does (Step 4.3).
+    record = _repinned(REPIN, RERUN)
+    trail = record["audit_trail"]
+    i = trail.index(REPIN)
+    clarity = next(e for e in trail if e["event"] == "reviewer_dispatched"
+                   and e["pass"] == "clarity")
+    trail[i:i] = [{**clarity, "ts": ev("08:21", "x")["ts"]},
+                  ev("08:25", "reviewer_unavailable", **{"pass": "clarity", "reason": "stall"})]
+    assert _invalid(r5_record.build(record)) == []
 
 
 def test_a_rerun_does_not_happen_under_a_reviewer():
@@ -3045,8 +3062,25 @@ def test_validate_holds_a_built_record_to_its_repins():
                             "green round0_rerun"]
 
 
+def test_validate_reads_the_repins_of_a_record_with_no_verdict():
+    record = _repinned(REPIN, RERUN)
+    record["audit_trail"].pop()
+    built = r5_record.build(record)
+    assert built["verdict"] is None and _invalid(built) == []
+    built["audit_trail"].remove(REPIN)
+    assert [e for e in _invalid(built) if "bad_repin" in e]
+
+
+def test_validate_leaves_a_damaged_trail_to_build():
+    built = r5_record.build(_repinned(REPIN, RERUN))
+    built["audit_trail"].insert(3, "not an event")
+    assert isinstance(_invalid(built), list)
+    assert _refusal(built) == "bad_event"
+
+
 @pytest.mark.parametrize("change,want", [
     ({}, "ok"), ({"steps": [RED_STEP]}, "PREFLIGHT_FAILED"),
+    ({"steps": [RED_STEP, RERUN["steps"][0]]}, "PREFLIGHT_FAILED"),
     ({"checks": {"available": False}}, "PREFLIGHT_FAILED"),
     ({"findings": [finding("provenance")]}, "PREFLIGHT_FAILED"),
     ({"steps": []}, "PREFLIGHT_FAILED"), ({"checks": None}, "PREFLIGHT_FAILED"),

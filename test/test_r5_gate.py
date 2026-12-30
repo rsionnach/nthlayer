@@ -754,10 +754,13 @@ def test_a_gate_with_a_repin_ends_clean_on_the_moved_inputs(folder_gate, tmp_pat
     assert r5_record.validate(record)["valid"], r5_record.validate(record)
 
 
-def test_two_moved_inputs_are_one_event_each(folder_gate):
+def test_two_moved_inputs_are_one_event_each(folder_gate, capsys):
     root, _, folder = folder_gate
     pin(folder, {"nthlayer-common": "1" * 40, "opensrm": "2" * 40})
+    capsys.readouterr()
     assert run(root, "repinned") == 0
+    said = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in said[:-1]] == ["nthlayer-common", "opensrm"], said
     assert [(e["member"], e["to"]) for e in state_of(root)["audit_trail"][-2:]] == [
         ("nthlayer-common", "1" * 40), ("opensrm", "2" * 40)]
 
@@ -777,6 +780,15 @@ def test_repinned_logs_only_a_moved_member(folder_gate, inputs):
     root, _, folder = folder_gate
     pin(folder, inputs)
     refused(root, "repinned")
+
+
+def test_a_folder_with_no_inputs_file_is_refused(folder_gate, tmp_path):
+    root, repo, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    (folder / "inputs.json").unlink()
+    refused(root, "repinned")
+    refused(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
 
 
 def test_repinned_needs_a_gate_folder_and_a_round_0_that_named_its_inputs(gate, tmp_path):
@@ -832,7 +844,8 @@ def test_round0_rerun_refuses_results_it_cannot_read(folder_gate, tmp_path, chan
             results(tmp_path, **changed))
 
 
-@pytest.mark.parametrize("text", [None, "{", "[]", "{}"])
+@pytest.mark.parametrize("text", [None, "{", "[]", "{}",
+                                  '["started", "steps", "checks", "findings"]'])
 def test_round0_rerun_refuses_a_file_that_holds_no_results(folder_gate, tmp_path, text):
     root, repo, folder = folder_gate
     pin(folder, MOVED)
