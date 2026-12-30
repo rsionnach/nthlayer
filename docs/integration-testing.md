@@ -34,7 +34,7 @@ Not in the table: `error-budget-seam.yml` and `demo-specs.yml` test the
 published packages; `integration-three-tier.yml` runs a `main` leg and a
 `released` leg (`scripts/three_tier_refs.py`); `r5-record-curamoir.yml`
 pins cúramóir and runs its `main` only nightly; `canary-watch.yml` reads
-the consumers' own canaries and floor scripts on `main` through the API,
+the consumers' own canaries, floor scripts and lock refreshes on `main` through the API,
 testing nothing itself (opensrm-nzs2.10).
 
 When one goes red because a sibling's `main` moved, the answer is a bead in

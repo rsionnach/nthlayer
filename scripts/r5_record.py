@@ -195,15 +195,37 @@ gate folder (``scripts/eco_gate.py``) names the commit of every member it read:
 ``"pinned_inputs": {"<member>": "<40-hex commit>", ...}``, the ``inputs`` of
 the folder's ``inputs.json`` when the event was logged. The verdict's becomes
 the record's ``verdict.pinned_inputs``; round 0's stays in its event, since a
-preflight round's keys are cúramóir's closed set. The two may differ: a
-mid-gate repin re-runs round 0, and the verdict names the inputs in force when
-it is recorded. The folder flow is on when round 0 carries ``pinned_inputs`` or
+preflight round's keys are cúramóir's closed set. The two differ only after a
+repin (below): the verdict names the inputs in force when it is recorded, and
+one that names others refuses (``verdict_inputs_mismatch``). The folder flow is on when round 0 carries ``pinned_inputs`` or
 the state names its ``gate_folder``; then a verdict without them refuses
 (``verdict_without_pinned_inputs``), and so does a ``gate_folder`` state whose
 round 0 lacks them (``round0_without_pinned_inputs``). A malformed map is
 ``bad_preflight_event`` or ``bad_verdict_event``. The name is not spec section
 6's ``verdict.inputs`` (R5-R75), which maps names to digests, is optional and
 never refuses: these are commits, and in the folder flow they are required.
+
+Repins (opensrm-d7ky.12; decision ``gate-folders.md`` "Recording a repin"). A
+mid-gate release of an input moves its worktree and runs round 0 again. Both
+are audit events and neither is a round: a record has one preflight round,
+round 1 (spec section 6 v1.19), so the re-run stays in ``audit_trail``, as the
+merge queue's round 0 stays in ``merge_verified``.
+
+    {"ts", "event": "input_repinned", "member": "<name>",
+     "from": "<40-hex commit>", "to": "<40-hex commit>"}
+    {"ts", "event": "round0_rerun", "head": "<40 hex>", "pinned_inputs": {...},
+     "started", "steps", "checks", "findings", "verdict": as round0_completed's}
+
+``from`` is the commit in force for that member. A re-run names every input in
+force, ``started`` at or after the repin it answers, and its ``head`` is the
+gate's, as the logged commits moved it. When the gate has a repin, a commit
+logged before the first review (a floor bump) moves that head too; without one
+it does not. ``build`` and ``validate`` hold the trail to three rules. No input
+moves, and round 0 does not re-run, while a reviewer is in flight (it reads the
+folder). After a repin, no reviewer is dispatched until a re-run is green
+(``repin_unverified``); a red one is fixed and run again, or the gate
+stops. A CLEAN verdict needs the same; any other state may stop there. A
+malformed or misplaced event is ``bad_repin``.
 
 ``check`` is section 6's verdict check, for ``bd close`` and the merge check
 (``scripts/r5_merge_check.py``): it passes when the verdict is CLEAN and its
@@ -243,7 +265,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from r5_findings import LENSES, SEVERITIES, schema_lens  # noqa: E402  (sibling script)
@@ -362,6 +384,9 @@ VERDICT = "verdict_recorded"
 # The members a gate-folder gate read, at the commits it read them
 # (opensrm-d7ky.2): on round0_completed and verdict_recorded.
 PINNED = "pinned_inputs"
+# A moved input and the round 0 run again on it (opensrm-d7ky.12).
+REPIN = "input_repinned"
+RERUN = "round0_rerun"
 GATE_FOLDER = "gate_folder"
 # Grouped gate (opensrm-thm6.3): logged by pre-flight, and when a member is
 # reverted out of the batch.
@@ -372,8 +397,8 @@ BATCH_SIZE_KEYS = ("members", "changed_lines", "excluded_paths")
 DROPPED_KEYS = ("bead", "reason", "reverted_shas")
 # grouped-gate.md item 6: a soft cap, noted and never refused.
 SOFT_CAP = {"members": 5, "changed_lines": 400}
-AFTER_VERDICT = (ROUND0, DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS, COMMIT,
-                 BATCH_DECLARED, MEMBER_DROPPED)
+AFTER_VERDICT = (ROUND0, REPIN, RERUN, DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS,
+                 COMMIT, BATCH_DECLARED, MEMBER_DROPPED)
 
 # Why ``build`` refuses a record. A fixed set, so a test can hold the whole
 # archive to it: each record builds, or refuses for one of these.
@@ -418,9 +443,15 @@ REFUSALS = {
                                      "logs a verdict without pinned_inputs (opensrm-d7ky.2)",
     "round0_without_pinned_inputs": "a state that names its gate_folder logs a round 0 "
                                     "without pinned_inputs (opensrm-d7ky.2)",
+    "bad_repin": "an input_repinned or round0_rerun event is malformed, contradicts the "
+                 "inputs in force, or has no place where it stands (opensrm-d7ky.12)",
+    "repin_unverified": "a reviewer is dispatched, or a CLEAN verdict recorded, after a repin "
+                        "that no green round0_rerun has followed (opensrm-d7ky.12)",
+    "verdict_inputs_mismatch": "a verdict's pinned_inputs are not the inputs in force: round "
+                               "0's, as every input_repinned moved them (opensrm-d7ky.12)",
     "bad_gate_folder": "a state's gate_folder is present but not a non-empty string, "
                        "which would leave the folder flow's rules unknown (opensrm-d7ky.2)",
-    "round_after_verdict": "a round 0, dispatch, receipt, fix, commit or batch event "
+    "round_after_verdict": "a round 0, repin, dispatch, receipt, fix, commit or batch event "
                            "follows the verdict_recorded",
     "bad_batch_event": "a batch_declared or member_dropped event is malformed, out of "
                        "order or contradicts the batch (opensrm-thm6.3)",
@@ -648,6 +679,19 @@ def _verdict_problems(verdict: Any, failed: bool | None, why: str = "",
     return []
 
 
+def _steps_failed(event: dict) -> bool:
+    """Whether a well-formed event of the steps shape shows a failed round 0."""
+    return (any(s["exit"] != 0 for s in event["steps"]) or bool(event["findings"])
+            or not event["checks"]["available"])
+
+
+def round0_verdict(event: dict) -> str:
+    """The verdict of a round 0 of the steps shape, for the tool that logs it.
+    ``PREFLIGHT_FAILED`` for a malformed one, which the trail's check refuses."""
+    malformed = [p for p in _step_event_problems(event) if not p.startswith("verdict: ")]
+    return "PREFLIGHT_FAILED" if malformed or _steps_failed(event) else "ok"
+
+
 def _step_event_problems(event: dict) -> list[str]:
     """What is wrong with a round0_completed event of the steps shape."""
     errors = _step_problems(event.get("steps"))
@@ -658,9 +702,7 @@ def _step_event_problems(event: dict) -> list[str]:
     errors += _findings_problems(event.get("findings"))
     if errors:
         return errors + _verdict_problems(event.get("verdict"), None)
-    failed = (any(s["exit"] != 0 for s in event["steps"]) or bool(event["findings"])
-              or not checks["available"])
-    return _verdict_problems(event.get("verdict"), failed,
+    return _verdict_problems(event.get("verdict"), _steps_failed(event),
                              "a step failed, a check hit or the checks were unavailable",
                              "every step exited 0, no finding and the checks ran")
 
@@ -862,6 +904,78 @@ def folder_flow_on(record: dict) -> bool:
         isinstance(e, dict) and e.get("event") == ROUND0 and PINNED in e for e in trail)
 
 
+def _inputs_diff(named: dict, inputs: dict) -> str:
+    """Where a verdict's inputs differ from those in force, by member."""
+    return ", ".join(f"{m}: {named.get(m)} vs {inputs.get(m)} in force"
+                     for m in sorted({*named, *inputs}) if named.get(m) != inputs.get(m))
+
+
+def _rerun_problems(event: dict, inputs: dict, repin: dict) -> list[str]:
+    """What is wrong with a round0_rerun event, given the inputs in force and
+    the repin it answers."""
+    problems = _step_event_problems(event)
+    started, moved = _instant(event.get("started")), _instant(repin.get("ts"))
+    if started is None or moved is None or started < moved:
+        problems.append(f"started {event.get('started')!r}: not a timestamp at or after "
+                        f"the repin's, {repin.get('ts')!r}")
+    if not _full_sha(event.get("head")):
+        problems.append("head: not a full 40-hex lower-case SHA")
+    if event.get(PINNED) != inputs:
+        problems.append(f"{PINNED}: not the inputs in force")
+    return problems
+
+
+def inputs_in_force(record: dict) -> tuple[dict | None, dict | None]:
+    """(the inputs in force at the end of the trail, the ``input_repinned``
+    event no green ``round0_rerun`` has followed yet), each None when there is
+    none. Refuses a trail that breaks the rules in the module docstring
+    (opensrm-d7ky.12). A round 0 with no well-formed ``pinned_inputs`` pins
+    nothing: the other checks name it."""
+    inputs: dict | None = None
+    owed: dict | None = None
+    in_flight: set[Any] = set()
+
+    def refuse(event: dict, why: str) -> None:
+        raise BuildRefused("bad_repin", f"{event['event']} at {event.get('ts')}: {why}"[:300])
+
+    for e in record["audit_trail"]:
+        name = e.get("event")
+        if name == ROUND0:
+            if not pinned_problems(e.get(PINNED)):
+                inputs = dict(e[PINNED])
+        elif name == DISPATCH:
+            if owed is not None:
+                raise BuildRefused("repin_unverified",
+                                   f"{name} at {e.get('ts')} after the repin at {owed.get('ts')}")
+            in_flight.add(_lens_of(e))
+        elif name in RECEIPTS or name == UNAVAILABLE:
+            in_flight.discard(_lens_of(e))
+        elif name in (REPIN, RERUN):
+            if inputs is None:
+                refuse(e, "no round 0 with pinned_inputs before it")
+            if in_flight:
+                refuse(e, f"a reviewer is in flight ({', '.join(sorted(in_flight))})")
+            if name == REPIN:
+                member, old, new = e.get("member"), e.get("from"), e.get("to")
+                if not isinstance(member, str) or member not in inputs:
+                    refuse(e, f"{member!r} is not a pinned input")
+                if old != inputs[member]:
+                    refuse(e, f"from {old!r}, but {member} is at {inputs[member]}")
+                if not _full_sha(new) or new == old:
+                    refuse(e, f"to {new!r}: not another full 40-hex lower-case SHA")
+                inputs[member] = new
+                owed = e
+            else:
+                if owed is None:
+                    refuse(e, "no repin it answers")
+                problems = _rerun_problems(e, inputs, owed)
+                if problems:
+                    refuse(e, "; ".join(problems))
+                if e["verdict"] == "ok":
+                    owed = None
+    return inputs, owed
+
+
 def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> dict | None:
     """The record's ``verdict`` from its one ``verdict_recorded`` event, or None
     for a gate that logged none (every archive before opensrm-6kqs.6).
@@ -876,6 +990,7 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
     if folder and round0 is not None and PINNED not in round0:
         raise BuildRefused("round0_without_pinned_inputs",
                            f"{record[GATE_FOLDER]}: round 0 at {round0.get('ts')}")
+    inputs, owed = inputs_in_force(record)
     at = [i for i, e in enumerate(trail) if e.get("event") == VERDICT]
     if not at:
         return None
@@ -895,6 +1010,11 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
     problems = verdict_problems(verdict)
     if problems:
         raise BuildRefused("bad_verdict_event", "; ".join(problems))
+    if inputs is not None and verdict[PINNED] != inputs:
+        raise BuildRefused("verdict_inputs_mismatch", _inputs_diff(verdict[PINNED], inputs))
+    if owed is not None and verdict["state"] == "CLEAN":
+        raise BuildRefused("repin_unverified",
+                           f"CLEAN at {verdict['at']} after the repin at {owed.get('ts')}")
     if preflight_failed != (verdict["state"] == "PREFLIGHT_FAILED"):
         raise BuildRefused("verdict_state_mismatch",
                            f"{verdict['state']} with round 0 "
@@ -906,17 +1026,25 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
 
 def derive_rounds(record: dict) -> list[dict]:
     """The rounds of one gate, in audit-trail order."""
-    return _derive(record)[0]
+    return _derive(record).rounds
 
 
 def refused_dispatches(record: dict) -> list[tuple[str, Any, str]]:
     """(lens, dispatch ts, rule) for each dispatch the hook refused, where
     rule is ``event`` or ``table``: re-derived from the kept audit_trail."""
-    return _derive(record)[1]
+    return _derive(record).refusals
 
 
-def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]:
-    """(rounds, refused dispatches, whether round 0 ran and failed)."""
+class _Derived(NamedTuple):
+    """What one reading of the audit trail gives."""
+
+    rounds: list
+    refusals: list  # the dispatches the hook refused
+    preflight_failed: bool  # round 0 ran and failed
+    moved_head: str | None  # the head a repin's commit left after the last round
+
+
+def _derive(record: dict) -> _Derived:
     trail = record.get("audit_trail")
     if not isinstance(trail, list):
         raise BuildRefused("no_audit_trail", type(trail).__name__)
@@ -948,6 +1076,8 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
     reviewed_since_dispatch = False  # a receipt came after the last dispatch
     head = range_head
     preflight_failed = False  # round 0 ran and failed: no round may follow
+    has_repin = any(isinstance(e, dict) and e.get("event") == REPIN for e in trail)
+    moved_head: str | None = None
 
     def open_fix(ts: Any) -> dict:
         rnd = {"kind": "fix", "head": None, "started": ts, "ended": ts, "lenses": {},
@@ -966,9 +1096,16 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             rnd, preflight_failed = _preflight_round(event, head)
             rounds.append(rnd)
             continue
-        if preflight_failed and name in (DISPATCH, UNAVAILABLE, *RECEIPTS, *FIX_OPENERS):
+        if preflight_failed and name in (REPIN, RERUN, DISPATCH, UNAVAILABLE, *RECEIPTS,
+                                         *FIX_OPENERS):
             raise BuildRefused("round_after_preflight_failed", f"{name} at {event.get('ts')}")
+        if name == RERUN and head is not None:
+            ran_on = event.get("head")
+            if not (isinstance(ran_on, str) and _same_commit(ran_on, head)):
+                raise BuildRefused("bad_repin", f"{name} at {event.get('ts')}: on head {ran_on!r}, "
+                                                f"but the gate is at {head}: log its commit first")
         if name == DISPATCH:
+            moved_head = None  # its round names the head
             lens = _lens_of(event)
             stalled = pending.get(lens)
             rule = None
@@ -1061,6 +1198,12 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             fix["ended"] = event.get("ts")
             if shas and not multi_repo:
                 head = shas[-1]
+        elif name == COMMIT and has_repin and not pending and not multi_repo:
+            # No review yet, so no fix round: a commit a repin needed (a floor
+            # bump, or a fix for its red round 0) still moves the head.
+            shas = _commit_shas(event)
+            if shas:
+                head = moved_head = shas[-1]
 
     if pending:
         # A reviewer that never answered is not a round we can describe, and
@@ -1088,7 +1231,7 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             rnd["head"] = commits[-1]
             if len(commits) == 1:
                 rnd["fix"]["commit"] = commits[0]
-    return [_ordered(r) for r in rounds], refusals, preflight_failed
+    return _Derived([_ordered(r) for r in rounds], refusals, preflight_failed, moved_head)
 
 
 def _ordered(rnd: dict) -> dict:
@@ -1279,7 +1422,7 @@ def build(record: Any) -> dict:
     if not isinstance(record, dict):
         raise BuildRefused("not_an_object", type(record).__name__)
     _refuse_round_after_verdict(record)
-    rounds, _, preflight_failed = _derive(record)
+    rounds, _, preflight_failed, moved_head = _derive(record)
     check_against_summary(record, rounds)
     grouped = derive_grouped(record)
     out = {k: copy.deepcopy(v) for k, v in record.items()
@@ -1290,7 +1433,7 @@ def build(record: Any) -> dict:
         # The record's head is where the gate ended: its last round's head,
         # else diff_range's (a gate with no fix commit ends where it began).
         heads = [r["head"] for r in rounds if r["head"] is not None]
-        head = heads[-1] if heads else head
+        head = moved_head or (heads[-1] if heads else head)
     bead = record.get("target_bead")
     out.update({"bead": bead if isinstance(bead, str) else None, "repo": repo,
                 # r5-state records no branch (Step 1's shape, 0 of 96 archives).
@@ -1337,6 +1480,27 @@ def _check_lens(where: str, lens: str, entry: Any, kind: str, errors: list) -> N
     for key in MEASURED + ("mode", "status", "skip_rule"):
         if key not in entry:
             errors.append(f"{where}.{lens}.{key}: missing")
+
+
+def _repin_errors(record: dict, verdict: Any) -> list[str]:
+    """``validate``'s reading of ``inputs_in_force``: a built record keeps its
+    trail, so its verdict is held to it again (opensrm-d7ky.12)."""
+    if not all(isinstance(e, dict) for e in record["audit_trail"]):
+        return []  # a trail build refuses (bad_event)
+    try:
+        inputs, owed = inputs_in_force(record)
+    except BuildRefused as exc:
+        return [f"audit_trail: {exc}"]
+    if not isinstance(verdict, dict):
+        return []
+    errors = []
+    named = verdict.get(PINNED)
+    if inputs is not None and not pinned_problems(named) and named != inputs:
+        errors.append(f"verdict.{PINNED}: {_inputs_diff(named, inputs)}")
+    if owed is not None and verdict.get("state") == "CLEAN":
+        errors.append(f"verdict.state: CLEAN after the repin at {owed.get('ts')}, with no "
+                      "green round0_rerun")
+    return errors
 
 
 def validate(record: Any) -> dict:
@@ -1444,6 +1608,8 @@ def validate(record: Any) -> dict:
             errors.append("verdict: set on a multi-repo gate (opensrm-6kqs.6: one tree per verdict)")
         if folder_flow_on(record) and isinstance(verdict, dict) and PINNED not in verdict:
             errors.append(f"verdict: no {PINNED} in a gate-folder gate (opensrm-d7ky.2)")
+    if isinstance(record.get("audit_trail"), list):
+        errors += _repin_errors(record, verdict)
     problem = gate_folder_problem(record)
     if problem:
         errors.append(problem)

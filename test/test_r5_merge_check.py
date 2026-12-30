@@ -103,6 +103,10 @@ def stub(monkeypatch):
             return json.dumps(answers["view"])
         if args[:2] == ["api", "--paginate"]:
             assert args[2] == f"repos/{REPO}/pulls/7/files"
+            if ".status" in args[4]:  # the lock refresh's read (opensrm-hecqw)
+                if isinstance(answers.get("statuses"), Exception):
+                    raise answers["statuses"]
+                return "".join(s + "\n" for s in answers["statuses"])
             if isinstance(answers.get("renamed_from"), Exception):
                 raise answers["renamed_from"]
             return "".join(p + "\n" for p in answers.get("renamed_from", ()))
@@ -1395,3 +1399,88 @@ def test_a_batch_verdict_merged_with_main_covers_its_members(tmp_path, stub):
     merge_verified(tmp_path, bead="opensrm-fx")
     stub["tree"] = OTHER_TREE
     assert "merged with main" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+# ------------------------------------------- lock refreshes [opensrm-hecqw]
+# docs/superpowers/decisions/consumer-lock-refresh.md: a consumer's weekly job
+# keeps one PR on the branch lock-refresh that changes only uv.lock. It is
+# judged by its files, since a fix pushed to the branch needs a gate. GitHub's
+# "List pull requests files" gives each file a status: added, removed,
+# modified, renamed, copied, changed, unchanged. nthlayer-bench#104, the first
+# such PR, reads "modified uv.lock"; its subject names no bead.
+
+LOCK_SUBJECT = "chore(deps): refresh uv.lock"
+
+
+def _lock_pr(stub, files=("uv.lock",), statuses=("modified uv.lock",), subject=LOCK_SUBJECT,
+             **kw):
+    stub["view"] = view(files=files, subjects=(subject,), **kw)
+    stub["statuses"] = list(statuses) if not isinstance(statuses, Exception) else statuses
+
+
+@pytest.mark.parametrize("branch", ["lock-refresh", "any-other-branch"])
+@pytest.mark.parametrize("subject", [LOCK_SUBJECT, "chore: refresh uv.lock (opensrm-hecqw)"])
+def test_a_pr_that_only_modifies_uv_lock_is_exempt(tmp_path, stub, branch, subject):
+    _lock_pr(stub, branch=branch, subject=subject)
+    assert "exempt: lock refresh" in mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("files,changed", [
+    (("uv.lock", "pyproject.toml"), None),   # a floor bump
+    (("uv.lock", "src/x.py"), None),         # a fix pushed to the branch
+    (("uv.lock",), 2),                       # a truncated file list
+    (("sub/uv.lock",), None), (("uv.lock.py",), None), (("poetry.lock",), None),
+])
+def test_a_lock_refresh_branch_with_anything_else_needs_a_gate(tmp_path, stub, files, changed):
+    _lock_pr(stub, files=files, changed=changed, branch="lock-refresh",
+             statuses=[f"modified {f}" for f in files])
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("statuses", [
+    ["added uv.lock"], ["removed uv.lock"], ["renamed uv.lock"], [],
+    ["modified uv.lock", "modified src/x.py"],
+])
+def test_a_lock_not_simply_modified_is_not_a_refresh(tmp_path, stub, statuses):
+    _lock_pr(stub, statuses=statuses)
+    with pytest.raises(mc.Refused, match="no opensrm-<id>"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+def test_a_lock_refresh_whose_files_cannot_be_read_is_refused(tmp_path, stub):
+    _lock_pr(stub, statuses=mc.GhError("gh api --paginate repos: exit 1"))
+    with pytest.raises(mc.Refused, match="cannot read the files"):
+        mc.judge(tmp_path, REPO, "7", BOUND)
+
+
+@pytest.mark.parametrize("args,match", [
+    ([], "bind the merge"),
+    (["--match-head-commit", "9" * 40], "bind the merge"),
+    ([*BOUND, "--auto"], "--auto merges whatever head"),
+])
+def test_a_lock_refresh_must_be_bound_to_the_head_judged(tmp_path, stub, args, match):
+    _lock_pr(stub)
+    with pytest.raises(mc.Refused, match=match):
+        mc.judge(tmp_path, REPO, "7", args)
+
+
+def test_the_status_filter_reads_githubs_file_list(tmp_path, monkeypatch):
+    """The --jq program itself, run by gh's own jq dialect's reference (jq)."""
+    seen = []
+    monkeypatch.setattr(mc, "gh", lambda args: seen.append(args) or "modified uv.lock\n")
+    facts = {"files": ["uv.lock"], "changed": 1}
+    assert mc.lock_refresh(REPO, "7", facts) is True
+    program = seen[0][seen[0].index("--jq") + 1]
+    page = json.dumps([{"filename": "uv.lock", "status": "modified", "sha": "a" * 40},
+                       {"filename": "b.py", "status": "renamed", "previous_filename": "a.py"}])
+    out = subprocess.run(["jq", "-r", program], input=page, capture_output=True, text=True,
+                         check=True).stdout
+    assert out == "modified uv.lock\nrenamed b.py\n"
+
+
+def test_a_dependabot_lock_bump_keeps_its_own_exemption(tmp_path, stub):
+    """As nthlayer-common#257: both rules match it, and only a lock refresh
+    needs its merge bound."""
+    _lock_pr(stub, branch="dependabot/uv/pytest-9.0.2")
+    assert "dependabot" in mc.judge(tmp_path, REPO, "7", [])

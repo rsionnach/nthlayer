@@ -41,7 +41,12 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
      whose file list is
      truncated (``changedFiles`` above the files returned) is not doc-only;
    - a release-please PR (head branch ``release-please--``) or a dependabot
-     PR (``dependabot/``): neither carries a bead, and neither is gated.
+     PR (``dependabot/``): neither carries a bead, and neither is gated;
+   - a lock refresh (opensrm-hecqw; ``consumer-lock-refresh.md``): GitHub
+     lists exactly one changed file, ``uv.lock`` at the repository root, with
+     status ``modified``. Judged by its files, never by its branch: a fix
+     pushed to the same branch needs a gate. For the same reason this
+     exemption alone must be bound to the head judged (6 below).
 3. Otherwise the beads are the ``opensrm-<id>`` names in the commit subjects
    (bodies cite other beads freely). A subject GitHub cut with "\u2026" is
    rejoined with the rest it puts at the start of the body (``subject_of``).
@@ -61,7 +66,7 @@ through ``gh pr merge`` (``gh api``, the web UI), is not seen.
 5. The PR head's tree comes from GitHub (``gh api
    repos/<owner>/<repo>/commits/<sha>``, ``commit.tree.sha``), so no local
    checkout needs the commit.
-6. The merge must be bound to the head judged: ``--match-head-commit
+6. A gated merge, or a lock refresh's, must be bound to the head judged: ``--match-head-commit
    <head>`` with exactly that SHA, and no ``--auto`` (which merges whatever
    head the PR has later, unseen). Otherwise a push between this check and
    the merge would merge an unjudged tree.
@@ -118,6 +123,7 @@ DOC_SUFFIXES = (".md", ".rst", ".txt")
 # (opensrm-73q8).
 DOCS_SITE_DIR = "docs-site/"
 DOCS_SITE_ASSET_SUFFIXES = (".html", ".svg", ".png", ".jpg", ".gif", ".webp", ".woff2")
+LOCK_FILE = "uv.lock"
 EXEMPT_BRANCHES = ("release-please--", "dependabot/")
 # The words a parse failure must still see to refuse: gh, pr, merge in a row,
 # each possibly quoted ("gh" pr merge runs as gh pr merge does).
@@ -305,6 +311,31 @@ def exemption(facts: dict) -> str | None:
     return None
 
 
+def lock_refresh(repo: str, number: str, facts: dict) -> bool:
+    """Whether the PR only modifies the root ``uv.lock`` (opensrm-hecqw).
+    ``gh pr view`` names the file; the files API says how it changed, so a
+    lock added, deleted or renamed from another file is not a refresh."""
+    if facts["files"] != [LOCK_FILE] or facts["changed"] != 1:
+        return False
+    out = gh(["api", "--paginate", f"repos/{repo}/pulls/{number}/files", "--jq",
+              '.[] | .status + " " + .filename'])
+    return out.splitlines() == [f"modified {LOCK_FILE}"]
+
+
+def require_binding(repo: str, number: str, head: str, args: list) -> None:
+    """Refuse a merge not bound to ``head``. The PR is judged now and merged
+    later (much later with ``--auto``): unbound, a push in between would merge
+    a tree nobody judged."""
+    auto, match = binding_of(args)
+    if auto:
+        raise Refused(f"{repo}#{number}: --auto merges whatever head the PR has later, "
+                      "which this check never sees; merge without it")
+    if match is None or match.lower() != head.lower():
+        raise Refused(f"{repo}#{number}: bind the merge to the head judged: add "
+                      f"--match-head-commit {head}"
+                      + ("" if match is None else f" (got {match})"))
+
+
 def renamed_from(repo: str, number: str) -> list[str]:
     """The previous paths of the PR's renamed files: ``gh pr view`` lists only
     the new path, so a .py renamed to .md would otherwise read as a doc."""
@@ -481,7 +512,8 @@ def head_tree(repo: str, sha: str) -> str:
 
 def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
     """Why the merge may go ahead, or Refused. ``args`` are the merge's own
-    arguments: a gated merge must be bound to the head judged."""
+    arguments: a gated merge, or a lock refresh's, must be bound to the head
+    judged."""
     try:
         facts = pr_facts(repo, number)
     except GhError as exc:
@@ -496,26 +528,25 @@ def judge(root: Path, repo: str, number: str, args: list = ()) -> str:
             why = None  # a file renamed into a doc name was not a doc
     if why:
         return f"{repo}#{number} exempt: {why}"
+    try:
+        refresh = lock_refresh(repo, number, facts)
+    except GhError as exc:
+        raise Refused(f"cannot read the files of {repo}#{number}: {exc}") from exc
+    if refresh:
+        require_binding(repo, number, facts["head"], list(args))
+        return f"{repo}#{number} exempt: lock refresh (modifies only {LOCK_FILE})"
     beads = beads_in(facts["subjects"])
     if not beads:
         raise Refused(f"{repo}#{number}: no opensrm-<id> in any commit subject, so no gate "
                       "record to check (a doc-only PR changes only .md/.rst/.txt files, "
-                      "or static assets under docs-site/)")
+                      "or static assets under docs-site/; a lock refresh modifies only "
+                      f"{LOCK_FILE})")
     try:
         tree = head_tree(repo, facts["head"])
     except GhError as exc:
         raise Refused(f"cannot read the head tree of {repo}#{number}: {exc}") from exc
-    # The tree is judged now; the merge happens later (much later with --auto).
-    # Bind it to this head, or a push in between merges an unjudged tree.
-    auto, match = binding_of(list(args))
     head = facts["head"]
-    if auto:
-        raise Refused(f"{repo}#{number}: --auto merges whatever head the PR has later, "
-                      "which this check never sees; merge without it")
-    if match is None or match.lower() != head.lower():
-        raise Refused(f"{repo}#{number}: bind the merge to the head judged: add "
-                      f"--match-head-commit {head}"
-                      + ("" if match is None else f" (got {match})"))
+    require_binding(repo, number, head, list(args))
     name = repo.split("/", 1)[1]
 
     def merged(bead: str, gated_tree: str) -> tuple:

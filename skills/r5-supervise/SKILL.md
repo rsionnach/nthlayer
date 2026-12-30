@@ -292,7 +292,7 @@ The schema:
 fixes_applied | tests_passed | tests_failed | commit_made | pass_completed
 | reviewer_unavailable | supervisor_blocked | supervisor_completed | worktree_removed |
 worktree_remove_failed | advisory_pass_completed | provenance_checks_skipped
-| round0_completed | verdict_recorded`.
+| round0_completed | verdict_recorded | input_repinned | round0_rerun`.
 
 `version` is now `2` — the schema gained `advisory_passes`, `advisory_results`,
 and the `provenance` pass-summary keys below. Version-1 state files (the 21
@@ -419,6 +419,7 @@ command instead. `init`, `preflight_drift_checked`, `batch_declared`,
 | 5 fixes | `$G fixes $A --pass <pass> --status FP=fixed\|fixed_in_passing\|could_not_fix\|disputed ... [--actor FP=human\|service] [--files ...]` |
 | 6 tests | `$G tests $A` and, after 7b, `$G tests $A --suite r5_provenance_checks --hits 0` |
 | 7 commit (also an advisory fold-in) | `$G commit $A --checkout <gated checkout>` |
+| a repin, between reviews ("Gate folder", "A repin") | `$G repinned $A`, round 0 again, `$G round0-rerun $A --checkout <gated checkout> --results <file>` |
 | 9 pass complete | `$G pass-done $A --pass <pass>`; provenance adds `--provenance mutations_run=N mutations_survived=N silent_skips_found=N zero_collect_modules=N untraceable_fixtures=N` |
 | advisory | `$G advisory $A --pass clarity\|excellence --verdict "<verdict word>" [--tokens N]`; it prints ESCALATE on NEEDS WORK, FAIL or a CRITICAL |
 | final 0a verdict | `$G verdict $A --checkout <gated checkout>` (refuses a dirty tree; trial-builds, validates and checks the record first; pins the folder's inputs) |
@@ -1021,7 +1022,9 @@ A batch of one is the single-bead gate: run it without `--batch` (item 10).
 
 Decision: `nthlayer/docs/superpowers/decisions/gate-folders.md`. `<BEAD>` is the
 gate's target (the batch bead under `--batch`), `<REPO>` its repo, `<BRANCH>`
-the branch under gate, `G=<ECOSYSTEM_ROOT>/.claude/bin/eco-gate.sh`. The roster,
+the branch under gate, `G=<ECOSYSTEM_ROOT>/.claude/bin/eco-gate.sh` (in this
+section only) and `GT=<ECOSYSTEM_ROOT>/.claude/bin/r5-gate.sh`, which the
+transitions table calls `$G`. The roster,
 the fix loop, the record and the lock are unchanged. These are the deltas:
 
 - **Pre-flight, after the lock (0) and the range (2).** Fetch the gated repo
@@ -1056,10 +1059,22 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
 - **Round 0** runs in `$F/<REPO>`, and the `round0_completed` event carries
   `"pinned_inputs": <inputs.json's "inputs">` (`jq .inputs $F/inputs.json`).
   r5_record refuses a `gate_folder` state whose round 0 lacks it.
-- **A repin** (`$G repin <BEAD> <member> <sha>`, a mid-gate common release
-  the gate must test against) needs a second round 0, which r5_record does
-  not record yet (opensrm-d7ky.12): until it does, a repin means abort and
-  re-gate.
+- **A repin** (a mid-gate common release the gate must test against). Only
+  between reviews: with a reviewer in flight, wait for its report. If the
+  branch must follow (a floor bump and lock), commit that and log it with
+  `$GT commit` first. Then:
+  ```bash
+  $G repin <BEAD> <member> <sha>                       # moves the folder's worktree
+  $GT repinned --repo <REPO> --target <BEAD>           # logs input_repinned
+  # round 0 again in $F/<REPO>: every step and the provenance checks, as in Round 0
+  $GT round0-rerun --repo <REPO> --target <BEAD> --checkout "$F/<REPO>" --results <FILE>
+  ```
+  `<FILE>` holds exactly
+  `{started, steps, checks, findings}`, measured as for `round0_completed`; the
+  tool adds the head, the inputs and the verdict. Exit 2 with "round 0 is red"
+  means it was logged red: fix, commit, log the commit and re-run, or stop the
+  gate. `dispatched` and `verdict` refuse until a re-run is green. Completed
+  passes stay complete (`gate-folders.md`, "Recording a repin").
 - **Provenance pass.** Before dispatching the reviewer, make the scratch copy
   and point the brief at it, never at `$F/<REPO>`:
   ```bash

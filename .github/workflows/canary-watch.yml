@@ -7,7 +7,8 @@ name: canary-watch
 # cron's last editor. scripts/canary_watch.py reads each consumer's newest
 # completed canary run on main (red when it did not succeed, when none
 # finished in the last 48 hours, or when the workflow is missing) and checks
-# its scripts/common_floor_tag.py is byte-identical to nthlayer-core's. The
+# its scripts/common_floor_tag.py is byte-identical to nthlayer-core's. It also
+# reads the weekly lock-refresh.yml where a consumer has one (opensrm-hecqw). The
 # nightly keeps ONE issue titled "Consumer canary red or stale (canary-watch)"
 # open while anything is red and closes it on green.
 #

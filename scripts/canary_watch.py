@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Watch every consumer's common-main canary and floor-tag script [opensrm-nzs2.10].
+"""Watch every consumer's common-main canary, floor-tag script and lock refresh
+[opensrm-nzs2.10, opensrm-hecqw].
 
 Implements docs/superpowers/decisions/canary-alerting-and-floor-script.md
 (opensrm-nzs2.8, nzs2.9). Each consumer runs ``common-main-canary.yml``, its
@@ -13,7 +14,12 @@ one unless something reads it. This reads, for each consumer:
   workflow file is missing (the decision fixes the name across consumers);
 - **the floor script**: ``scripts/common_floor_tag.py`` on ``main``, which
   must be byte-identical to nthlayer-core's, the reference. Equal blob SHAs
-  are equal bytes, so the git tree's SHAs are compared, never the contents.
+  are equal bytes, so the git tree's SHAs are compared, never the contents;
+- **the lock refresh** (docs/superpowers/decisions/consumer-lock-refresh.md):
+  the newest completed run of ``.github/workflows/lock-refresh.yml`` on
+  ``main``, a weekly job. Red when it did not succeed or when none finished in
+  the last 8 days. A consumer that has not copied it yet is not red, unless it
+  is one of ``LOCK_REFRESHERS``, which had it: then the file was removed.
 
     canary_watch.py [--issue] [--now <ISO 8601>]
 
@@ -45,7 +51,13 @@ CANARY_FILE = "common-main-canary.yml"
 CANARY = f".github/workflows/{CANARY_FILE}"
 FLOOR_SCRIPT = "scripts/common_floor_tag.py"
 MAX_AGE_HOURS = 48
-MAX_AGE = timedelta(hours=MAX_AGE_HOURS)
+LOCK_REFRESH_FILE = "lock-refresh.yml"
+LOCK_REFRESH = f".github/workflows/{LOCK_REFRESH_FILE}"
+# The consumers that have the workflow, where a missing file is red. The rest
+# wait for theirs (opensrm-fmyz4, -5bnjc, -ypadq, -3c32g): add each here with it.
+LOCK_REFRESHERS = ("nthlayer-bench",)
+# A weekly schedule, which GitHub starts up to 8 hours late, plus margin.
+LOCK_MAX_AGE_HOURS = 8 * 24
 ISSUE_TITLE = "Consumer canary red or stale (canary-watch)"
 USAGE = "canary_watch.py [--issue] [--now <ISO 8601>]"
 
@@ -56,17 +68,19 @@ class ReadFailed(Exception):
 
 
 class Row(NamedTuple):
-    """One consumer's verdict: its canary and its floor script, each ok or not."""
+    """One consumer's verdict: its canary, floor script and lock refresh, each ok or not."""
 
     repo: str
     canary_ok: bool
     canary: str
     floor_ok: bool
     floor: str
+    lock_ok: bool
+    lock: str
 
     @property
     def red(self) -> bool:
-        return not (self.canary_ok and self.floor_ok)
+        return not (self.canary_ok and self.floor_ok and self.lock_ok)
 
 
 def gh(args: list, payload=None):
@@ -103,9 +117,9 @@ def tree_blobs(repo: str) -> dict:
         raise ReadFailed(f"{repo}: unexpected git tree answer: {exc!r}") from exc
 
 
-def canary_state(repo: str, now: datetime) -> tuple:
-    """(green, detail) for the newest completed canary run on main."""
-    answer = gh([f"repos/{OWNER}/{repo}/actions/workflows/{CANARY_FILE}"
+def workflow_state(repo: str, file: str, max_age_hours: int, now: datetime) -> tuple:
+    """(green, detail) for the newest completed run of a workflow on main."""
+    answer = gh([f"repos/{OWNER}/{repo}/actions/workflows/{file}"
                  "/runs?branch=main&status=completed&per_page=1"])
     try:
         runs = answer["workflow_runs"]
@@ -120,9 +134,17 @@ def canary_state(repo: str, now: datetime) -> tuple:
     link = f"[run]({url})"
     if conclusion != "success":
         return False, f"{conclusion} at {updated} {link}"
-    if age > MAX_AGE:
-        return False, f"stale: last success {updated}, over {MAX_AGE_HOURS}h ago {link}"
+    if age > timedelta(hours=max_age_hours):
+        return False, f"stale: last success {updated}, over {max_age_hours}h ago {link}"
     return True, f"success at {updated} {link}"
+
+
+def run_state(repo: str, file: str, max_age_hours: int, now: datetime) -> tuple:
+    """``workflow_state``, with a failed read as red."""
+    try:
+        return workflow_state(repo, file, max_age_hours, now)
+    except ReadFailed as exc:
+        return False, f"could not read: {exc}"
 
 
 def watch(now: datetime) -> list:
@@ -139,15 +161,19 @@ def watch(now: datetime) -> list:
     for repo in CONSUMERS:
         files = blobs[repo]
         if isinstance(files, ReadFailed):
-            rows.append(Row(repo, False, f"could not read: {files}", False, "could not read"))
+            rows.append(Row(repo, False, f"could not read: {files}", False, "could not read",
+                            False, "could not read"))
             continue
         if CANARY not in files:
             canary = (False, f"missing: no {CANARY} on main")
         else:
-            try:
-                canary = canary_state(repo, now)
-            except ReadFailed as exc:
-                canary = (False, f"could not read: {exc}")
+            canary = run_state(repo, CANARY_FILE, MAX_AGE_HOURS, now)
+        if LOCK_REFRESH in files:
+            lock = run_state(repo, LOCK_REFRESH_FILE, LOCK_MAX_AGE_HOURS, now)
+        elif repo in LOCK_REFRESHERS:
+            lock = (False, f"missing: no {LOCK_REFRESH} on main")
+        else:
+            lock = (True, "not set up yet")
         sha = files.get(FLOOR_SCRIPT)
         if ref_sha is None:
             floor = (False, f"no reference: {REFERENCE} has no readable {FLOOR_SCRIPT}")
@@ -157,7 +183,7 @@ def watch(now: datetime) -> list:
             floor = (False, f"differs from {REFERENCE}'s ({sha[:12]} vs {ref_sha[:12]})")
         else:
             floor = (True, f"identical to {REFERENCE}'s ({sha[:12]})")
-        rows.append(Row(repo, *canary, *floor))
+        rows.append(Row(repo, *canary, *floor, *lock))
     return rows
 
 
@@ -171,14 +197,17 @@ def report(rows: list, now: datetime) -> str:
     red = [r.repo for r in rows if r.red]
     head = (f"**Red:** {', '.join(red)}." if red else "**All green.**")
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")  # noqa: UP017 (3.9)
-    lines = [f"## Consumer canaries and floor scripts ({stamp})", "",
-             head, "", "| consumer | canary | floor script |", "|---|---|---|"]
+    lines = [f"## Consumer canaries, floor scripts and lock refreshes ({stamp})", "",
+             head, "", "| consumer | canary | floor script | lock refresh |",
+             "|---|---|---|---|"]
     mark = {True: "ok", False: "RED"}
     for r in rows:
         lines.append(f"| {r.repo} | {mark[r.canary_ok]}: {_cell(r.canary)} "
-                     f"| {mark[r.floor_ok]}: {_cell(r.floor)} |")
-    lines += ["", "From `scripts/canary_watch.py` (opensrm-nzs2.10); decision "
-              "`docs/superpowers/decisions/canary-alerting-and-floor-script.md`."]
+                     f"| {mark[r.floor_ok]}: {_cell(r.floor)} "
+                     f"| {mark[r.lock_ok]}: {_cell(r.lock)} |")
+    lines += ["", "From `scripts/canary_watch.py` (opensrm-nzs2.10, opensrm-hecqw); decisions "
+              "`canary-alerting-and-floor-script.md` and `consumer-lock-refresh.md` in "
+              "`docs/superpowers/decisions/`."]
     return "\n".join(lines) + "\n"
 
 

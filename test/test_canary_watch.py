@@ -50,6 +50,7 @@ CONSUMERS = ["nthlayer-core", "nthlayer-workers", "nthlayer-bench",
              "nthlayer-override-adapter", "nthlayer-generate"]
 CANARY = ".github/workflows/common-main-canary.yml"
 FLOOR = "scripts/common_floor_tag.py"
+LOCK = ".github/workflows/lock-refresh.yml"
 CORE_SHA = "7785c87245d56ee35537bb1b21515c7d74e00809"
 TITLE = "Consumer canary red or stale (canary-watch)"
 
@@ -74,12 +75,24 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
             "updated_at": _stamp(finished), "html_url": "https://github.com/x/y/actions/runs/1"}
 
 
+def _trees(**changed) -> dict:
+    """Every consumer set up: the canary and the floor script everywhere, the
+    lock refresh in bench only, as on 2026-12-30 (when override-adapter had none
+    of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
+    base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
+    trees = {r: _tree(base) for r in CONSUMERS}
+    trees["nthlayer-bench"] = _tree({**base, LOCK: "b" * 40})
+    trees.update({f"nthlayer-{k}": _tree(v) for k, v in changed.items()})
+    return trees
+
+
 class FakeGh:
     """Answers ``gh`` from per-repo trees and runs; records writes."""
 
-    def __init__(self, trees=None, runs=None, issues=None, fail=()):
-        self.trees = trees or {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    def __init__(self, trees=None, runs=None, issues=None, fail=(), locks=None):
+        self.trees = trees or _trees()
         self.runs = runs or {r: _runs(_run()) for r in CONSUMERS}
+        self.locks = locks or {r: _runs(_run()) for r in CONSUMERS}
         self.issues = issues if issues is not None else []
         self.fail = set(fail)
         self.writes = []
@@ -96,6 +109,8 @@ class FakeGh:
             return {"number": 77}
         if "/git/trees/main" in path:
             return self.trees[path.split("/")[2]]
+        if "/actions/workflows/lock-refresh.yml/" in path:
+            return self.locks[path.split("/")[2]]
         if "/actions/workflows/" in path:
             return self.runs[path.split("/")[2]]
         if "/issues" in path:
@@ -135,9 +150,11 @@ def test_the_runs_query_asks_for_the_newest_completed_run_on_main(fake):
     g = fake()
     cw.watch(NOW)
     queries = [p for p in g.paths if "/actions/workflows/" in p]
-    assert len(queries) == 5, queries
+    asked = [(r, "common-main-canary.yml") for r in CONSUMERS]
+    asked.append(("nthlayer-bench", "lock-refresh.yml"))
+    assert sorted(q.split("?")[0] for q in queries) == sorted(
+        f"repos/rsionnach/{r}/actions/workflows/{w}/runs" for r, w in asked)
     for q in queries:
-        assert "common-main-canary.yml/runs?" in q
         assert {"branch=main", "status=completed", "per_page=1"} <= set(q.split("?")[1].split("&"))
 
 
@@ -175,7 +192,7 @@ def test_no_completed_run_is_red(fake):
 
 
 def test_a_canary_named_otherwise_counts_as_missing(fake):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-override-adapter"] = _tree(
         {".github/workflows/common-canary.yml": "c" * 40, FLOOR: CORE_SHA})
     g = fake(trees=trees)
@@ -186,7 +203,7 @@ def test_a_canary_named_otherwise_counts_as_missing(fake):
 
 
 def test_a_floor_script_that_differs_from_cores_is_red(fake):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-bench"] = _tree({CANARY: "c" * 40, FLOOR: "f" * 40})
     fake(trees=trees)
     rows = _rows(cw.watch(NOW))
@@ -196,7 +213,7 @@ def test_a_floor_script_that_differs_from_cores_is_red(fake):
 
 
 def test_a_missing_floor_script_is_red(fake):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-workers"] = _tree({CANARY: "c" * 40, "scripts/common_floor.py": CORE_SHA})
     fake(trees=trees)
     row = _rows(cw.watch(NOW))["nthlayer-workers"]
@@ -205,7 +222,7 @@ def test_a_missing_floor_script_is_red(fake):
 
 
 def test_without_cores_script_no_consumer_is_judged_identical(fake):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-core"] = _tree({CANARY: "c" * 40})
     fake(trees=trees)
     rows = _rows(cw.watch(NOW))
@@ -213,7 +230,7 @@ def test_without_cores_script_no_consumer_is_judged_identical(fake):
 
 
 def test_a_truncated_tree_is_a_failed_read_not_a_missing_file(fake):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-generate"] = _tree({}, truncated=True)
     fake(trees=trees)
     row = _rows(cw.watch(NOW))["nthlayer-generate"]
@@ -238,7 +255,7 @@ def test_a_failed_runs_read_is_red(fake):
 
 
 def _floor_only_red(fake, **kw):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-bench"] = _tree({CANARY: "c" * 40, FLOOR: "f" * 40})
     return fake(trees=trees, **kw)
 
@@ -263,6 +280,89 @@ def test_report_lists_every_consumer_and_the_red_ones(fake):
     table = [line for line in text.splitlines() if line.startswith("| nthlayer-")]
     assert [line.split(" | ")[0][2:] for line in table] == CONSUMERS
     assert "**Red:** nthlayer-core." in text
+
+
+def test_a_consumer_waiting_for_its_lock_refresh_is_not_red(fake):
+    fake()
+    rows = _rows(cw.watch(NOW))
+    waiting = [r for r in CONSUMERS if r != "nthlayer-bench"]
+    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 4
+    assert rows["nthlayer-bench"].lock_ok and rows["nthlayer-bench"].lock.startswith("success")
+
+
+def test_a_removed_lock_refresh_is_red(fake):
+    g = fake(trees=_trees(bench={CANARY: "c" * 40, FLOOR: CORE_SHA}))
+    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+    assert row.red and not row.lock_ok and row.lock == f"missing: no {LOCK} on main"
+    assert not any("lock-refresh.yml" in p for p in g.paths)
+
+
+def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
+    locks = {r: _runs(_run()) for r in CONSUMERS}
+    locks["nthlayer-core"] = _runs(_run("failure"))
+    fake(trees=_trees(core={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}), locks=locks)
+    row = _rows(cw.watch(NOW))["nthlayer-core"]
+    assert row.lock_ok is False and row.lock.startswith("failure")
+    assert row.canary_ok is True
+
+
+@pytest.mark.parametrize("runs,detail", [
+    (_runs(_run("failure")), "failure"), (_runs(_run("cancelled")), "cancelled"),
+    (_runs(), "no completed run"),
+])
+def test_a_failed_or_missing_lock_refresh_run_is_red(fake, capsys, runs, detail):
+    fake(locks={"nthlayer-bench": runs})
+    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+    assert row.lock_ok is False and row.lock.startswith(detail), row.lock
+    assert row.canary_ok and row.floor_ok
+    assert cw.main(["--now", _stamp(NOW)]) == 2
+    out = capsys.readouterr().out
+    assert "**Red:** nthlayer-bench." in out
+    line = next(ln for ln in out.splitlines() if ln.startswith("| nthlayer-bench"))
+    assert line.split(" | ")[3].startswith(f"RED: {detail}"), line
+
+
+@pytest.mark.parametrize("hours,green", [(49, True), (192, True), (192.01, False)])
+def test_a_lock_refresh_goes_stale_after_8_days(fake, hours, green):
+    fake(locks={"nthlayer-bench": _runs(_run(finished=NOW - timedelta(hours=hours)))})
+    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+    assert row.lock_ok is green and row.lock.startswith("stale") is (not green), row.lock
+
+
+def test_each_column_shows_its_own_verdict_and_detail(fake):
+    fake(trees=_trees(bench={CANARY: "c" * 40, FLOOR: "f" * 40, LOCK: "b" * 40}),
+         runs={**{r: _runs(_run()) for r in CONSUMERS}, "nthlayer-bench": _runs(_run("cancelled"))},
+         locks={"nthlayer-bench": _runs(_run("failure"))})
+    text = cw.report(cw.watch(NOW), NOW)
+    rows = [ln.strip("| ").split(" | ") for ln in text.splitlines() if ln.startswith("|")]
+    assert rows[0] == ["consumer", "canary", "floor script", "lock refresh"]
+    assert rows[1] == ["---|---|---|---"]
+    bench = next(r for r in rows if r[0] == "nthlayer-bench")
+    assert [c.split()[:2] for c in bench[1:]] == [
+        ["RED:", "cancelled"], ["RED:", "differs"], ["RED:", "failure"]], bench
+    core = next(r for r in rows if r[0] == "nthlayer-core")
+    assert [c.split()[:2] for c in core[1:]] == [
+        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], core
+
+
+def test_an_unreadable_reference_fails_every_floor_script_and_no_canary(fake):
+    fake(fail={"nthlayer-core/git/trees"})
+    rows = _rows(cw.watch(NOW))
+    assert not any(rows[r].floor_ok for r in CONSUMERS)
+    assert all(rows[r].canary_ok for r in CONSUMERS if r != "nthlayer-core")
+
+
+def test_a_failed_lock_refresh_read_is_red(fake):
+    fake(fail={"nthlayer-bench/actions/workflows/lock-refresh.yml"})
+    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+    assert row.lock_ok is False and row.lock.startswith("could not read")
+    assert row.canary_ok is True
+
+
+def test_an_unreadable_tree_reds_the_lock_refresh_too(fake):
+    fake(fail={"nthlayer-workers/git/trees"})
+    row = _rows(cw.watch(NOW))["nthlayer-workers"]
+    assert (row.canary_ok, row.floor_ok, row.lock_ok) == (False, False, False)
 
 
 def _issue(number, title=TITLE, pr=False):
@@ -389,7 +489,7 @@ def test_gh_output_that_is_not_json_raises_read_failed(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("answer", [{"message": "Not Found"}, [], {"tree": None}])
 def test_an_unexpected_tree_answer_is_a_failed_read(fake, answer):
-    trees = {r: _tree({CANARY: "c" * 40, FLOOR: CORE_SHA}) for r in CONSUMERS}
+    trees = _trees()
     trees["nthlayer-bench"] = answer
     fake(trees=trees)
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
@@ -465,16 +565,17 @@ def test_gh_missing_from_path_raises_read_failed(tmp_path, monkeypatch):
         cw.gh(["repos/o/r/git/trees/main?recursive=1"])
 
 
-def test_a_multi_line_error_stays_in_its_table_row(fake):
+@pytest.mark.parametrize("column", ["canary", "floor", "lock"])
+def test_a_multi_line_error_stays_in_its_table_row(fake, column):
     fake(fail={"nthlayer-workers/git/trees"})
     rows = cw.watch(NOW)
     rows = [r if r.repo != "nthlayer-workers" else
-            r._replace(canary="could not read: gh api x:\nHTTP 502\n| bad gateway")
+            r._replace(**{column: "could not read: gh api x:\nHTTP 502\n| bad gateway"})
             for r in rows]
     table = [line for line in cw.report(rows, NOW).splitlines() if line.startswith("|")]
     assert len(table) == 2 + len(CONSUMERS), table
     workers = next(line for line in table if line.startswith("| nthlayer-workers"))
-    assert workers.count(" | ") == 2 and "\\| bad gateway" in workers, workers
+    assert workers.count(" | ") == 3 and "\\| bad gateway" in workers, workers
 
 
 def test_gh_failure_raises_read_failed(tmp_path, monkeypatch):

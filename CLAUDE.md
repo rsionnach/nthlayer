@@ -311,7 +311,10 @@ examples, generator-specific scripts.
     verdict's becomes `verdict.pinned_inputs`. Once round 0 carries them, or
     the state names its `gate_folder`, a verdict without them refuses
     (opensrm-d7ky.2); a `gate_folder` that is not a non-empty string refuses
-    too (`bad_gate_folder`). Not spec section 6's `verdict.inputs`, which
+    too (`bad_gate_folder`). A mid-gate repin is two audit events, never a
+    round: `input_repinned` and `round0_rerun` (opensrm-d7ky.12). No
+    dispatch and no CLEAN verdict may follow a repin until a re-run is
+    green, and the verdict must name the inputs in force. Not spec section 6's `verdict.inputs`, which
     holds optional digests that never refuse.
   - `r5_merge_check.py` — the PR merge check (opensrm-6kqs.6, R5-R49), run by
     the workspace's PreToolUse hook `.claude/hooks/r5-merge-gate.sh` before a
@@ -323,7 +326,9 @@ examples, generator-specific scripts.
     merge is bound to that head
     (`--match-head-commit`, no `--auto`). Doc-only (`.md`, `.rst`,
     `.txt`, and static `.html`/`.svg`/`.png`/`.jpg`/`.gif`/`.webp`/`.woff2` under
-    `docs-site/`, opensrm-73q8), release-please and dependabot PRs are exempt. A merge it cannot
+    `docs-site/`, opensrm-73q8), release-please and dependabot PRs are exempt,
+    and so is a lock refresh, a PR that only modifies the root `uv.lock`
+    (opensrm-hecqw), if it is bound to its head too. A merge it cannot
     judge is refused. It judges with main's `r5_record.py`, never a PR's, so a
     PR that changes the record format is refused with that case named, and
     the owner merges it by hand (opensrm-pu5l). It reads the command with
@@ -389,7 +394,8 @@ examples, generator-specific scripts.
     `test/test_r5_state.py`, on the runner's Python and on 3.9.
   - `r5_gate.py` — the gate's bookkeeping, one subcommand per transition
     (opensrm-d7ky.5): `pass-start`, `dispatched`, `report-path`, `findings`,
-    `unavailable`, `fixes`, `tests`, `commit`, `pass-done`, `advisory`,
+    `unavailable`, `fixes`, `tests`, `commit`, `repinned`, `round0-rerun`
+    (a mid-gate repin, opensrm-d7ky.12), `pass-done`, `advisory`,
     `verdict`, `close`. Each appends its event through `r5_state.write` (the
     lock and append-only checks unchanged) with counts from `r5_findings.py`
     and the trail, never typed. The reviewer writes its report to the path
@@ -467,10 +473,12 @@ examples, generator-specific scripts.
     for core, workers, bench, override-adapter and generate, the newest
     completed `common-main-canary.yml` run on `main` (red when it did not
     succeed, none finished in 48 hours, or the workflow is missing) and
-    `scripts/common_floor_tag.py` compared with core's by git blob SHA; a
-    failed read is red, never green. `--issue` keeps one front-door issue
-    with a fixed title open while red and closes it on green. Standard
-    library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
+    `scripts/common_floor_tag.py` compared with core's by git blob SHA. It also
+    reads the newest weekly `lock-refresh.yml` run (opensrm-hecqw): red when it
+    failed or is over 8 days old. A consumer that has not copied the workflow
+    yet is not red; `LOCK_REFRESHERS` names those that have. A failed read is
+    red, never green. `--issue` keeps one front-door issue with a fixed title
+    open while red and closes it on green. Standard library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
     Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest

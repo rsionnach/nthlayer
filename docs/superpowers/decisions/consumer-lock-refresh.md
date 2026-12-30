@@ -57,11 +57,16 @@ rules by default than 0.15, so an upgrade alone would turn CI red.
 
 ## Consequences
 
-- The merge check (`scripts/r5_merge_check.py`) exempts Dependabot's branches,
-  not this one. Until it has a rule for a pull request that changes only
-  `uv.lock`, the owner merges these.
-- A failed run is reported only by GitHub's mail to whoever last edited the
-  schedule. Canary-watch should read this workflow as well.
+- The merge check (`scripts/r5_merge_check.py`) exempts a pull request that
+  only modifies `uv.lock`, whatever its branch, when the merge is bound to its
+  head (opensrm-hecqw, 2026-12-30). A session can then merge it on green CI,
+  after reading what it upgrades. A fix pushed to the branch needs a gate.
+- Canary-watch reads this workflow too: a failed run, or none for over 8 days,
+  turns it red (opensrm-hecqw). A consumer without the workflow shows "not set
+  up yet" and is not red. When one gets it, add the repo to `LOCK_REFRESHERS` in
+  `scripts/canary_watch.py`, so that removing it later is red. Then run
+  the workflow once by hand (`gh workflow run`): it is red until its first
+  completed run, which the schedule alone can leave for a week.
 - The other consumers need the same workflow and script.
 
 ## Reversing it

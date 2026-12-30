@@ -103,6 +103,11 @@ Canonical alternatives (rejected):
 - Script: drop the parity step. The copies then drift independently, which is
   the rejected option above.
 
+## Added later
+
+- 2026-12-30 (opensrm-hecqw): the watcher also reads each consumer's weekly
+  `lock-refresh.yml`, for the same reason. See `consumer-lock-refresh.md`.
+
 ## Cross-references
 
 - `dependency-pinning-and-release-cadence.md` (opensrm-nzs2.1), the decision
