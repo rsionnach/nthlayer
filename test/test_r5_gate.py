@@ -469,7 +469,7 @@ def test_advisory_says_when_to_escalate(gate, capsys, verdict, findings, escalat
     write_report(root, capsys, "excellence", findings)
     capsys.readouterr()
     assert run(root, "advisory", "--pass", "excellence", "--verdict", verdict) == 0
-    assert ("ESCALATE" in capsys.readouterr().out) is escalates
+    assert ("ESCALATE: settle it before pass 1" in capsys.readouterr().out) is escalates
 
 
 def test_verdict_refuses_a_dirty_tree_and_a_pass_in_flight(gate, tmp_path, capsys):

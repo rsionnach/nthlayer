@@ -174,8 +174,9 @@ bd update <id> --claim
 bd close <id> --reason "..."
 ```
 
-Front-door beads carry the label `repo:nthlayer`. File a follow-up bead
-for anything deliberately left out of a change.
+Front-door beads carry the label `repo:nthlayer`. What to do with
+work left out of a change, or a bug found on the way (fix, file or drop), is in
+`docs/r5-gate.md`, "A bug or note found on the way".
 
 ## Releases
 

@@ -505,7 +505,7 @@ def cmd_advisory(g: Gate, a) -> str:
     escalate = a.verdict in ("NEEDS WORK", "FAIL") or c["critical"]
     return (f"advisory {a.pass_name}: {a.verdict}, {c['critical']} critical, "
             f"{c['important']} important, {c['minor']} minor"
-            + ("; ESCALATE: do not auto-close" if escalate else ""))
+            + ("; ESCALATE: settle it before pass 1, never close with it open" if escalate else ""))
 
 
 def cmd_verdict(g: Gate, a) -> str:

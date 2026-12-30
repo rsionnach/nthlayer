@@ -150,7 +150,7 @@ opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
 ## 4. Gate
 
 `/r5-supervise --batch <batch>`. Never merge before it. Clarity and excellence
-run first, and their notes are settled in one fold-in commit before the
+run first, and their notes are settled in the fold-in before the
 blocking passes [opensrm-v72rq]. Every gate runs in a
 gate folder (`--folder` is the default except under `--dry-run`), under its
 own lock and state, `r5-supervisor-<repo>--<batch>.lock` and
@@ -226,7 +226,8 @@ floor-bump PR, not a red `main`.
 4. Remove the batch worktree once merged (check `git status --short` and any
    untracked `.claude/` inside it first).
 5. Back to section 1 for the next batch. Stop and report when no ready
-   `repo:<repo>` bead is left, or a gate escalates.
+   `repo:<repo>` bead is left, or only one P3 or P4 bead waiting for a batch
+   (section 2), or a gate escalates.
 
 ## Stop and ask, only for
 

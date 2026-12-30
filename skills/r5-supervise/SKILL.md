@@ -20,13 +20,13 @@ session); dispatches reviewer subagents one at a time per pass.
 ## Pass roster (revised 2026-11-12; order revised 2026-12-30)
 
 First **clarity** and **excellence**, advisory: one dispatch each on the tree
-round 0 passed, then one fold-in commit, no fix-loop.
+round 0 passed, then one fold-in of their notes, no fix-loop.
 Then blocking, in order: **correctness → edge-cases → provenance**.
 
 The advisory reads ran last until 2026-12-30 [opensrm-v72rq]. No blocking lens
 could then read a fix for their notes, so a note whose fix changed behaviour
-became a bead and a gate of its own. First, their fold-in is reviewed by all
-three blocking lenses. The cost: they do not see the blocking passes' fixes.
+became a bead and a gate of its own. Run first, their fold-in is reviewed by
+all three blocking lenses. The cost: they do not see the blocking passes' fixes.
 
 Clarity moved to the advisory roster on 2026-11-12 [opensrm-6kqs.11, R5 Gate
 v2 spec v1.9 Phase A bead 9, R5-R12]: over corpus-v1's 91 records it was 256
@@ -125,8 +125,9 @@ if any fail:
    `opensrm/`). Confirm `status` is `open` or `in_progress`. Read
    `description` for context. **A P3 or P4 bead is not gated alone**
    [opensrm-v72rq]: without `--batch`, abort and point to `/lane` section 2,
-   unless the user named this bead for a gate, it is urgent, or it blocks other
-   work. Say which in the final summary. Not under `--dry-run`, and not when
+   unless the user asked for this bead by name (typing `/r5-supervise <bead-id>`
+   counts; a lane or another skill invoking it does not), it is urgent, or it
+   blocks other work. Say which in the final summary. Not under `--dry-run`, and not when
    resuming a gate already in flight.
 2. **diff range identified.** If `--base`/`--head` not provided:
    - For each member repo (every directory in the root CLAUDE.md "Active
@@ -464,10 +465,15 @@ entry.
 `nthlayer/docs/r5-gate.md`: fix, drop with a "Not done" line in the PR body, or,
 only where that rule says so, file. Confirm a claim before you edit for it.
 Behaviour may change here, with a test for it: all three blocking lenses still
-read the result. Make ONE fold-in commit, `r5(advisory): <N> notes · <bead-id>`,
-run Step 6's tests and Step 7b's checks on it, and log them after it
-(`$G commit`, then `$G tests` for each). A red suite is handled as in Step 6.
-No notes worth fixing: no commit, go to pass 1.
+read the result.
+
+The fold-in is one commit, `r5(advisory): <N> notes · <bead-id>`. A fix that
+changes behaviour a release should carry gets its own commit beside it, `fix:
+... (<bead-id>)`, because release-please lists no `r5` commit. Log each commit
+as you make it (`$G commit`). After the last, run Step 6's tests and Step 7b's
+checks and log both (`$G tests`, and `$G tests --suite r5_provenance_checks
+--hits 0`). A red suite is handled as in Step 6. No notes worth fixing: no
+commit, go to pass 1.
 
 **The tool's ESCALATE** (NEEDS WORK from excellence, FAIL from clarity, or a
 CRITICAL from either) must be settled before pass 1. Fix it in the fold-in, and
@@ -476,8 +482,8 @@ the blocking lenses check the fix. If you dispute it or cannot fix it there, set
 
 In dry-run mode there is no fold-in: report the notes and go to pass 1.
 
-If an advisory dispatch itself fails, log it and go on to pass 1. An advisory
-pass must never be able to block a clean gate.
+If an advisory dispatch itself fails, log it (`$G unavailable`), go on to the next
+advisory read, and settle the notes you did get. An advisory pass must never be able to block a clean gate.
 
 ## Pass loop
 
@@ -659,6 +665,12 @@ If `critical + important == 0` (the parser's counts): pass is clean. Skip to Ste
 no-op marker for audit trail symmetry) or — if no fixes were ever needed —
 skip Step 5–7 entirely, go to Step 9.
 
+A clean pass may still leave MINORs open. Settle them before Step 9 by "A bug or
+note found on the way" in `nthlayer/docs/r5-gate.md`: fix what fits (Steps 5 to
+7b, no re-dispatch), drop the rest with a "Not done" line in the PR body, or file
+when that rule says so. After provenance's last review nothing is fixed, only
+dropped or filed: no blocking review would read the fix.
+
 ### Step 5 — apply fixes
 
 **Before dispatching any fix subagent, refresh the supervisor lock:**
@@ -668,13 +680,10 @@ bash <ECOSYSTEM_ROOT>/.claude/hooks/r5-lock.sh refresh r5-supervise --repo <REPO
 ```
 
 For each CRITICAL and IMPORTANT finding in the open set (skip MINOR unless
-trivially addressable in passing), apply the recommended change. A MINOR you
-skip, and a bug you notice outside the findings, follow "A bug or note found on
-the way" in `nthlayer/docs/r5-gate.md`: fixed here if it fits, else dropped with
-a "Not done" line in the PR body, or filed when that rule says so. A fix that
-is not for a finding is its own commit, made and logged (`$G commit`, then
-`$G tests`) before the next review is dispatched. None after provenance's last
-review.
+trivially addressable in passing), apply the recommended change. A bug you
+notice outside the findings follows the same rule as a MINOR (Step 4, end). Its
+fix is its own commit, made and logged (`$G commit`, then `$G tests`) before the
+next review is dispatched.
 
 **UNPROVEN first.** A blocking finding whose fingerprint is in `unproven` (its
 `verification_level` is below the floor) still blocks, but verify it before
@@ -969,16 +978,24 @@ without args):
    dirty, show the user the diff and confirm before `git checkout -- .` — the
    mutation is indistinguishable from real uncommitted work by inspection alone,
    and only they know which it is.
-3. If `current_pass == null` and no blocking pass has started, and an entry of
-   `advisory_passes` has neither an `advisory_results` record nor two
-   `reviewer_unavailable` events, run the rest of the advisory stage. When every
-   one has, check the tree before pass 1: a dirty tree is a fold-in cut short.
-   Finish it, or undo it with the user's agreement.
-4. If `current_pass == null` and `len(completed_passes) < len(passes)`, start the
-   next pass. A gate that started a blocking pass before its advisory reads (the
-   order until 2026-12-30) finishes that way: run the missing reads after the
-   last blocking pass, and fold in only what changes no behaviour.
-5. If `len(completed_passes) == len(passes)` and `status == awaiting_user_confirmation`,
+3. If `current_pass == null` and no `pass_started` is in the trail, finish the
+   advisory stage before any blocking pass:
+   - run each read that has neither an `advisory_results` record nor two
+     `reviewer_unavailable` events;
+   - a dirty tree is a fold-in cut short: finish it, or undo it with the user's
+     agreement. A commit past the trail's head is one not logged: log it, then
+     run and log its tests;
+   - settle the notes from the saved reports, unless a `commit_made` after the
+     last read shows it was done. Doing it twice costs little; skipping it loses
+     the notes;
+   - an ESCALATE still open goes back to the user before pass 1.
+4. If `current_pass == null`, a pass has started and `len(completed_passes) <
+   len(passes)`, start the next pass.
+5. If `len(completed_passes) == len(passes)` and `advisory_results` is short of
+   `advisory_passes`, the gate began in the order used until 2026-12-30: run the
+   missing reads now, on the final tree. Fold in only what changes no behaviour,
+   before the verdict, and drop or file the rest.
+6. If `len(completed_passes) == len(passes)` and `status == awaiting_user_confirmation`,
    re-prompt for close confirmation.
 
 If a resumed state file has `version: 1` and `excellence` in `completed_passes`,
@@ -1047,7 +1064,9 @@ only deltas:
   (`scripts/r5_merge_check.py`, opensrm-thm6.4).
 - **Resume.** As the single-bead gate; the target is `<BATCH>`.
 
-A batch of one is the single-bead gate: run it without `--batch` (item 10).
+A batch of one is the single-bead gate: run it without `--batch` (item 10). When
+that one bead is a P3 or P4, it waits for a batch unless pre-flight 1's exceptions
+hold.
 
 ## Gate folder (`--folder`) [opensrm-d7ky.2, .3, .4]
 

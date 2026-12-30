@@ -30,7 +30,7 @@ changed behaviour was filed. And nothing said what is not worth a bead.
    when it is in a file the branch already changes, small, and no contract or
    design change, while a blocking review will still read it.
 2. **Advisory reads run first.** Clarity and excellence run after round 0 and
-   before the blocking passes. Their notes are settled in one fold-in commit,
+   before the blocking passes. Their notes are settled once, in the fold-in,
    which all three blocking lenses then read.
 3. **Polish is not filed.** It is fixed now or dropped with a line in the PR
    body. A follow-up bead never spawns a P3 or P4 follow-up.

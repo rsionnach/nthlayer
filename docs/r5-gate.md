@@ -40,13 +40,13 @@ Each is a fix-loop: review, fix, run the suite, commit, re-review the same
 lens, until the parser's open set for that lens holds no CRITICAL or
 IMPORTANT finding (see Records); the verdict word a reviewer writes is kept
 and decides nothing. Three fix iterations without converging escalate to a
-human. MINOR findings are fixed in passing
-when trivial and otherwise listed, never looped on.
+human. MINOR findings are never looped on: each is fixed in passing, dropped or
+filed by the rule in "A bug or note found on the way".
 
 Clarity and excellence each run **once**, after a clean round 0 and before the
 first blocking pass, both on the same tree. Their notes are then settled in one
-go, by the rule in "A bug or note found on the way": fixed in one fold-in
-commit, dropped with a line in the PR, or, rarely, filed. Neither is looped on
+go, by the same rule: fixed in the fold-in, dropped with a line in the PR, or,
+rarely, filed. Neither is looped on
 or re-reviewed, and a note left alone holds nothing open. A CRITICAL, a FAIL
 from clarity or a NEEDS WORK from excellence must be settled before the first
 blocking pass: fixed, or, when it is disputed or cannot be fixed there,
@@ -57,7 +57,7 @@ every blocking pass had ended, so no blocking lens would read a fix for one of
 their notes, and a note whose fix changed behaviour became a bead with a gate
 of its own. Run first, their fold-in is read by all three blocking lenses. The
 cost is that they do not see the blocking passes' own fixes. A gate that had
-completed a blocking pass before this change finishes in the old order.
+started a blocking pass before this change finishes in the old order.
 
 Clarity became advisory on 2026-11-12 [opensrm-6kqs.11, R5 Gate v2 spec v1.9
 Phase A bead 9, R5-R12]. Over corpus-v1's 91 source records it took 256 of the
@@ -190,7 +190,8 @@ covered: the fix loop fixes it. Decision:
 
    It gets its own commit with its test, its subject naming the bead or batch
    (`fix:` where a release should carry it), and a line under "Fixed in
-   passing" in the PR body.
+   passing" in the PR body. Advisory notes that change no behaviour share one
+   fold-in commit, `r5(advisory): ...`, which no release lists.
 2. **File a bead** when it is a defect, or work something needs, and rule 1
    does not hold. Search the open beads first, and append to one that covers
    it. Otherwise label the new bead `follow-up` and link it to the bead that
