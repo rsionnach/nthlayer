@@ -12,11 +12,13 @@ from the trail, never from the caller.
     r5_gate.py --root <eco> <cmd> --repo <member> --target <bead> [...]
 
     report-path --pass P          the file the next reviewer writes its report to
-    pass-start  --pass P          current_pass = P, pass_started
+    pass-start  --pass P          current_pass = P, pass_started; refuses while the
+                                  status is not in_progress, or when no
+                                  tests_passed follows the last commit_made
     dispatched  --pass P --brief FILE
                                   reviewer_dispatched (iteration, brief_chars); log it
                                   right after the launch returns, never before. Refuses
-                                  while an input moved and round 0 is not green again
+                                  while the status is not in_progress, and while an input moved and round 0 is not green again
     findings    --pass P [--tokens N] [--mutations RUN SURVIVED]
                                   parse the newest report (prior = the open set the
                                   trail last recorded for P): findings_received; exit 2
@@ -46,7 +48,8 @@ from the trail, never from the caller.
                                   pass_completed and the pass summary, current_pass = null
     advisory    --pass P --verdict WORD [--tokens N]
                                   parse the report: advisory_pass_completed, advisory_results
-    verdict     --checkout DIR    refuses until every blocking pass is complete; then
+    verdict     --checkout DIR    refuses until every blocking pass is complete and a
+                                  tests_passed follows the last commit_made; then
                                   verdict_recorded CLEAN for DIR's HEAD and tree, written
                                   only after the record it completes builds, validates and
                                   checks against that tree
@@ -258,8 +261,41 @@ def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
 # ------------------------------------------------------------------ commands
 
 
+def _refuse_an_untested_commit(g: Gate) -> None:
+    untested = _untested_commit(g)
+    if untested:
+        raise Refused(f"no tests_passed after the last commit {untested[:12]}: run the suite "
+                      "on it and log it with tests")
+
+
+def _untested_commit(g: Gate) -> str | None:
+    """The last logged commit, when neither a tests_passed nor the green round 0
+    re-run of a repin follows it, or a red run came after that. pass-done asks
+    the like of a pass's own commits; an advisory fold-in is in no pass."""
+    last = untested = None
+    for e in g.trail:
+        if e.get("event") == "commit_made":
+            last = untested = str(e.get("sha"))
+        elif e.get("event") == "tests_failed":
+            untested = last
+        elif (e.get("event") == "tests_passed" and not e.get("hits")) or (
+                e.get("event") == r5_record.RERUN and e.get("verdict") == "ok"):
+            untested = None
+    return untested
+
+
+def _refuse_while_paused(g: Gate) -> None:
+    """r5-parallel-block.sh keeps one reviewer in flight only while the status
+    is in_progress, so no review may start under any other."""
+    if g.state.get("status") != "in_progress":
+        raise Refused(f"the gate's status is {g.state.get('status')!r}: settle what it waits "
+                      "for, then set it back to in_progress")
+
+
 def cmd_pass_start(g: Gate, a) -> str:
     _require_pass(g, a.pass_name)
+    _refuse_while_paused(g)
+    _refuse_an_untested_commit(g)
     if g.state.get("current_pass"):
         raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
     if any(s.get("name") == a.pass_name for s in g.state.get("completed_passes", [])):
@@ -269,6 +305,7 @@ def cmd_pass_start(g: Gate, a) -> str:
 
 
 def cmd_dispatched(g: Gate, a) -> str:
+    _refuse_while_paused(g)
     advisory = a.pass_name in (g.state.get("advisory_passes") or [])
     if not advisory and g.state.get("current_pass") != a.pass_name:
         raise Refused(f"pass {a.pass_name!r} is not the current pass "
@@ -528,7 +565,7 @@ def cmd_advisory(g: Gate, a) -> str:
     escalate = a.verdict in ("NEEDS WORK", "FAIL") or c["critical"]
     return (f"advisory {a.pass_name}: {a.verdict}, {c['critical']} critical, "
             f"{c['important']} important, {c['minor']} minor"
-            + ("; ESCALATE: do not auto-close" if escalate else ""))
+            + ("; ESCALATE: settle it before pass 1, never close with it open" if escalate else ""))
 
 
 def cmd_verdict(g: Gate, a) -> str:
@@ -539,6 +576,7 @@ def cmd_verdict(g: Gate, a) -> str:
     missing = [p for p in g.state.get("passes") or [] if p not in done]
     if missing:
         raise Refused(f"blocking pass(es) not complete: {', '.join(missing)}")
+    _refuse_an_untested_commit(g)
     if git(checkout, "status", "--porcelain"):
         raise Refused(f"{checkout} has uncommitted changes: the verdict is HEAD's tree")
     head = git(checkout, "rev-parse", "HEAD")

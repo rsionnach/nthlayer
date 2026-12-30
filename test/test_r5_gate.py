@@ -20,6 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import eco_gate  # noqa: E402
+import r5_baseline  # noqa: E402
 import r5_findings  # noqa: E402
 import r5_gate  # noqa: E402
 import r5_record  # noqa: E402
@@ -181,6 +182,156 @@ def test_a_whole_gate_builds_a_record_that_checks_clean(gate, tmp_path, capsys):
     record = r5_record.build(st)
     assert r5_record.validate(record)["valid"]
     assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
+
+
+def test_advisory_reads_can_run_before_the_blocking_passes(gate, tmp_path, capsys):
+    """The order since opensrm-v72rq: clarity and excellence on the head round
+    0 passed, one fold-in commit, then the blocking passes. The record builds,
+    every blocking round names the fold-in as its head, and the verdict is for
+    the fold-in's tree."""
+    root, repo = gate
+    before = git(repo, "rev-parse", "HEAD")
+    for name in ("clarity", "excellence"):
+        assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+        write_report(root, capsys, name, [finding("MINOR", "rename x", lens=name)])
+        assert run(root, "advisory", "--pass", name, "--verdict", "PASS") == 0
+    folded = commit(repo, "a.py", "y = 2\n", f"r5(advisory): 2 notes · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "tests") == 0
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert run(root, "close", "--reason", "clean") == 0
+
+    st = state_of(root)
+    # The fold-in belongs to no blocking pass, and none of them needed a fix.
+    assert [(s["name"], s["fix_iterations"], s["commit_shas"]) for s in st["completed_passes"]] == [
+        ("correctness", 0, []), ("edge-cases", 0, []), ("provenance", 0, [])]
+    record = r5_record.build(st)
+    assert r5_record.validate(record)["valid"]
+    assert [(r["kind"], list(r["lenses"]), r["head"]) for r in record["rounds"]] == [
+        ("preflight", ["provenance"], before),
+        ("review", ["clarity"], before), ("review", ["excellence"], before),
+        ("fix", [], folded),
+        ("review", ["correctness"], folded), ("review", ["edge_cases"], folded),
+        ("review", ["provenance"], folded)]
+    assert record["verdict"]["head_sha"] == folded
+    assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
+    assert not r5_record.check(record, git(repo, "rev-parse", f"{before}^{{tree}}"))["ok"]
+    row = r5_baseline.analyse_record(record)
+    assert {k: v["reviews"] for k, v in row["lenses"].items()} == dict.fromkeys(
+        ("clarity", "excellence", "correctness", "edge-cases", "provenance"), 1)
+
+
+def set_state(root: Path, **fields) -> None:
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
+    path.write_text(json.dumps(dict(state_of(root), **fields)))
+
+
+def test_a_pass_starts_only_once_the_last_commit_is_tested(gate, capsys):
+    """An advisory fold-in is in no pass, so pass-done never looks for its
+    tests: a gate interrupted between the two must not go on (opensrm-v72rq).
+    A run logged before the commit does not cover it, and a second commit needs
+    its own."""
+    root, repo = gate
+    for text in ("y = 2\n", "y = 3\n"):
+        commit(repo, "a.py", text, f"r5(advisory): 1 note · {BEAD}")
+        assert run(root, "commit", "--checkout", str(repo)) == 0
+        before = state_of(root)
+        capsys.readouterr()
+        assert run(root, "pass-start", "--pass", "correctness") == 2
+        assert git(repo, "rev-parse", "HEAD")[:12] in capsys.readouterr().err
+        assert state_of(root) == before
+        assert run(root, "tests") == 0
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+@pytest.mark.parametrize(("verdict", "code"), [("ok", 0), ("PREFLIGHT_FAILED", 2)])
+def test_a_green_round0_rerun_tests_the_commit_before_it(gate, verdict, code):
+    """A floor bump for a repin is tested by the round 0 run again after it."""
+    root, repo = gate
+    commit(repo, "a.py", "y = 2\n", f"floor bump · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, {"ts": "2026-12-22T11:00:00Z", "event": "round0_rerun",
+                                          "verdict": verdict}])
+    assert run(root, "pass-start", "--pass", "correctness") == code
+
+
+@pytest.mark.parametrize("last", [
+    {"event": "tests_failed", "suite": "r5_provenance_checks"},
+    {"event": "tests_passed", "suite": "r5_provenance_checks", "hits": 2}])
+def test_a_red_run_is_not_the_commits_test_run(gate, last):
+    """What was logged last decides: a red run after a green one, or checks
+    that hit, leave the commit untested until a clean run follows."""
+    root, repo = gate
+    commit(repo, "a.py", "y = 2\n", f"r5(advisory): 1 note · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    earlier = [] if last["event"] == "tests_passed" else [{"event": "tests_passed"}]
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, *({"ts": "2026-12-22T11:00:00Z", **e}
+                                           for e in [*earlier, last])])
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert run(root, "tests") == 0
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+def test_a_red_run_with_no_commit_logged_does_not_refuse_a_pass(gate):
+    root, _ = gate
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, {"ts": "2026-12-22T11:00:00Z", "event": "tests_failed"}])
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+@pytest.mark.parametrize("name", ["correctness", "clarity"])
+def test_a_paused_gate_dispatches_no_reviewer(gate, tmp_path, capsys, name):
+    """A pause inside a pass is followed by a re-review, not by pass-start, and
+    an advisory read has no pass-start at all."""
+    root, _ = gate
+    if name == "correctness":
+        assert run(root, "pass-start", "--pass", name) == 0
+    set_state(root, status="awaiting_user_confirmation")
+    before = state_of(root)
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 2
+    assert "awaiting_user_confirmation" in capsys.readouterr().err
+    assert state_of(root) == before
+    set_state(root, status="in_progress")
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+
+
+def test_a_verdict_needs_the_last_commit_tested(gate, tmp_path, capsys):
+    """A commit after the last pass is in no pass either: a gate that ran its
+    advisory reads last folds in there."""
+    root, repo = gate
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    commit(repo, "a.py", "y = 2\n", f"r5(advisory): 1 note · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    before = state_of(root)
+    capsys.readouterr()
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    assert "no tests_passed after the last commit" in capsys.readouterr().err
+    assert state_of(root) == before
+    assert run(root, "tests") == 0
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+@pytest.mark.parametrize("status", ["awaiting_user_confirmation", "failed", "aborted"])
+def test_a_stopped_gate_starts_no_pass(gate, capsys, status):
+    """While the status is not in_progress the parallel-block hook ignores the
+    gate, so a pass started then could have two reviewers at once."""
+    root, _ = gate
+    set_state(root, status=status)
+    before = state_of(root)
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert status in capsys.readouterr().err
+    assert state_of(root) == before
+    set_state(root, status="in_progress")
+    assert run(root, "pass-start", "--pass", "correctness") == 0
 
 
 # ---------------------------------------------------------------- refusals
@@ -628,7 +779,7 @@ def test_advisory_says_when_to_escalate(gate, capsys, verdict, findings, escalat
     write_report(root, capsys, "excellence", findings)
     capsys.readouterr()
     assert run(root, "advisory", "--pass", "excellence", "--verdict", verdict) == 0
-    assert ("ESCALATE" in capsys.readouterr().out) is escalates
+    assert ("ESCALATE: settle it before pass 1" in capsys.readouterr().out) is escalates
 
 
 def test_verdict_refuses_a_dirty_tree_and_a_pass_in_flight(gate, tmp_path, capsys):

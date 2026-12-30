@@ -98,6 +98,12 @@ Risk tiering, a lighter gate for mechanical changes such as floor bumps and
 approved golden regeneration, is a separate decision, so the pilot can tell
 the two effects apart.
 
+**Amended 2026-12-30** (opensrm-v72rq,
+[`fewer-follow-up-beads.md`](fewer-follow-up-beads.md)). "Related" is a theme for
+P0 to P2 beads. P3 and P4 beads may share a batch on their repository alone, and are not gated
+singly except as rule 4 there allows. In item 4, the two advisory lenses now run before the
+three blocking ones.
+
 ## Canonical alternative (rejected)
 
 **A label, not a bead.** Members tagged `batch:<name>`, and a record that

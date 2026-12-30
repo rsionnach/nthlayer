@@ -65,6 +65,7 @@ Skip when:
 | [v2-parser-schema-divergences.md](v2-parser-schema-divergences.md) | Decided 2026-12-23 | Six v2 parser/schema divergences (xktw): schema declares `outcomes` and restricts owner and dependency ref kinds; parser refuses `observability`, a missing service name and untyped metrics |
 | [bench-decision-lease.md](bench-decision-lease.md) | Decided 2026-12-29 | One Bench decides on a case at a time, under a named lease held for the check and the write, not while a dialog is open |
 | [consumer-lock-refresh.md](consumer-lock-refresh.md) | Decided 2026-12-29 | A consumer's weekly workflow upgrades `uv.lock`; Dependabot cannot read the path source to nthlayer-common |
+| [fewer-follow-up-beads.md](fewer-follow-up-beads.md) | Decided 2026-12-30 | Small finds are fixed in the branch, polish is never filed, advisory reads run before the blocking passes, and P3/P4 beads are gated in batches |
 
 ## Linking from code
 
