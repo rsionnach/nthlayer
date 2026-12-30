@@ -2970,7 +2970,8 @@ def test_a_repin_that_contradicts_the_inputs_refuses(changed):
     # The re-run and the verdict name what the repin claims, so only the repin
     # itself is wrong.
     event = {**REPIN, **changed}
-    pins = dict(PINS, **{"nthlayer-common": event["to"]})
+    member = event["member"] if isinstance(event["member"], str) else "nthlayer-common"
+    pins = dict(PINS, **{member: event["to"]})
     assert _refusal(_repinned(event, _rerun(pins=pins), verdict=_pinned_verdict(pins))) \
         == "bad_repin"
 
@@ -3242,13 +3243,16 @@ def test_a_rerun_after_two_repins_in_a_row_answers_the_last(started, ok):
 
 
 @pytest.mark.parametrize("state_", ["CLEAN", "ESCALATED"])
-@pytest.mark.parametrize("pins", [PINS, dict(REPINNED, opensrm="a" * 40)])
+@pytest.mark.parametrize("pins", [
+    PINS, dict(REPINNED, opensrm="a" * 40),
+    {"nthlayer-common": MOVED}, dict(REPINNED, extra="a" * 40),  # one left out, one added
+])
 def test_any_verdict_names_the_inputs_in_force(state_, pins):
     record = _repinned(REPIN, RERUN, verdict=verdict_ev(state_=state_, pinned=REPINNED))
     built = r5_record.build(record)
     assert _invalid(built) == []
     built["verdict"]["pinned_inputs"] = pins
-    assert [e for e in _invalid(built) if "nthlayer-common" in e or "opensrm" in e]
+    assert [e for e in _invalid(built) if "in force" in e]
     record["audit_trail"][-1] = verdict_ev(state_=state_, pinned=pins)
     assert _refusal(record) == "verdict_inputs_mismatch"
 

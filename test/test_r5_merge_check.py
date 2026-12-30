@@ -1477,3 +1477,10 @@ def test_the_status_filter_reads_githubs_file_list(tmp_path, monkeypatch):
     out = subprocess.run(["jq", "-r", program], input=page, capture_output=True, text=True,
                          check=True).stdout
     assert out == "modified uv.lock\nrenamed b.py\n"
+
+
+def test_a_dependabot_lock_bump_keeps_its_own_exemption(tmp_path, stub):
+    """As nthlayer-common#257: both rules match it, and only a lock refresh
+    needs its merge bound."""
+    _lock_pr(stub, branch="dependabot/uv/pytest-9.0.2")
+    assert "dependabot" in mc.judge(tmp_path, REPO, "7", [])
