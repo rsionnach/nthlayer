@@ -345,6 +345,13 @@ def test_a_disputed_finding_needs_its_actor(gate, capsys):
     assert state_of(root)["audit_trail"][-1]["dispute_actors"] == {fp: "human"}
 
 
+def _log(root: Path, event: dict) -> None:
+    """Append an event the CLI has no command for, as the supervisor does."""
+    st = state_of(root)
+    st["audit_trail"].append({"ts": "2026-12-30T10:00:00Z", **event})
+    (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").write_text(json.dumps(st))
+
+
 def _reviewed(root: Path, capsys, *severities: str, name: str = "correctness") -> list:
     """Review 1 of the pass with one finding per severity; their
     fingerprints, in that order."""
@@ -436,8 +443,8 @@ def test_any_status_answers_a_blocking_finding(gate, capsys, status):
 
 def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsys):
     """The skill's Step 5: a ruling that arrives later in the same fix round is
-    a second fixes_applied with that status and actor, after the round's commit
-    and tests as in the archives. The next review starts a round of its own,
+    a second fixes_applied with that status and actor, after the round's commit,
+    tests and design question as in the archives. The next review starts a round of its own,
     where every blocking finding needs a status again."""
     root, repo = gate
     a, b = _reviewed(root, capsys, "IMPORTANT", "IMPORTANT")
@@ -447,6 +454,7 @@ def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsy
     commit(repo, "a.py", "x = 3\n", f"r5(correctness): 1 finding · {BEAD}")
     assert run(root, "commit", "--checkout", str(repo)) == 0
     assert run(root, "tests", "--suite", "r5_provenance_checks", "--hits", "0") == 0
+    _log(root, {"event": "design_question_raised", "finding": b, "status": "blocked"})
     assert run(root, "fixes", "--pass", "correctness", "--status", f"{b}=disputed",
                "--actor", f"{b}=human") == 0
     assert state_of(root)["audit_trail"][-1]["statuses"] == {b: "disputed"}
@@ -486,10 +494,8 @@ def test_an_earlier_fixes_event_without_statuses_answers_nothing(gate, capsys, e
     here only so that it refuses and does not crash."""
     root, _ = gate
     a, b = _reviewed(root, capsys, "IMPORTANT", "IMPORTANT")
-    st = state_of(root)
-    st["audit_trail"].append({"ts": "2026-12-30T10:00:00Z", "event": "fixes_applied",
-                              "pass": "correctness", "files_changed": ["a.py"], **event})
-    (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").write_text(json.dumps(st))
+    _log(root, {"event": "fixes_applied", "pass": "correctness", "files_changed": ["a.py"],
+                **event})
     capsys.readouterr()
     assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed") == 2
     assert b in capsys.readouterr().err
