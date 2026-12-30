@@ -216,8 +216,10 @@ merge queue's round 0 stays in ``merge_verified``.
     {"ts", "event": "round0_rerun", "head": "<40 hex>", "pinned_inputs": {...},
      "started", "steps", "checks", "findings", "verdict": as round0_completed's}
 
-``from`` is the commit in force for that member, and a re-run names every
-input in force. ``build`` and ``validate`` hold the trail to three rules. No
+``from`` is the commit in force for that member. A re-run names every input in
+force, and its ``head`` is the gate's, as the logged commits moved it. In a
+gate with a repin that includes a commit before the first review (a floor bump
+made for the repin), which otherwise is no part of the rounds. ``build`` and ``validate`` hold the trail to three rules. No
 input moves, and round 0 does not re-run, while a reviewer is in flight (it
 reads the folder). After a repin, no reviewer is dispatched until a re-run is
 green (``repin_unverified``); a red one is fixed and run again, or the gate
@@ -262,7 +264,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from r5_findings import LENSES, SEVERITIES, schema_lens  # noqa: E402  (sibling script)
@@ -1018,17 +1020,25 @@ def derive_verdict(record: dict, head: str | None, preflight_failed: bool) -> di
 
 def derive_rounds(record: dict) -> list[dict]:
     """The rounds of one gate, in audit-trail order."""
-    return _derive(record)[0]
+    return _derive(record).rounds
 
 
 def refused_dispatches(record: dict) -> list[tuple[str, Any, str]]:
     """(lens, dispatch ts, rule) for each dispatch the hook refused, where
     rule is ``event`` or ``table``: re-derived from the kept audit_trail."""
-    return _derive(record)[1]
+    return _derive(record).refusals
 
 
-def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]:
-    """(rounds, refused dispatches, whether round 0 ran and failed)."""
+class _Derived(NamedTuple):
+    """What one reading of the audit trail gives."""
+
+    rounds: list
+    refusals: list  # the dispatches the hook refused
+    preflight_failed: bool  # round 0 ran and failed
+    moved_head: str | None  # the head a repin's commit left after the last round
+
+
+def _derive(record: dict) -> _Derived:
     trail = record.get("audit_trail")
     if not isinstance(trail, list):
         raise BuildRefused("no_audit_trail", type(trail).__name__)
@@ -1060,6 +1070,8 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
     reviewed_since_dispatch = False  # a receipt came after the last dispatch
     head = range_head
     preflight_failed = False  # round 0 ran and failed: no round may follow
+    has_repin = any(isinstance(e, dict) and e.get("event") == REPIN for e in trail)
+    moved_head: str | None = None
 
     def open_fix(ts: Any) -> dict:
         rnd = {"kind": "fix", "head": None, "started": ts, "ended": ts, "lenses": {},
@@ -1081,7 +1093,13 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
         if preflight_failed and name in (REPIN, RERUN, DISPATCH, UNAVAILABLE, *RECEIPTS,
                                          *FIX_OPENERS):
             raise BuildRefused("round_after_preflight_failed", f"{name} at {event.get('ts')}")
+        if name == RERUN and head is not None:
+            ran_on = event.get("head")
+            if not (isinstance(ran_on, str) and _same_commit(ran_on, head)):
+                raise BuildRefused("bad_repin", f"{name} at {event.get('ts')}: on head {ran_on!r}, "
+                                                f"but the gate is at {head}: log its commit first")
         if name == DISPATCH:
+            moved_head = None  # its round names the head
             lens = _lens_of(event)
             stalled = pending.get(lens)
             rule = None
@@ -1174,6 +1192,12 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             fix["ended"] = event.get("ts")
             if shas and not multi_repo:
                 head = shas[-1]
+        elif name == COMMIT and has_repin and not pending and not multi_repo:
+            # No review yet, so no fix round: a commit a repin needed (a floor
+            # bump, or a fix for its red round 0) still moves the head.
+            shas = _commit_shas(event)
+            if shas:
+                head = moved_head = shas[-1]
 
     if pending:
         # A reviewer that never answered is not a round we can describe, and
@@ -1201,7 +1225,7 @@ def _derive(record: dict) -> tuple[list[dict], list[tuple[str, Any, str]], bool]
             rnd["head"] = commits[-1]
             if len(commits) == 1:
                 rnd["fix"]["commit"] = commits[0]
-    return [_ordered(r) for r in rounds], refusals, preflight_failed
+    return _Derived([_ordered(r) for r in rounds], refusals, preflight_failed, moved_head)
 
 
 def _ordered(rnd: dict) -> dict:
@@ -1392,7 +1416,7 @@ def build(record: Any) -> dict:
     if not isinstance(record, dict):
         raise BuildRefused("not_an_object", type(record).__name__)
     _refuse_round_after_verdict(record)
-    rounds, _, preflight_failed = _derive(record)
+    rounds, _, preflight_failed, moved_head = _derive(record)
     check_against_summary(record, rounds)
     grouped = derive_grouped(record)
     out = {k: copy.deepcopy(v) for k, v in record.items()
@@ -1403,7 +1427,7 @@ def build(record: Any) -> dict:
         # The record's head is where the gate ended: its last round's head,
         # else diff_range's (a gate with no fix commit ends where it began).
         heads = [r["head"] for r in rounds if r["head"] is not None]
-        head = heads[-1] if heads else head
+        head = moved_head or (heads[-1] if heads else head)
     bead = record.get("target_bead")
     out.update({"bead": bead if isinstance(bead, str) else None, "repo": repo,
                 # r5-state records no branch (Step 1's shape, 0 of 96 archives).

@@ -862,3 +862,62 @@ def test_round0_rerun_refuses_a_dirty_checkout(folder_gate, tmp_path):
     assert run(root, "repinned") == 0
     (repo / "a.py").write_text("dirty\n")
     refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
+
+
+@pytest.mark.parametrize("red_first", [False, True])
+def test_a_repin_with_a_commit_before_the_first_review_ends_clean(folder_gate, tmp_path, capsys,
+                                                                  red_first):
+    """The skill's own order: a floor bump committed first, or a red re-run
+    fixed, committed and run again."""
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    if red_first:
+        assert run(root, "repinned") == 0
+        assert rerun(root, repo, results(tmp_path, exit_=1)) == 2
+    commit(repo, "a.py", "x = 3\n", f"fix: raise the floor · {BEAD}")
+    if not red_first:
+        assert run(root, "repinned") == 0
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    clean_pass(root, tmp_path, capsys, "correctness")
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+def test_round0_rerun_refuses_another_repository(folder_gate, tmp_path):
+    root, _, folder = folder_gate
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    git(other, "config", "user.email", "t@example.invalid")
+    git(other, "config", "user.name", "t")
+    commit(other, "b.py", "y = 1\n", "unrelated")
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    refused(root, "round0-rerun", "--checkout", str(other), "--results", results(tmp_path))
+
+
+@pytest.mark.parametrize("name,command", [
+    ("correctness", ("findings",)), ("clarity", ("advisory", "--verdict", "PASS"))])
+def test_a_report_from_before_an_input_moved_is_not_taken(folder_gate, tmp_path, capsys, name,
+                                                          command):
+    root, repo, folder = folder_gate
+    if name == "correctness":
+        assert run(root, "pass-start", "--pass", name) == 0
+    dispatch = ("dispatched", "--pass", name, "--brief", brief(tmp_path))
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, name, [])
+    pin(folder, MOVED)
+    take = (command[0], "--pass", name, *command[1:], "--tokens", "70")
+    assert run(root, *take) == 2
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["event"], last["pass"], last["iteration"], last["tokens_total"]) == (
+        "reviewer_unavailable", name, 1, 70)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, *dispatch) == 0
+    assert write_report(root, capsys, name, []).name == f"{name}-1-retry.md"
+    assert run(root, *take) == 0

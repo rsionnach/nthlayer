@@ -345,9 +345,11 @@ round 1, and cúramóir's validator holds it to that. The re-run stays in the
 audit trail, as the merge queue's round 0 stays in `merge_verified`. The
 record's `build` and `validate` hold the trail to these rules:
 
-- `from` is the commit in force, and a re-run names exactly the inputs in force.
+- `from` is the commit in force. A re-run names exactly the inputs in force,
+  and its head is the gate's head, so every commit is logged first.
 - No input moves, and round 0 does not re-run, while a reviewer is in flight:
-  the reviewer reads the folder.
+  the reviewer reads the folder. If one moves anyway, that review is
+  UNAVAILABLE and is sent again after the re-run.
 - After a repin, no reviewer is dispatched and no CLEAN verdict is recorded
   until a re-run is green. A red one is fixed and run again, or the gate stops
   with another verdict, such as `ESCALATED`.

@@ -3089,3 +3089,103 @@ def test_round0_verdict_is_what_the_event_check_accepts(change, want):
     event = {**_rerun(), **change}
     del event["verdict"]
     assert r5_record.round0_verdict(event) == want
+
+
+# A repin's own commits (the skill: a floor bump is committed first; a red
+# re-run is fixed, committed and run again). HEAD0 is the range's head.
+def _before_the_first_review(*events, verdict=None) -> dict:
+    """The folder gate, reviewed clean on FIX1, with ``events`` between round 0
+    and its first dispatch."""
+    trail = [round0(pinned_inputs=PINS), *events]
+    if verdict is None:
+        for i, name in enumerate(("correctness", "edge-cases", "provenance")):
+            trail += [ev(f"1{i}:00", "reviewer_dispatched", **{"pass": name}),
+                      received(f"1{i}:30", name, 1, [])]
+    trail.append(verdict or _pinned_verdict(REPINNED))
+    done = [] if verdict else [(n, 0) for n in ("correctness", "edge-cases", "provenance")]
+    return _in_folder(state(trail, done))
+
+
+def _repin_commit(ts: str, sha: str = FIX1) -> dict:
+    return ev(ts, "commit_made", sha=sha, repo="nthlayer")
+
+
+@pytest.mark.parametrize("events", [
+    [_repin_commit("01:00"), REPIN, RERUN],  # a floor bump
+    [REPIN, _rerun("08:35", head=HEAD0_FULL, steps=[RED_STEP], verdict="PREFLIGHT_FAILED"),
+     _repin_commit("08:36"), RERUN],  # a fix for the red re-run
+])
+def test_a_repin_commit_before_the_first_review_moves_the_gate_s_head(events):
+    built = r5_record.build(_before_the_first_review(*events))
+    assert built["verdict"]["head_sha"] == FIX1_FULL and _invalid(built) == []
+    assert [(r["kind"], r["head"]) for r in built["rounds"]] == [
+        ("preflight", HEAD0), ("review", FIX1), ("review", FIX1), ("review", FIX1)]
+
+
+def test_a_gate_that_stops_on_its_repin_ends_at_the_repin_s_repin_commit():
+    stop = verdict_ev("09:00", "ESCALATED", pinned=REPINNED)
+    built = r5_record.build(_before_the_first_review(_repin_commit("01:00"), REPIN, RED_RERUN,
+                                                     verdict=stop))
+    assert built["head"] == FIX1 and _invalid(built) == []
+
+
+def test_without_a_repin_a_commit_before_the_first_review_moves_no_head():
+    # As before opensrm-d7ky.12: such a commit is the implementation's.
+    record = _before_the_first_review(_repin_commit("01:00"))
+    record["audit_trail"][-1] = _pinned_verdict()
+    assert _refusal(record) == "verdict_head_mismatch"
+
+
+@pytest.mark.parametrize("events", [
+    [REPIN, RERUN],                                        # its commit was never logged
+    [_repin_commit("01:00"), REPIN, _rerun(head=HEAD0_FULL)],    # the head before the commit
+    [_repin_commit("01:00"), REPIN, _rerun(head="9" * 40)],      # another repository's
+])
+def test_a_rerun_on_another_head_than_the_gate_s_refuses(events):
+    assert _refusal(_before_the_first_review(*events)) == "bad_repin"
+
+
+@pytest.mark.parametrize("head", [None, 5, ""])
+def test_a_rerun_with_no_readable_head_refuses(head):
+    assert _refusal(_before_the_first_review(REPIN, _rerun(head=head))) == "bad_repin"
+
+
+def test_a_fix_after_a_repin_s_commit_ends_the_gate_on_the_fix():
+    fix = "9" * 40
+    found = finding("correctness")
+    stop = verdict_ev("12:00", "ESCALATED", head=fix, pinned=REPINNED)
+    built = r5_record.build(_before_the_first_review(
+        _repin_commit("01:00"), REPIN, RERUN,
+        ev("10:00", "reviewer_dispatched", **{"pass": "correctness"}),
+        received("10:30", "correctness", 1, [found]),
+        ev("10:40", "fixes_applied", **{"pass": "correctness",
+                                        "statuses": {found["fingerprint"]: "fixed"}}),
+        _repin_commit("10:50", fix), verdict=stop))
+    assert built["head"] == fix and built["verdict"]["head_sha"] == fix
+
+
+def test_a_commit_while_a_reviewer_is_out_moves_no_head():
+    # The reviewer read the head before it, so a verdict on it is refused.
+    record = _before_the_first_review(REPIN, _rerun(head=HEAD0_FULL))
+    trail = record["audit_trail"]
+    trail.insert(trail.index(next(e for e in trail if e["event"] == "findings_received")),
+                 _repin_commit("10:10"))
+    assert _refusal(record) == "verdict_head_mismatch"
+
+
+def test_a_commit_event_that_names_no_commit_leaves_the_head():
+    stop = verdict_ev("09:00", "ESCALATED", head=HEAD0_FULL, pinned=REPINNED)
+    built = r5_record.build(_before_the_first_review(
+        ev("01:00", "commit_made", repo="nthlayer"), REPIN, _rerun(head=HEAD0_FULL),
+        verdict=stop))
+    assert built["head"] == HEAD0
+
+
+def test_a_rerun_in_a_gate_whose_range_names_no_commit_builds():
+    # diff_range may hold "HEAD" (_sha_or_none), so there is no head to compare
+    # the re-run's with; the gate then ends at round 0's.
+    record = _before_the_first_review(REPIN, _rerun(head=HEAD0_FULL))
+    (span,) = record["diff_range"].values()
+    span["head"] = "HEAD"
+    record["audit_trail"][-1] = verdict_ev(head=HEAD0_FULL, pinned=REPINNED)
+    assert r5_record.build(record)["verdict"]["head_sha"] == HEAD0_FULL

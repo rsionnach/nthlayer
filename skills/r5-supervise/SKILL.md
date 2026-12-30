@@ -1059,7 +1059,8 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
   r5_record refuses a `gate_folder` state whose round 0 lacks it.
 - **A repin** (a mid-gate common release the gate must test against). Only
   between reviews: with a reviewer in flight, wait for its report. If the
-  branch must follow (a floor bump and lock), commit that first. Then:
+  branch must follow (a floor bump and lock), commit that and log it with
+  `$GT commit` first. Then:
   ```bash
   $G repin <BEAD> <member> <sha>                       # moves the folder's worktree
   $GT repinned --repo <REPO> --target <BEAD>           # logs input_repinned

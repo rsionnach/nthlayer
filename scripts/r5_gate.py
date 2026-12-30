@@ -20,7 +20,8 @@ from the trail, never from the caller.
     findings    --pass P [--tokens N] [--mutations RUN SURVIVED]
                                   parse the newest report (prior = the open set the
                                   trail last recorded for P): findings_received; exit 2
-                                  when the reviewer is UNAVAILABLE (reviewer_unavailable)
+                                  when the reviewer is UNAVAILABLE (reviewer_unavailable),
+                                  as one is when a pinned input moved while it ran
     unavailable --pass P --reason TEXT
                                   reviewer_unavailable (a stall: logged before a re-send)
     fixes       --pass P --status FP=STATUS ... [--actor FP=human|service ...]
@@ -34,6 +35,7 @@ from the trail, never from the caller.
     round0-rerun --checkout DIR --results FILE
                                   round0_rerun for DIR's HEAD on the folder's inputs. FILE
                                   is JSON: {started, steps, checks, findings}, as round 0's.
+                                  DIR's HEAD must be the gate's: log its commits first.
                                   Exit 2 when it is red: it is logged, and no reviewer or
                                   verdict may follow until a re-run is green
     pass-done   --pass P [--provenance KEY=N ...]
@@ -161,6 +163,12 @@ class Gate:
             raise Refused(f"{folder}/inputs.json: {'; '.join(problems)}")
         return inputs
 
+    def inputs_moved(self) -> bool:
+        """Whether the folder pins other commits than the trail last named."""
+        inputs = self.inputs_in_force()
+        return bool(self.state.get("gate_folder")) and inputs is not None \
+            and self.folder_inputs() != inputs
+
     def inputs_in_force(self, *events: dict) -> dict | None:
         """The pinned inputs once ``events`` are appended; refuses a trail that
         r5_record would refuse for its repins (opensrm-d7ky.12)."""
@@ -243,8 +251,8 @@ def cmd_dispatched(g: Gate, a) -> str:
     if n > 1:
         event["iteration"] = n
     # Refuses a review on a repin that round 0 has not passed, logged or not.
-    inputs = g.inputs_in_force(event)
-    if g.state.get("gate_folder") and inputs is not None and g.folder_inputs() != inputs:
+    g.inputs_in_force(event)
+    if g.inputs_moved():
         raise Refused("the gate folder's inputs moved since the trail last named them: "
                       "log it with repinned, then round0-rerun")
     g.save(event)
@@ -257,11 +265,24 @@ def cmd_report_path(g: Gate, a) -> str:
     return str(path)
 
 
+def _refuse_a_review_the_inputs_moved_under(g: Gate, pass_name: str, tokens: int | None) -> None:
+    """A reviewer reads the folder, so one an input moved under may have read
+    both commits: its report is not taken, and it is UNAVAILABLE (opensrm-d7ky.12)."""
+    if not g.inputs_moved():
+        return
+    g.save({"event": "reviewer_unavailable", "pass": pass_name, "iteration": g.iteration(pass_name),
+            "reason": "a pinned input moved while the reviewer ran", "tokens_total": tokens})
+    raise Refused(f"{pass_name} is UNAVAILABLE: a pinned input moved while the reviewer ran. Log it "
+                  "with repinned, then round0-rerun, then re-dispatch, its report to "
+                  f"{g.report_path(pass_name)}")
+
+
 def cmd_findings(g: Gate, a) -> str:
     if g.state.get("current_pass") != a.pass_name:
         raise Refused(f"pass {a.pass_name!r} is not the current pass")
     n, path = g.iteration(a.pass_name), g.report_path(a.pass_name)
     _not_twice_unavailable(g, a.pass_name, n)
+    _refuse_a_review_the_inputs_moved_under(g, a.pass_name, a.tokens)
     try:
         result = _parse(g, a.pass_name, path, g.prior_open(a.pass_name))
     except r5_findings.ReportError as exc:
@@ -364,6 +385,10 @@ def cmd_round0_rerun(g: Gate, a) -> str:
                   "pinned_inputs": g.folder_inputs()}, **results)
     event["verdict"] = r5_record.round0_verdict(event)
     g.inputs_in_force(event)
+    try:  # the trail with it must derive: its head is the gate's, every commit logged
+        r5_record.derive_rounds(dict(g.state, audit_trail=g.trail + [event]))
+    except r5_record.BuildRefused as exc:
+        raise Refused(str(exc)) from None
     g.save(event)
     if event["verdict"] != "ok":
         raise Refused("round 0 is red on the repinned inputs (logged): fix it and run it "
@@ -418,6 +443,7 @@ def cmd_advisory(g: Gate, a) -> str:
     _require_pass(g, a.pass_name, advisory=True)
     if any(r.get("pass") == a.pass_name for r in g.state.get("advisory_results", [])):
         raise Refused(f"advisory pass {a.pass_name!r} is already recorded")
+    _refuse_a_review_the_inputs_moved_under(g, a.pass_name, a.tokens)
     path = g.report_path(a.pass_name)
     try:
         result = _parse(g, a.pass_name, path, [])
