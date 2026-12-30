@@ -574,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="also print each page that cites nothing, as UNCITED <page> on stderr")
     a = sub.add_parser("affected")
     a.add_argument("--config", type=Path, required=True)
-    a.add_argument("--changed", nargs="+", required=True)
+    a.add_argument("--changed", nargs="+", action="extend", required=True)
     a.add_argument("--root", type=Path,
                    help="the member checkouts, to match a command citation's console-script module "
                         "(without it, only the member's pyproject.toml)")

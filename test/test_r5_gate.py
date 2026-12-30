@@ -345,6 +345,114 @@ def test_a_disputed_finding_needs_its_actor(gate, capsys):
     assert state_of(root)["audit_trail"][-1]["dispute_actors"] == {fp: "human"}
 
 
+def _reviewed(root: Path, capsys, *severities: str) -> list:
+    """correctness's review 1 with one finding per severity; their
+    fingerprints, in that order."""
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness",
+                 [finding(sev, f"claim {i}") for i, sev in enumerate(severities)])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    return [f["fingerprint"] for f in state_of(root)["audit_trail"][-1]["open_set"]]
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+def test_fixes_keeps_every_value_of_a_repeated_flag(gate, capsys, repeat):
+    """One flag with several values and the flag repeated are the same call:
+    argparse alone would keep only the last repeat (opensrm-1du41)."""
+    root, _ = gate
+    a, b, c = _reviewed(root, capsys, "IMPORTANT", "CRITICAL", "MINOR")
+
+    def flag(name: str, *values: str) -> list:
+        return [x for v in values for x in (name, v)] if repeat else [name, *values]
+
+    assert run(root, "fixes", "--pass", "correctness",
+               *flag("--status", f"{a}=disputed", f"{b}=disputed", f"{c}=fixed"),
+               *flag("--actor", f"{a}=human", f"{b}=service"),
+               *flag("--files", "a.py", "b.py")) == 0
+    last = state_of(root)["audit_trail"][-1]
+    assert last["statuses"] == {a: "disputed", b: "disputed", c: "fixed"}
+    assert last["dispute_actors"] == {a: "human", b: "service"}
+    assert last["files_changed"] == ["a.py", "b.py"]
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+def test_pass_done_keeps_every_counter_of_a_repeated_flag(gate, tmp_path, capsys, repeat):
+    root, _ = gate
+    clean_pass(root, tmp_path, capsys, "correctness")
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    counters = {k: i + 1 for i, k in enumerate(r5_gate.PROVENANCE_KEYS)}
+    args = [f"{k}={v}" for k, v in counters.items()]
+    if repeat:
+        args = [x for a in args for x in ("--provenance", a)][1:]
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", *args)
+    assert state_of(root)["completed_passes"][-1]["provenance"] == {
+        **counters, "checks_runnable": True}
+
+
+@pytest.mark.parametrize("severity", ["CRITICAL", "IMPORTANT"])
+def test_fixes_refuses_an_open_blocking_finding_with_no_status(gate, capsys, severity):
+    root, _ = gate
+    a, b, c = _reviewed(root, capsys, "IMPORTANT", severity, "MINOR")
+    n = len(state_of(root)["audit_trail"])
+    capsys.readouterr()
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed", f"{c}=fixed") == 2
+    err = capsys.readouterr().err
+    assert b in err and a not in err and c not in err
+    assert len(state_of(root)["audit_trail"]) == n
+    # The MINOR may go without one: the skill lets a fixer skip it.
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed",
+               f"{b}=could_not_fix") == 0
+
+
+def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsys):
+    """The skill's Step 5: a ruling that arrives later in the same fix round is
+    a second fixes_applied with that status and actor. The next review starts
+    a round of its own, where every blocking finding needs a status again."""
+    root, _ = gate
+    a, b = _reviewed(root, capsys, "IMPORTANT", "IMPORTANT")
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed",
+               f"{b}=could_not_fix") == 0
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{b}=disputed",
+               "--actor", f"{b}=human") == 0
+    assert state_of(root)["audit_trail"][-1]["statuses"] == {b: "disputed"}
+    # Review 2 closes neither, so both stay open.
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness",
+                 [finding("IMPORTANT", "claim 0"), finding("IMPORTANT", "claim 1")])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    opened = [f["fingerprint"] for f in state_of(root)["audit_trail"][-1]["open_set"]]
+    assert len(opened) == 2
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{opened[0]}=fixed") == 2
+    assert run(root, "fixes", "--pass", "correctness", "--status",
+               *(f"{fp}=fixed" for fp in opened)) == 0
+
+
+@pytest.mark.parametrize("second", ["fixed", "could_not_fix"])
+def test_a_finding_given_two_statuses_in_one_call_is_refused(gate, capsys, second):
+    root, _ = gate
+    (a,) = _reviewed(root, capsys, "IMPORTANT")
+    n = len(state_of(root)["audit_trail"])
+    capsys.readouterr()
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed",
+               "--status", f"{a}={second}") == 2
+    assert "twice" in capsys.readouterr().err
+    assert len(state_of(root)["audit_trail"]) == n
+
+
+def test_a_counter_given_twice_is_refused(gate, tmp_path, capsys):
+    root, _ = gate
+    clean_pass(root, tmp_path, capsys, "correctness")
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    assert run(root, "pass-start", "--pass", "provenance") == 0
+    write_report(root, capsys, "provenance", [])
+    assert run(root, "findings", "--pass", "provenance", "--mutations", "4", "0") == 0
+    capsys.readouterr()
+    assert run(root, "pass-done", "--pass", "provenance", "--provenance", "mutations_run=4",
+               "--provenance", "mutations_run=5") == 2
+    assert "twice" in capsys.readouterr().err
+    assert state_of(root)["current_pass"] == "provenance"
+
+
 def test_commit_refuses_a_dirty_checkout_and_a_logged_head(gate):
     root, repo = gate
     (repo / "a.py").write_text("dirty\n")
