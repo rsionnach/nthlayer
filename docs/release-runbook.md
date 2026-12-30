@@ -143,7 +143,7 @@ handles dep bumps:
 > **Consumers of nthlayer-common get no Python updates from Dependabot**: it
 > cannot read their path source to common. Those listed in `LOCK_REFRESHERS`
 > (`scripts/canary_watch.py`) refresh `uv.lock` themselves, weekly
-> (`lock-refresh.yml`); the others follow. Decision:
+> (`lock-refresh.yml`); the others have no refresh yet. Decision:
 > [consumer-lock-refresh.md](superpowers/decisions/consumer-lock-refresh.md).
 > The rules below are for the repos and updates Dependabot does reach.
 

@@ -27,8 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
-import httpx2  # the Anthropic SDK's since its 1.0: it refuses an httpx client
+import httpx  # for core's API
+import httpx2  # for the Anthropic SDK, which since 1.0 refuses an httpx client
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -761,13 +761,13 @@ def test_a_resumed_paid_night_counts_its_calls_to_the_cap(tmp_path, model, monke
     assert ended == [(130, "an interrupt", 1), (0, run_loop.BY_USD, 2)]
 
 
-@pytest.mark.parametrize("why", ["NO_FORCED_TOOL", "RETIRED"])
+@pytest.mark.parametrize("refusal_list", ["NO_FORCED_TOOL", "RETIRED"])
 async def test_a_model_that_refuses_the_pipeline_s_calls_ends_the_night(
-        tmp_path, model, monkeypatch, why):
-    """So a default that did would fail the tests above. The default is put on
-    the list here, not a listed model run: which of those Instructor forces a
-    tool on changes with its version (1.18 no longer does for Sonnet 5.5)."""
-    monkeypatch.setitem(globals(), why, {night_shift.DEFAULT_MODEL})
+        tmp_path, model, monkeypatch, refusal_list):
+    """So a default that did would fail the tests above. Each list is
+    replaced by the default: a night on a listed model would depend on
+    Instructor's version (1.18 forces no tool on Sonnet 5.5)."""
+    monkeypatch.setattr(sys.modules[__name__], refusal_list, {night_shift.DEFAULT_MODEL})
     reason, report = await _capped(tmp_path)
     assert (reason, report["cost"]["calls"]) == (run_loop.NO_MODEL, 0)
 

@@ -72,7 +72,9 @@ rules by default than 0.15, so an upgrade alone would turn CI red.
   nthlayer-generate has three, etcd3, jsmin and csscompressor (opensrm-3c32g).
   Its workflow lets each through with `--no-binary-package <name>`, and
   `[[tool.uv.dependency-metadata]]` in its `pyproject.toml` says what each
-  depends on, so uv still runs no build code.
+  depends on, so uv still runs no build code. The refresh fails on a new
+  package without a wheel until it is added to both, and to
+  `tests/test_propose_lock.py`.
 
 ## Reversing it
 

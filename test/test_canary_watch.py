@@ -81,7 +81,8 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
 def _trees(**changed) -> dict:
     """Every consumer set up: the canary and the floor script everywhere, the
     lock refresh in HAVE_LOCK_REFRESH only, as on 2026-12-30 (when
-    override-adapter had none of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
+    override-adapter had none of the three yet, opensrm-nzs2.5). ``changed``
+    replaces one's files."""
     base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
     trees = {r: _tree(base) for r in CONSUMERS}
     for repo in HAVE_LOCK_REFRESH:
