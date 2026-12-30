@@ -2805,6 +2805,9 @@ def test_a_verdict_on_inputs_no_event_moved_refuses():
     repinned = dict(PINS, **{"nthlayer-common": "f" * 40})
     record = _gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict(repinned))
     assert _refusal(record) == "verdict_inputs_mismatch"
+    built = r5_record.build(_gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict()))
+    built["verdict"]["pinned_inputs"] = repinned
+    assert [e for e in r5_record.validate(built)["errors"] if "nthlayer-common" in e]
 
 
 def test_a_gate_outside_a_folder_needs_no_pinned_inputs():
@@ -3250,14 +3253,15 @@ def test_any_verdict_names_the_inputs_in_force(state_, pins):
     assert _refusal(record) == "verdict_inputs_mismatch"
 
 
-def test_one_answer_does_not_free_the_folder_of_the_other_reviewer():
+@pytest.mark.parametrize("answered,out", [("clarity", "excellence"), ("excellence", "clarity")])
+def test_one_answer_does_not_free_the_folder_of_the_other_reviewer(answered, out):
     record = _repinned(REPIN, RERUN)
     trail = record["audit_trail"]
     i = trail.index(REPIN)
     trail[i:i] = [ev("08:21", "reviewer_dispatched", **{"pass": "clarity"}),
                   ev("08:22", "reviewer_dispatched", **{"pass": "excellence"}),
-                  ev("08:25", "reviewer_unavailable", **{"pass": "clarity", "reason": "stall"})]
-    with pytest.raises(r5_record.BuildRefused, match="in flight .excellence"):
+                  ev("08:25", "reviewer_unavailable", **{"pass": answered, "reason": "stall"})]
+    with pytest.raises(r5_record.BuildRefused, match=f"in flight .{out}"):
         r5_record.build(record)
 
 

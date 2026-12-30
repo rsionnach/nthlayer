@@ -881,11 +881,12 @@ def test_round0_rerun_refuses_a_file_that_holds_no_results(folder_gate, tmp_path
     refused(root, "round0-rerun", "--checkout", str(repo), "--results", str(file))
 
 
-def test_round0_rerun_refuses_a_dirty_checkout(folder_gate, tmp_path):
+@pytest.mark.parametrize("name", ["a.py", "conftest.py"])  # tracked, untracked
+def test_round0_rerun_refuses_a_dirty_checkout(folder_gate, tmp_path, name):
     root, repo, folder = folder_gate
     pin(folder, MOVED)
     assert run(root, "repinned") == 0
-    (repo / "a.py").write_text("dirty\n")
+    (repo / name).write_text("dirty\n")
     refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
 
 
@@ -966,6 +967,9 @@ def test_a_review_whose_dispatch_was_refused_is_not_taken(folder_gate, tmp_path,
     dispatch = ("dispatched", "--pass", name, "--brief", brief(tmp_path))
     take = (command[0], "--pass", name, *command[1:])
     refused(root, *dispatch)
+    # Unreadable or not: there is no dispatched review for it to answer.
+    write_report(root, capsys, name, []).write_text("no findings line\n")
+    refused(root, *take)
     write_report(root, capsys, name, [])
     refused(root, *take)
     if not logged:
@@ -1243,3 +1247,23 @@ def test_a_commit_waits_for_the_reviewer_in_a_gate_with_no_folder_too(gate, tmp_
     assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
     commit(repo, "a.py", "x = 3\n", f"fix: early · {BEAD}")
     refused(root, "commit", "--checkout", str(repo))
+
+
+def test_a_repin_s_commit_between_two_passes_is_a_round(folder_gate, tmp_path, capsys):
+    """The floor bump changed the tree, so the record says when, and on what
+    head each review ran."""
+    root, repo, folder = folder_gate
+    before = git(repo, "rev-parse", "HEAD")
+    _to_the_verdict(root, tmp_path, capsys, "correctness")
+    bump = commit(repo, "a.py", "x = 3\n", f"fix: raise the floor · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    _to_the_verdict(root, tmp_path, capsys, "edge-cases", "provenance")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    record = r5_record.build(state_of(root))
+    assert [(r["kind"], r["head"]) for r in record["rounds"]] == [
+        ("preflight", before), ("review", before), ("fix", bump), ("review", bump),
+        ("review", bump)]
+    assert record["rounds"][2]["fix"]["commit"] == bump

@@ -565,11 +565,12 @@ def test_gh_missing_from_path_raises_read_failed(tmp_path, monkeypatch):
         cw.gh(["repos/o/r/git/trees/main?recursive=1"])
 
 
-def test_a_multi_line_error_stays_in_its_table_row(fake):
+@pytest.mark.parametrize("column", ["canary", "floor", "lock"])
+def test_a_multi_line_error_stays_in_its_table_row(fake, column):
     fake(fail={"nthlayer-workers/git/trees"})
     rows = cw.watch(NOW)
     rows = [r if r.repo != "nthlayer-workers" else
-            r._replace(canary="could not read: gh api x:\nHTTP 502\n| bad gateway")
+            r._replace(**{column: "could not read: gh api x:\nHTTP 502\n| bad gateway"})
             for r in rows]
     table = [line for line in cw.report(rows, NOW).splitlines() if line.startswith("|")]
     assert len(table) == 2 + len(CONSUMERS), table
