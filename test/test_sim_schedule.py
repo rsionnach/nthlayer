@@ -130,10 +130,11 @@ def test_plan_counts_the_exact_mix_and_previews_distinct_clusters():
 
 @pytest.mark.parametrize("argv", [["plan", "--incidents", "0"], ["plan", "--hours", "0"],
                                   ["plan", "--clusters", "0"], ["plan", "--clusters", "99"]])
-def test_plan_refuses_bad_arguments(argv):
+def test_plan_refuses_bad_arguments(argv, capsys):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
+    assert argv[1].strip("-") in capsys.readouterr().err.splitlines()[-1]
 
 
 def test_start_clears_the_previous_start_by_the_next_incidents_lead():

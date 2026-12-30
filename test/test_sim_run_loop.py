@@ -122,19 +122,27 @@ async def test_a_night_runs_decides_and_reports(tmp_path):
     saved = json.loads((run_dir / "incidents" / "1.json").read_text())
     assert {k: saved[k] for k in ("status", "n", "seed", "shape", "clarity")} == {
         "status": "done", "n": 1, "seed": SEED, "shape": "own-deploy", "clarity": "contested"}
+    assert saved["result"]["case_id"] == saved["case"]["id"]
+    assert {k: report["header"][k] for k in ("run_id", "seed", "model", "planned")} == {
+        "run_id": "run", "seed": SEED, "model": night_shift.DEFAULT_MODEL, "planned": 3}
 
 
 async def test_what_the_modules_remember_outlives_the_session(tmp_path):
     run_dir = make_run(tmp_path / "run")
+
+    async def remembered(night):
+        return {"correlate": await night.correlate.get_state(),
+                "respond": await night.respond.get_state()}
+
     async with session(run_dir) as night:
+        nothing = await remembered(night)
         await night.run()
-        saved = {"correlate": await night.correlate.get_state(),
-                 "respond": await night.respond.get_state()}
-    assert saved["correlate"]["cursor"] and saved["respond"]
+        saved = await remembered(night)
+    assert all(saved[module] != nothing[module] for module in saved)
     async with session(run_dir) as night:
+        assert await remembered(night) == nothing
         await night.run()
-        assert {"correlate": await night.correlate.get_state(),
-                "respond": await night.respond.get_state()} == saved
+        assert await remembered(night) == saved
 
 
 async def test_leave_open_keeps_the_latest_decidable_ones(tmp_path):
@@ -486,7 +494,7 @@ async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_pat
         saved = json.loads(path.read_text())
         saved["case"]["answer_key"]["acceptable_actions"] = ["restart"]
         path.write_text(json.dumps(saved))
-        with pytest.raises(run_loop.RunChanged):
+        with pytest.raises(run_loop.RunChanged, match="incident 1 "):
             await night._decide(1)
         assert (await fetch_track_record(night.client)).proposals[1].decision is Recorded.WAITING
         night.state["current"] = {"n": 1, "cluster": saved["cluster"], "phase": "driven",
@@ -636,6 +644,8 @@ async def test_the_dollar_cap_stops_the_night_after_the_incident_that_passed_it(
     assert report["incidents"][0]["usage"] == {
         "input_tokens": 5000, "output_tokens": 500, "calls": 5, "uncounted_calls": 0}
     assert report["cost"]["usd"] == pytest.approx(0.03)
+    saved = json.loads((tmp_path / "run" / "incidents" / "0.json").read_text())
+    assert saved["record"]["usage"] == report["incidents"][0]["usage"]
 
 
 def test_the_command_counts_a_paid_night_s_calls(tmp_path, model):
@@ -851,6 +861,10 @@ def test_a_call_cut_short_by_a_kill_does_not_spoil_the_next(tmp_path):
 
 # -- the core ---------------------------------------------------------------------
 
+def _not_permitted(pid, signum):
+    raise PermissionError
+
+
 def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # not for a core on loopback
     ours, other = make_run(tmp_path / "ours"), make_run(tmp_path / "other")
@@ -860,8 +874,12 @@ def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
         assert stop_left_over(other, core.pid, core.port) is False
         gone = subprocess.Popen([sys.executable, "-c", ""])
         gone.wait()
-        with pytest.raises(CoreError):  # ours, under another process id
+        with pytest.raises(CoreError, match=str(core.port)):  # ours, under another process id
             stop_left_over(ours, gone.pid, core.port)
+        with monkeypatch.context() as patched:  # that id is now another user's
+            patched.setattr(core_process.os, "kill", _not_permitted)
+            with pytest.raises(CoreError):
+                stop_left_over(ours, core.pid, core.port)
         monkeypatch.setattr(core_process, "START_SECONDS", 0.5)
         with pytest.raises(CoreError):  # another run's core has our port
             Core(other, core.process, core.port).wait_ready()
@@ -876,7 +894,9 @@ def test_only_this_run_s_left_over_core_is_stopped(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [b"", b"HTTP/1.0 200 OK\r\n\r\n{}",
-                                    b'HTTP/1.0 200 OK\r\n\r\n{"checks": {"catalogue": {}}}'], ids=len)
+                                    b'HTTP/1.0 200 OK\r\n\r\n{"checks": {"catalogue": {}}}',
+                                    b"HTTP/1.0 200 OK\r\n\r\nnot JSON", b"HTTP/1.0 200 OK\r\n\r\n[]",
+                                    b'HTTP/1.0 200 OK\r\n\r\n{"checks": {"catalogue": "ok"}}'], ids=len)
 def test_another_program_on_the_port_is_left_alone(tmp_path, answer):
     run_dir = make_run(tmp_path / "run")
     with socket.create_server(("127.0.0.1", 0)) as server:
@@ -891,8 +911,10 @@ def test_another_program_on_the_port_is_left_alone(tmp_path, answer):
 
 
 def test_a_port_that_never_answers_is_not_called_free(tmp_path):
-    with socket.create_server(("127.0.0.1", 0)) as server, pytest.raises(CoreError):
-        stop_left_over(make_run(tmp_path / "run"), os.getpid(), server.getsockname()[1])
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        with pytest.raises(CoreError, match=str(port)):
+            stop_left_over(make_run(tmp_path / "run"), os.getpid(), port)
 
 
 def test_a_left_over_core_that_does_not_stop_is_an_error(tmp_path, monkeypatch):
@@ -935,6 +957,27 @@ def test_a_core_is_on_record_before_it_is_waited_for(tmp_path, monkeypatch):
     assert recorded == started
 
 
+def test_core_reads_nothing_and_logs_to_the_run(tmp_path, monkeypatch):
+    """Not from or to the terminal, which shows a line per incident."""
+    talker = tmp_path / "talker"
+    talker.write_text(f"#!{sys.executable}\nimport sys\n"
+                      "print('read', repr(sys.stdin.read()))\nprint('to stderr', file=sys.stderr)\n")
+    talker.chmod(0o755)
+    monkeypatch.setattr(core_process.sys, "executable", str(talker))
+    typed, terminal = os.pipe()
+    os.write(terminal, b"typed")
+    os.close(terminal)
+    kept = os.dup(0)
+    os.dup2(typed, 0)
+    try:
+        assert launch(tmp_path).process.wait(30) == 0
+    finally:
+        os.dup2(kept, 0)
+        os.close(kept)
+        os.close(typed)
+    assert sorted((tmp_path / "core.log").read_text().splitlines()) == ["read ''", "to stderr"]
+
+
 def test_a_core_that_ignores_the_signal_is_killed(tmp_path, monkeypatch):
     deaf = subprocess.Popen([sys.executable, "-c", "import signal, time\n"
                              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -962,6 +1005,7 @@ def test_a_core_missing_a_manifest_is_refused(tmp_path, argv):
     next((run_dir / "manifests").iterdir()).write_text("kind: Nonsense\n")
     ran = subprocess.run(command(*argv, "run", "--out", tmp_path), capture_output=True, timeout=60)
     assert ran.returncode == 1
+    assert b"night_shift: " in ran.stderr
     state = run_loop.read_state(run_dir)
     assert (state["core"], state["done"]) == (None, 0)
 
@@ -1059,19 +1103,76 @@ def test_an_environment_a_night_must_not_run_in_is_refused(env, stub, model):
         night_shift.check_environment(env, stub, model)
 
 
-@pytest.mark.parametrize("argv", [
-    ["run", "--resume", "gone"], ["bench", "gone"], ["bench", "../out/run"],
-    ["run", "--resume", "run", "--incidents", "5"], ["run", "--model", "claude-unknown"]], ids=str)
-def test_a_refused_command_makes_nothing(tmp_path, argv):
+@pytest.mark.parametrize(("argv", "why"), [
+    (["run", "--resume", "gone"], "gone"), (["bench", "gone"], "gone"),
+    (["bench", "../out/run"], "../out/run"),
+    (["run", "--resume", "run", "--incidents", "5"], "--resume"),
+    (["run", "--model", "claude-unknown"], "claude-unknown"), (["run", "--clusters", "0"], "cluster")],
+    ids=str)
+def test_a_refused_command_says_why_and_makes_nothing(tmp_path, capsys, argv, why):
     make_run(tmp_path / "out" / "run")
     before = sorted(tmp_path.rglob("*"))
     with pytest.raises(SystemExit) as stopped:
         night_shift.main([*argv, "--out", str(tmp_path / "out")])
     assert stopped.value.code == 2
+    assert why in capsys.readouterr().err.splitlines()[-1]
     assert sorted(tmp_path.rglob("*")) == before
 
 
+@pytest.mark.parametrize("argv", [["--model", "gpt-x"], ["--resume", "run"]], ids=str)
+def test_the_command_refuses_a_model_whose_calls_it_cannot_count(tmp_path, monkeypatch, argv):
+    """A new night, and one begun by code that allowed it."""
+    from nthlayer_common import llm
+
+    make_run(tmp_path / "run", model="gpt-x", stub=False)
+    listed = tmp_path / "models.yaml"
+    listed.write_text("gpt-x: {price: {input: 1, output: 1}}\n")
+    monkeypatch.setattr(night_shift, "MODELS_FILE", listed)
+    monkeypatch.setattr(llm, "DEFAULT_MODEL", "gpt-x")
+    monkeypatch.delenv("NTHLAYER_LLM_STUB")
+    for name in ("NTHLAYER_MODEL", "no_proxy", "NO_PROXY", *night_shift.NOT_FOR_A_NIGHT):
+        monkeypatch.setenv(name, "")  # put back after: the command changes them
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-key")
+    with pytest.raises(SystemExit) as stopped:
+        night_shift.main(["run", *argv, "--out", str(tmp_path)])
+    assert stopped.value.code == 2
+
+
 # -- the command ------------------------------------------------------------------
+
+def test_a_run_is_the_night_that_plan_shows(tmp_path):
+    parse = night_shift._parser().parse_args
+    shown = {k: v for k, v in vars(parse(["plan"])).items() if k != "command"}
+    assert shown == {k: OPTIONS[k] for k in ("incidents", "hours", "seed", "clusters")}
+    assert parse(["run"]).out == parse(["bench", "x"]).out == REPO_ROOT / "sim-output"
+    asked = parse(["plan", "--incidents", "40", "--hours", "0.5", "--seed", "3", "--clusters", "6"])
+    plan = night_shift.build_plan(asked.seed, asked.incidents, asked.hours, asked.clusters)
+    run_dir = make_run(tmp_path / "run", incidents=40, hours=0.5, seed=3)
+    night = run_loop.Night(run_dir, CoreAPIClient(base_url="http://127.0.0.1:9"), lambda: True)
+    assert Counter(night.mix) == plan.counts
+    assert night.mix[:len(plan.preview)] == [(row.shape, row.clarity) for row in plan.preview]
+
+
+def test_the_workers_logs_go_to_the_run_as_they_come(tmp_path):
+    """In a process of its own, ended as a kill ends one: nothing is flushed."""
+    log = tmp_path / "workers.log"
+    ran = subprocess.run([sys.executable, "-c", f"""
+import logging, os, pathlib, sys, warnings
+sys.path.insert(0, {str(REPO_ROOT)!r})
+import structlog
+from sim.night_shift import _log_to
+_log_to(pathlib.Path({str(log)!r}))
+structlog.get_logger().info("by-structlog")
+logging.getLogger("x").warning("by-logging")
+logging.getLogger("x").info("too-quiet")
+warnings.warn("by-warnings")
+os._exit(0)
+"""], capture_output=True, timeout=60)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, b"", b"")
+    said = log.read_text()
+    assert [w in said for w in ("by-structlog", "by-logging", "by-warnings", "too-quiet")] == [
+        True, True, True, False]
+
 
 def test_an_interrupt_before_the_night_began_is_not_an_error(monkeypatch):
     def interrupted(args):
@@ -1081,23 +1182,26 @@ def test_an_interrupt_before_the_night_began_is_not_an_error(monkeypatch):
     assert night_shift.main(["run"]) == 130
 
 
-
-def test_an_incident_that_saw_another_s_changes_fails_the_run(tmp_path, monkeypatch):
+def test_an_incident_that_saw_another_s_changes_fails_the_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(run_loop, "Scheduler", lambda names: Scheduler(names, cooldown=0))
     codes = {}
     for clusters in (1, 6):
         run_dir = make_run(tmp_path / str(clusters), clusters=clusters)
         with night_shift.core_for(run_dir) as core:
             codes[clusters] = night_shift._drive_night(run_dir, core)
+        said = capsys.readouterr()
+        assert str(run_dir / "report.md") in said.out
+        assert ("isolation" in said.err) == (codes[clusters] == 1)
     assert codes == {1: 1, 6: 0}
 
 
-def test_a_core_that_died_between_incidents_leaves_a_report(tmp_path):
+def test_a_core_that_died_between_incidents_leaves_a_report(tmp_path, capsys):
     run_dir = make_run(tmp_path / "run")
     with night_shift.core_for(run_dir) as core:
         core.process.kill()
         core.process.wait()
         assert night_shift._drive_night(run_dir, core) == 1
+    assert f"--resume {run_dir.name}" in capsys.readouterr().out
     report = json.loads((run_dir / "report.json").read_text())
     assert report["done"] == 0
     assert report["header"]["stopped_by"] not in (run_loop.ALL_RAN, "an interrupt")
@@ -1135,13 +1239,16 @@ def _answers(port: int) -> bool:
 def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
     """The design's "End to end on the stub". Nine incidents, not five: five
     of a real mix hold no contested one, so nothing would be approved."""
-    env = {**os.environ, **HOSTILE}
+    env = {**os.environ, **HOSTILE, "TZ": "TST-9"}  # nine hours ahead: a run is named in UTC
+    began = datetime.now(UTC)
     night = subprocess.Popen(command("run", "--incidents", 9, "--leave-open", 1, "--out", tmp_path),
                              env=env, stdout=subprocess.DEVNULL)
     core = None
     try:
         _until(lambda: _state(tmp_path).get("done", 0) >= 3)
         (run_dir,) = tmp_path.iterdir()
+        named = datetime.strptime(run_dir.name, "night-%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        assert 0 <= (named - began.replace(microsecond=0)).total_seconds() < 60
         again = command("run", "--resume", run_dir.name, "--out", tmp_path)
         bench = command("bench", run_dir.name, "--out", tmp_path)
         serving = run_loop.read_state(run_dir)["core"]
@@ -1155,7 +1262,9 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
         # Without the stub, a resume would go on with a paid model.
         paid = {k: v for k, v in env.items() if k != "NTHLAYER_LLM_STUB"} | PAID_ENV | {
             "ANTHROPIC_BASE_URL": "http://127.0.0.1:9"}  # were it to, not from a test
-        assert subprocess.run(again, env=paid, capture_output=True).returncode == 2
+        refused = subprocess.run(again, env=paid, capture_output=True)
+        assert refused.returncode == 2
+        assert b"NTHLAYER_LLM_STUB" in refused.stderr
         state = run_loop.read_state(run_dir)
         run_loop.write_state(run_dir, {**state, "versions": [VERSIONS]})
         assert subprocess.run(again, env=env, timeout=120).returncode == 0
@@ -1244,11 +1353,14 @@ def test_a_night_under_nohup_outlives_its_terminal(hangup):
 def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, told, code):
     run_dir = make_run(tmp_path / "run")
     asyncio.run(_one_night(run_dir))
-    bench = subprocess.Popen(command("bench", "run", "--out", tmp_path), env={**os.environ, **HOSTILE},
-                             stdout=subprocess.DEVNULL)
+    said = tmp_path / "said"
+    with open(said, "w") as to:
+        bench = subprocess.Popen(command("bench", "run", "--out", tmp_path), stdout=to,
+                                 env={**os.environ, **HOSTILE, "PYTHONUNBUFFERED": ""})
     try:
         port = _until(lambda: (_state(tmp_path)["core"] or {}).get("port"))
-        _until(lambda: _answers(port))
+        _until(lambda: core_url(port) in said.read_text())  # as it serves, not when it ends
+        assert _answers(port)
         assert len(httpx.get(f"{core_url(port)}/cases", params={"state": "resolved"}).json()) == 2
         with pytest.raises(subprocess.TimeoutExpired):
             bench.wait(1)

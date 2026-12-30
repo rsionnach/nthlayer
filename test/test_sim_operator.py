@@ -306,18 +306,16 @@ def test_only_a_breached_service_s_incident_is_this_one_s():
     ("dependency-flag", "disable_feature_flag", Situation.UNMATCHED_ACTION)])
 async def test_an_incident_opened_late_is_not_judged_by_the_next_one_s_key(
         night, monkeypatch, shape, action, next_situation):
-    """Respond cannot read core for the whole of one incident, so it opens it,
-    and the model answers on it, during the next."""
-    real = night.client.get_assessments
+    """Respond gets nothing done for the whole of one incident, as when it
+    cannot read core, so it opens it, and the model answers on it, during the next."""
+    real = night.respond.process_cycle
     down = True
 
-    async def flaky(*args, **kwargs):
-        # The harness reads snapshots through the same method, with a limit.
-        if down and set(kwargs) == {"kind"} and kwargs["kind"] == "correlation_snapshot":
-            return APIResult(ok=False, status_code=503, error="unavailable")
-        return await real(*args, **kwargs)
+    async def process_cycle():
+        if not down:
+            await real()
 
-    monkeypatch.setattr(night.client, "get_assessments", flaky)
+    monkeypatch.setattr(night.respond, "process_cycle", process_cycle)
     first, missed = await night.run(shape, "clear", "cause", action)
     assert missed.stage_error == "respond_no_incident"
     down = False
