@@ -1412,14 +1412,16 @@ def test_a_batch_verdict_merged_with_main_covers_its_members(tmp_path, stub):
 LOCK_SUBJECT = "chore(deps): refresh uv.lock"
 
 
-def _lock_pr(stub, files=("uv.lock",), statuses=("modified uv.lock",), **kw):
-    stub["view"] = view(files=files, subjects=(LOCK_SUBJECT,), **kw)
+def _lock_pr(stub, files=("uv.lock",), statuses=("modified uv.lock",), subject=LOCK_SUBJECT,
+             **kw):
+    stub["view"] = view(files=files, subjects=(subject,), **kw)
     stub["statuses"] = list(statuses) if not isinstance(statuses, Exception) else statuses
 
 
 @pytest.mark.parametrize("branch", ["lock-refresh", "any-other-branch"])
-def test_a_pr_that_only_modifies_uv_lock_is_exempt(tmp_path, stub, branch):
-    _lock_pr(stub, branch=branch)
+@pytest.mark.parametrize("subject", [LOCK_SUBJECT, "chore: refresh uv.lock (opensrm-hecqw)"])
+def test_a_pr_that_only_modifies_uv_lock_is_exempt(tmp_path, stub, branch, subject):
+    _lock_pr(stub, branch=branch, subject=subject)
     assert "exempt: lock refresh" in mc.judge(tmp_path, REPO, "7", BOUND)
 
 

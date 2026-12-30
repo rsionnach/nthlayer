@@ -2977,6 +2977,8 @@ def test_a_repin_that_contradicts_the_inputs_refuses(changed):
     _rerun(steps=[]), _rerun(steps=None), _rerun(steps=[RED_STEP]),  # red, called ok
     _rerun(verdict="PREFLIGHT_FAILED"), _rerun(checks={"available": False}),
     _rerun(findings=None),
+    _rerun(pins={"nthlayer-common": MOVED}),        # leaves out inputs in force
+    _rerun(pins=dict(REPINNED, extra="a" * 40)),
 ])
 def test_a_malformed_rerun_refuses(rerun):
     assert _refusal(_repinned(REPIN, rerun)) == "bad_repin"
@@ -3221,3 +3223,53 @@ def test_validate_leaves_a_trail_that_is_not_a_list_to_build(trail):
     built = dict(r5_record.build(_repinned(REPIN, RERUN)), audit_trail=trail)
     assert _invalid(built) == []
     assert _refusal(built) == "no_audit_trail"
+
+
+@pytest.mark.parametrize("started,ok", [("08:31", False), ("08:32", True)])
+def test_a_rerun_after_two_repins_in_a_row_answers_the_last(started, ok):
+    second = ev("08:32", "input_repinned",
+                **{"member": "opensrm", "from": PINS["opensrm"], "to": "a" * 40})
+    pins = dict(REPINNED, opensrm="a" * 40)
+    record = _repinned(REPIN, second, _rerun(pins=pins, started=ev(started, "x")["ts"]),
+                       verdict=_pinned_verdict(pins))
+    if ok:
+        assert _invalid(r5_record.build(record)) == []
+    else:
+        assert _refusal(record) == "bad_repin"
+
+
+@pytest.mark.parametrize("state_", ["CLEAN", "ESCALATED"])
+@pytest.mark.parametrize("pins", [PINS, dict(REPINNED, opensrm="a" * 40)])
+def test_any_verdict_names_the_inputs_in_force(state_, pins):
+    record = _repinned(REPIN, RERUN, verdict=verdict_ev(state_=state_, pinned=REPINNED))
+    built = r5_record.build(record)
+    assert _invalid(built) == []
+    built["verdict"]["pinned_inputs"] = pins
+    assert [e for e in _invalid(built) if "nthlayer-common" in e or "opensrm" in e]
+    record["audit_trail"][-1] = verdict_ev(state_=state_, pinned=pins)
+    assert _refusal(record) == "verdict_inputs_mismatch"
+
+
+def test_one_answer_does_not_free_the_folder_of_the_other_reviewer():
+    record = _repinned(REPIN, RERUN)
+    trail = record["audit_trail"]
+    i = trail.index(REPIN)
+    trail[i:i] = [ev("08:21", "reviewer_dispatched", **{"pass": "clarity"}),
+                  ev("08:22", "reviewer_dispatched", **{"pass": "excellence"}),
+                  ev("08:25", "reviewer_unavailable", **{"pass": "clarity", "reason": "stall"})]
+    with pytest.raises(r5_record.BuildRefused, match="in flight .excellence"):
+        r5_record.build(record)
+
+
+def test_a_rerun_after_reviews_is_on_the_gate_s_head_too():
+    assert _refusal(_repinned(REPIN, _rerun(head=HEAD0_FULL))) == "bad_repin"
+
+
+@pytest.mark.parametrize("commits", [
+    [_repin_commit("01:00", "9" * 40), _repin_commit("01:10")],
+    [ev("01:00", "commit_made", shas=["9" * 40, FIX1], repo="nthlayer")],
+])
+def test_the_last_commit_before_the_first_review_is_the_head(commits):
+    stop = verdict_ev("09:00", "ESCALATED", pinned=REPINNED)
+    built = r5_record.build(_before_the_first_review(*commits, REPIN, RERUN, verdict=stop))
+    assert built["head"] == FIX1 and _invalid(built) == []

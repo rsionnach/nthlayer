@@ -10,6 +10,7 @@ state follows the r5-supervise skill's schema.
 
 from __future__ import annotations
 
+import datetime
 import json
 import subprocess
 import sys
@@ -709,15 +710,35 @@ def results(tmp_path: Path, exit_: int = 0, **changed) -> str:
     return str(path)
 
 
-def pin(folder: Path, inputs, *moved_at: str) -> None:
-    """inputs.json as eco-gate's repin leaves it, one history entry per move."""
-    eco_gate.write_inputs(folder, {"inputs": inputs, "history": [
-        {"at": at, "member": "nthlayer-common", "from": "c" * 40, "to": "f" * 40}
-        for at in moved_at]})
+def pin(folder: Path, inputs) -> None:
+    """inputs.json as eco-gate's repin leaves it (_repin_locked): each member
+    that moved has its history entry. Malformed inputs are written as given."""
+    path = folder / "inputs.json"
+    data = json.loads(path.read_text()) if path.exists() else {"inputs": inputs, "history": []}
+    if isinstance(inputs, dict):
+        data["history"] += [{"at": eco_gate.now(), "member": m, "from": data["inputs"].get(m),
+                             "to": inputs[m]}
+                            for m in inputs if inputs[m] != data["inputs"].get(m)]
+    eco_gate.write_inputs(folder, dict(data, inputs=inputs))
 
 
 @pytest.fixture
-def folder_gate(gate, tmp_path):
+def clock(monkeypatch):
+    """The tools stamp whole seconds. Each stamp here is a second after the one
+    before, as in a gate, where a review and a round 0 take minutes."""
+    last = [datetime.datetime.now(r5_gate.UTC).replace(microsecond=0)]
+
+    def tick() -> str:
+        real = datetime.datetime.now(r5_gate.UTC).replace(microsecond=0)
+        last[0] = max(real, last[0] + datetime.timedelta(seconds=1))
+        return last[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    monkeypatch.setattr(r5_gate, "now", tick)
+    monkeypatch.setattr(eco_gate, "now", tick)
+
+
+@pytest.fixture
+def folder_gate(gate, tmp_path, clock):
     """The started gate, run in a folder whose inputs round 0 named."""
     root, repo = gate
     folder = tmp_path / "gates"
@@ -1040,20 +1061,21 @@ def test_a_commit_is_not_logged_while_a_reviewer_is_out(folder_gate, tmp_path, c
     assert rerun(root, repo, results(tmp_path)) == 0
 
 
-@pytest.mark.parametrize("at,taken", [
-    (["2026-12-01T00:00:00Z"], True),                          # before the dispatch
-    (["2999-01-01T00:00:00Z"], False),
-    (["2026-12-01T00:00:00Z", "2999-01-01T00:00:00Z"], False),
-    (["2999-01-01T00:00:00Z", "2026-12-01T00:00:00Z"], False),
+@pytest.mark.parametrize("before,after,taken", [
+    ([MOVED, PINS], [], True), ([], [MOVED, PINS], False),
+    ([MOVED, PINS], [MOVED, PINS], False),
 ])
 def test_an_input_moved_and_moved_back_under_a_reviewer_is_seen(folder_gate, tmp_path, capsys,
-                                                                at, taken):
+                                                                before, after, taken):
     root, _, folder = folder_gate
     assert run(root, "pass-start", "--pass", "correctness") == 0
     dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    for inputs in before:
+        pin(folder, inputs)
     assert run(root, *dispatch) == 0
     write_report(root, capsys, "correctness", [])
-    pin(folder, PINS, *at)
+    for inputs in after:
+        pin(folder, inputs)
     capsys.readouterr()
     assert run(root, "findings", "--pass", "correctness") == (0 if taken else 2)
     if not taken:
@@ -1068,7 +1090,9 @@ def test_a_move_in_the_second_of_the_dispatch_counts(folder_gate, tmp_path, caps
     assert run(root, "pass-start", "--pass", "correctness") == 0
     assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
     write_report(root, capsys, "correctness", [])
-    pin(folder, PINS, state_of(root)["audit_trail"][-1]["ts"])
+    entry = {"at": state_of(root)["audit_trail"][-1]["ts"], "member": "nthlayer-common",
+             "from": MOVED["nthlayer-common"], "to": PINS["nthlayer-common"]}
+    eco_gate.write_inputs(folder, {"inputs": PINS, "history": [entry]})
     assert run(root, "findings", "--pass", "correctness") == 2
 
 
@@ -1118,3 +1142,104 @@ def test_round0_rerun_needs_both_its_arguments(folder_gate, tmp_path, capsys, le
     with pytest.raises(SystemExit):
         run(root, "round0-rerun", *(x for pair in args.items() for x in pair))
     assert left_out in capsys.readouterr().err
+
+
+def _to_the_verdict(root: Path, tmp_path: Path, capsys, *passes: str) -> None:
+    for name in passes:
+        done = ("--provenance", "mutations_run=4", "mutations_survived=0")
+        clean_pass(root, tmp_path, capsys, name, *(done if name == "provenance" else ()))
+
+
+@pytest.mark.parametrize("logged", [False, True])
+def test_a_move_after_the_last_pass_holds_the_verdict(folder_gate, tmp_path, capsys, logged):
+    root, repo, folder = folder_gate
+    _to_the_verdict(root, tmp_path, capsys, "correctness", "edge-cases", "provenance")
+    pin(folder, MOVED)
+    if logged:
+        assert run(root, "repinned") == 0
+    refused(root, "verdict", "--checkout", str(repo))
+    if not logged:
+        assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert state_of(root)["audit_trail"][-1]["pinned_inputs"] == MOVED
+
+
+def test_round0_rerun_names_what_the_folder_pins(folder_gate, tmp_path):
+    """Not what the trail says: another move since `repinned` was tested too."""
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    pin(folder, dict(MOVED, opensrm="2" * 40))
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+
+
+def test_a_second_repin_moves_from_the_first(folder_gate, tmp_path, capsys):
+    root, repo, folder = folder_gate
+    commits = [PINS["nthlayer-common"], "f" * 40, "1" * 40, "2" * 40]
+    for i, sha in enumerate(commits[1:]):
+        pin(folder, dict(PINS, **{"nthlayer-common": sha}))
+        assert run(root, "repinned") == 0
+        last = state_of(root)["audit_trail"][-1]
+        assert (last["from"], last["to"]) == (commits[i], sha)
+        if i:  # the first is followed by the second with no round 0 between
+            assert rerun(root, repo, results(tmp_path)) == 0
+    _to_the_verdict(root, tmp_path, capsys, "correctness", "edge-cases", "provenance")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+def _to_review_2(root: Path, repo: Path, tmp_path: Path, capsys) -> str:
+    """Review 1 finds a defect and it is fixed: its fingerprint."""
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness", [finding()])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    fp = state_of(root)["audit_trail"][-1]["open_set"][0]["fingerprint"]
+    commit(repo, "a.py", "x = 3\n", f"fix: the branch · {BEAD}")
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{fp}=fixed") == 0
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "tests") == 0
+    return fp
+
+
+def test_a_repin_between_two_reviews_of_a_pass(folder_gate, tmp_path, capsys):
+    """The move came after review 1 and before review 2, so neither is in doubt."""
+    root, repo, folder = folder_gate
+    fp = _to_review_2(root, repo, tmp_path, capsys)
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness", [finding(resolves=fp)])
+    assert run(root, "findings", "--pass", "correctness") == 0
+    assert run(root, "pass-done", "--pass", "correctness") == 0
+    _to_the_verdict(root, tmp_path, capsys, "edge-cases", "provenance")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+def test_an_input_moved_under_a_re_review_is_that_review_s(folder_gate, tmp_path, capsys):
+    root, repo, folder = folder_gate
+    fp = _to_review_2(root, repo, tmp_path, capsys)
+    dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, "correctness", [finding(resolves=fp)])
+    pin(folder, MOVED)
+    assert run(root, "findings", "--pass", "correctness") == 2
+    last = state_of(root)["audit_trail"][-1]
+    assert (last["event"], last["iteration"]) == ("reviewer_unavailable", 2)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, *dispatch) == 0
+    path = write_report(root, capsys, "correctness", [finding(resolves=fp)])
+    assert path.name == "correctness-2-retry.md"
+    assert run(root, "findings", "--pass", "correctness") == 0
+
+
+def test_a_commit_waits_for_the_reviewer_in_a_gate_with_no_folder_too(gate, tmp_path):
+    root, repo = gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    commit(repo, "a.py", "x = 3\n", f"fix: early · {BEAD}")
+    refused(root, "commit", "--checkout", str(repo))

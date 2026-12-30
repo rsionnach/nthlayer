@@ -76,8 +76,9 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
 
 
 def _trees(**changed) -> dict:
-    """Every consumer's tree as on 2026-12-30: the canary and the floor script
-    everywhere, the lock refresh in bench only. ``changed`` replaces one's files."""
+    """Every consumer set up: the canary and the floor script everywhere, the
+    lock refresh in bench only, as on 2026-12-30 (when override-adapter had none
+    of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
     base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
     trees = {r: _tree(base) for r in CONSUMERS}
     trees["nthlayer-bench"] = _tree({**base, LOCK: "b" * 40})
@@ -149,11 +150,11 @@ def test_the_runs_query_asks_for_the_newest_completed_run_on_main(fake):
     g = fake()
     cw.watch(NOW)
     queries = [p for p in g.paths if "/actions/workflows/" in p]
-    asked = [(q.split("/")[2], q.split("/")[5]) for q in queries]
-    assert sorted(asked) == sorted([(r, "common-main-canary.yml") for r in CONSUMERS]
-                                   + [("nthlayer-bench", "lock-refresh.yml")])
+    asked = [(r, "common-main-canary.yml") for r in CONSUMERS]
+    asked.append(("nthlayer-bench", "lock-refresh.yml"))
+    assert sorted(q.split("?")[0] for q in queries) == sorted(
+        f"repos/rsionnach/{r}/actions/workflows/{w}/runs" for r, w in asked)
     for q in queries:
-        assert q.startswith("repos/rsionnach/nthlayer-"), q
         assert {"branch=main", "status=completed", "per_page=1"} <= set(q.split("?")[1].split("&"))
 
 
