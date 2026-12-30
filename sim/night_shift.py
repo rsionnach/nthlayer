@@ -7,8 +7,8 @@
 
 ``plan`` prints the fleet, the night's mix of shapes and clarities and the
 first incidents' clusters, with no model call and no core. ``run`` runs a
-night (``sim.run_loop``) and writes its report; ``bench`` serves a finished
-night's store for the Bench. sim/README.md says how to use them.
+night (``sim.run_loop``) and writes its report; ``bench`` serves a
+run's store, finished or stopped, for the Bench. sim/README.md says how to use them.
 
 Exit codes: 0 done, 1 the night broke off (a fault, or no model call answered)
 or failed its isolation check, 2 refused before it began, 130 interrupted.
@@ -25,6 +25,7 @@ import fcntl
 import json
 import logging
 import os
+import shlex
 import signal
 import sys
 from collections import Counter
@@ -246,6 +247,7 @@ def _run(args: argparse.Namespace) -> int:
 
 def _night(run_dir: Path, new: dict | None) -> int:
     """Run the night in ``run_dir``: a ``new`` one, or the one there."""
+    # Not with read_state: sim.run_loop imports the ecosystem.
     model = new["model"] if new else json.loads((run_dir / "state.json").read_text())["settings"]["model"]
     # Before any ecosystem import: correlate's summary reads it at import.
     os.environ["NTHLAYER_MODEL"] = model
@@ -279,8 +281,15 @@ def _night(run_dir: Path, new: dict | None) -> int:
         with core_for(run_dir) as core:
             return _drive_night(run_dir, core)
     except CoreError as exc:
-        print(f"night_shift: {exc}\nGo on with: --resume {run_dir.name}", file=sys.stderr)
+        print(f"night_shift: {exc}\nGo on with: {_resume_options(run_dir)}", file=sys.stderr)
         return 1
+
+
+def _resume_options(run_dir: Path) -> str:
+    """What ``run`` takes to go on with this one."""
+    out = run_dir.parent
+    where = "" if out == DEFAULT_OUT.resolve() else f" --out {shlex.quote(str(out))}"
+    return f"--resume {run_dir.name}{where}"
 
 
 def _stop_as_ctrl_c_does() -> None:
@@ -340,9 +349,11 @@ def _drive_night(run_dir: Path, core: Any) -> int:
         stopped_by, code = f"a fault: {exc}", 1
     report = night.write_report(stopped_by)
     _say(f"Stopped by: {stopped_by}. {report['done']} of {night.settings.incidents} incidents done.")
+    if stopped_by == NO_MODEL:
+        _say(f"Why each call failed: {run_dir / 'workers.log'}")
     _say(f"Report: {run_dir / 'report.md'}")
     if code:
-        _say(f"Go on with: --resume {run_dir.name}")
+        _say(f"Go on with: {_resume_options(run_dir)}")
     if report["failures"]["foreign_changes"]:
         print("The isolation check FAILED: see the report's Failures", file=sys.stderr)
         code = code or 1
@@ -355,7 +366,12 @@ def _log_to(path: Path) -> None:
     import structlog
 
     log = open(path, "a", buffering=1)  # noqa: SIM115 - for the life of the process
-    structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=log))
+    # Structlog's own processors but for the last, which renders for a terminal:
+    # in colors, and with every local variable in a traceback.
+    plain = structlog.dev.ConsoleRenderer(
+        colors=False, exception_formatter=structlog.dev.plain_traceback)
+    structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=log),
+                        processors=[*structlog.get_config()["processors"][:-1], plain])
     logging.basicConfig(stream=log, level=logging.WARNING)
     logging.captureWarnings(True)
 

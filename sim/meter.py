@@ -87,11 +87,13 @@ class Meter:
             return list(self._calls)
 
 
-def _split(calls: Iterable[dict]) -> tuple[list[dict], int]:
-    """The answers, and how many requests had none."""
-    calls = list(calls)
-    answers = [c for c in calls if "sent" not in c]
-    return answers, len(calls) - 2 * len(answers)
+def _split(lines: Iterable[dict]) -> tuple[list[dict], int]:
+    """The answers, and how many requests had none. ``lines`` are those of
+    ``calls.jsonl``: one per request sent, and one more per answer."""
+    lines = list(lines)
+    answers = [line for line in lines if "sent" not in line]
+    sent = len(lines) - len(answers)
+    return answers, sent - len(answers)
 
 
 def _whole_lines(path: Path) -> list[str]:

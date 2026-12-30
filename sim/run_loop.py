@@ -7,18 +7,20 @@ and "CLI". A run is a directory:
 - ``state.json``: the settings, how far the night is, the incident in flight,
   and what correlate and respond remember. Written whole or not at all.
 - ``incidents/<n>.json``: the incident, the pipeline's result and the report's
-  record of it.
+  record of it. Its ``status``, ``started`` or ``done``, is for whoever reads
+  the file: the loop goes by the phase below.
 - ``calls.jsonl`` (``sim.meter``), ``core.db``, ``manifests/``, the logs, and
   ``report.json`` and ``report.md``.
 
-The incident in flight has a phase, saved as it is reached:
+The incident in flight (``current``: its ``n``, ``cluster``, ``phase``,
+``known_snapshots`` and ``change_ids``) has a phase, saved as it is reached:
 
 - ``started``: its signals are being posted. Killed here, some may be missing,
   so it is driven to clear them out and reported as failed, never posted again.
-- ``posted``: the pipeline is on it. Killed here, it is driven again from what
+- ``posted`` (adds ``failure``, of the posting): the pipeline is on it. Killed here, it is driven again from what
   the modules remembered before it. Their record IDs are derived from the
   incident, so core keeps the ones it has.
-- ``driven``: its result and the modules' memory of it are saved together.
+- ``driven`` (adds ``result``): its result and the modules' memory of it are saved together.
   Killed here, only the decisions are made again, which is safe because
   respond has not run in between (``simulated_operator.apply_decision``).
 """
@@ -65,8 +67,8 @@ ALL_RAN = "every planned incident ran"
 BY_HOURS = "--hours"
 BY_USD = "--max-usd"
 BY_TOKENS = "--max-tokens"
-NO_MODEL = "no model call was answered in 3 incidents in a row"
 _NO_MODEL_INCIDENTS = 3
+NO_MODEL = f"no model call was answered in {_NO_MODEL_INCIDENTS} incidents in a row"
 _START_COMMIT = "check out the commit the run started on, or start a new run"
 
 
@@ -278,7 +280,7 @@ class Night:
         one held: ``leave_open`` keeps the latest that could be decided."""
         n = incident.n
         decidable = {d.incident_id for d in decide_all(incident, result) if d.verb is not Verb.LEAVE}
-        self._write_done(incident, result, held=frozenset(decidable))
+        failure = self._write_done(incident, result, held=frozenset(decidable))
         held = [*self.state["held"], n] if decidable else list(self.state["held"])
         while len(held) > self.settings.leave_open:
             await self._decide(held.pop(0))
@@ -286,7 +288,7 @@ class Night:
         self._unanswered = self._unanswered + 1 if usage.uncounted_calls and not usage.calls else 0
         self._save(current=None, held=held, done=n + 1)
         self.say(f"#{n} {incident.cluster} {incident.shape} {incident.clarity}: "
-                 f"{result.stage_error or 'ran'}, {result.wall_seconds:.0f} s, "
+                 f"{failure or 'ran'}, {result.wall_seconds:.0f} s, "
                  f"{usage.input_tokens + usage.output_tokens:,} tokens")
 
     async def _decide(self, n: int) -> None:
@@ -295,16 +297,16 @@ class Night:
         self._check_unchanged(incident)
         result = RunResult(**saved["result"])
         not_recorded = {}
-        held = set()
+        left_to_person = set()
         for decision in decide_all(incident, result):
             try:
                 await apply_decision(self.client, decision)
             except DecidedByAnother:  # in the Bench, while it was held: it stays theirs
-                held.add(decision.incident_id)
+                left_to_person.add(decision.incident_id)
             except DecisionNotRecorded as exc:
                 self._need_core()
                 not_recorded[decision.incident_id] = exc.why
-        self._write_done(incident, result, held=frozenset(held), not_recorded=not_recorded)
+        self._write_done(incident, result, held=frozenset(left_to_person), not_recorded=not_recorded)
 
     # -- the run's files ----------------------------------------------------------
 
@@ -332,10 +334,12 @@ class Night:
 
     def _write_done(self, incident: Incident, result: RunResult, *,
                     held: frozenset[str] = frozenset(),
-                    not_recorded: dict[str, str] | None = None) -> None:
+                    not_recorded: dict[str, str] | None = None) -> str | None:
+        """Returns the record's ``failure``: why the report counts it as failed."""
         record = incident_record(incident, result, decide_all(incident, result),
                                  self.meter.usage(incident.n), held=held, not_recorded=not_recorded)
         self._write_incident(incident, "done", result=asdict(result), record=record)
+        return record["failure"]
 
     def _check_unchanged(self, incident: Incident) -> None:
         """The key that judges an incident must be the one it was posted with."""

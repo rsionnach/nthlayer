@@ -192,6 +192,8 @@ The run loop records, per incident, any change in the snapshot's `change_candida
 
 ### One incident
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 1. Generate the incident. Write `incidents/<n>.json` with the full case, key, shape, clarity and seed, marked `status: started`.
 2. Post changes, decoys and breaches to core over HTTP, exactly as `eval/harness.py:_drive` does (changed in the build: the public `eval.harness.post_signals`, then `eval.harness.drive` for step 3; see "Changed in the build").
 3. Drive `CorrelateSessionModule` and `RespondModule` in this process against the HTTP core, with the eval's cycle caps, until the scored incident is terminal, escalated or awaiting approval.
@@ -273,6 +275,8 @@ The pure half (fetch and aggregate) lives in `sre/track_record.py` with unit tes
 
 ### CLI
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 ```bash
 # From the workspace root, in core's environment with workers and bench installed
 uv run --frozen --directory nthlayer-core --extra dev \
@@ -289,6 +293,8 @@ night_shift.py bench <run-id>            # start core on that run's store and pr
 
 ### Safety rails
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 - Refuse to start if `RESPOND_APPROVED_ACTIONS` is set to on.
 - Only ever talk to the core this run started. No `--core-url` flag in v1.
 - A model missing from `eval/models.yaml` stops the run before any call, as in the eval.
@@ -296,6 +302,8 @@ night_shift.py bench <run-id>            # start core on that run's store and pr
 - On the stub (`NTHLAYER_LLM_STUB=canned`) the report says so at the top and the track record line still says a simulator decided.
 
 ## Tests (CI, no paid calls)
+
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
 
 - **Generator.** Every shape and clarity produces a case `load_case` accepts. Same seed, same night.
 - **No tell.** Cause and decoy summaries are produced by the same function; over 1,000 generated incidents, every template appears for both. No ID or `ref` pattern differs between them.

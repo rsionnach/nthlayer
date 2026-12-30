@@ -30,7 +30,7 @@ from sim.simulated_operator import (
 LIST_LIMIT = 10  # of a list in the Markdown; report.json has all of it
 TEXT_LIMIT = 120  # of a model's or an exception's text, in the Markdown
 UNSURE = ("contested", "absent")  # the clarities where declining is right
-HELD = "held"  # --leave-open: decidable, and kept for a person
+HELD = "held"  # decidable, and a person's: kept by --leave-open, or decided in the Bench first
 
 _LEFT_REASONS = {
     HELD: "kept on purpose, for a person to decide",
@@ -55,7 +55,8 @@ def incident_record(incident: Incident, result, decisions: list[Decision],
                     not_recorded: dict[str, str] | None = None) -> dict:
     """One finished incident as plain JSON values. ``result`` is the
     ``eval.harness.RunResult`` that ``decisions`` were made on. ``held`` names the respond
-    incidents whose decision was kept for a person, ``not_recorded`` those whose
+    incidents whose decision is a person's, still to make or made in the Bench
+    before the run got to it, ``not_recorded`` those whose
     decision core did not take, with ``DecisionNotRecorded.why``."""
     not_recorded = not_recorded or {}
     scored = result.incident["id"] if result.incident else None

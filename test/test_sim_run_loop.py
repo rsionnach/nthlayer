@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import sqlite3
@@ -705,11 +706,17 @@ async def _capped(tmp_path, **settings):
     async with session(run_dir, mix=FIVE) as night:
         night.meter.install(llm_structured._get_anthropic_client())
         reason = await night.run()
-        # A call the pipeline gave up on can still end, and is counted then.
-        before = night.write_report(reason)["cost"]["uncounted_calls"]
-        night.meter._sent(None)
-        assert night.write_report(reason)["cost"]["uncounted_calls"] == before + 1
         return reason, night.write_report(reason)
+
+
+async def test_a_call_that_outlives_its_incident_is_in_the_report(tmp_path, model):
+    """The pipeline can give up on a call whose request is still being retried."""
+    run_dir = make_run(tmp_path / "run", FIVE[:1], stub=False)
+    async with session(run_dir, mix=FIVE[:1]) as night:
+        await night.run()
+        assert night.write_report("x")["cost"]["uncounted_calls"] == 0
+        night.meter._sent(None)
+        assert night.write_report("x")["cost"]["uncounted_calls"] == 1
 
 
 async def test_the_dollar_cap_stops_the_night_after_the_incident_that_passed_it(tmp_path, model):
@@ -771,15 +778,32 @@ async def test_a_night_no_model_answers_stops_early(tmp_path, model):
     model.answer = lambda name: 404  # as a retired model is
     reason, report = await _capped(tmp_path)
     assert (reason, report["done"]) == (run_loop.NO_MODEL, 3)
-    assert report["cost"]["uncounted_calls"] == model.requests + 1 > 1  # and _capped's own
+    assert report["cost"]["uncounted_calls"] == model.requests > 0
 
 
-def test_the_command_fails_a_night_no_model_answers(tmp_path, model):
+def test_the_command_fails_a_night_no_model_answers(tmp_path, model, capsys):
+    """And says why, where to look and how to go on."""
     model.answer = lambda name: 404
     run_dir = make_run(tmp_path / "run", stub=False, incidents=9)
     with night_shift.core_for(run_dir) as core:
         assert night_shift._drive_night(run_dir, core) == 1
     assert run_loop.read_state(run_dir)["done"] == 3
+    said = capsys.readouterr().out
+    report = json.loads((run_dir / "report.json").read_text())
+    progress = [line for line in said.splitlines() if line.startswith("#")]
+    for line, record in zip(progress, report["incidents"], strict=True):
+        assert record["failure"] and record["failure"] in line
+    assert str(run_dir / "workers.log") in said
+    assert night_shift._resume_options(run_dir) in said
+
+
+def test_how_to_resume_names_a_directory_that_is_not_the_default(tmp_path):
+    parse = night_shift._parser().parse_args
+    for out, named in ((night_shift.DEFAULT_OUT, False), (tmp_path / "a b", True)):
+        options = shlex.split(night_shift._resume_options(out / "night-x"))
+        assert ("--out" in options) == named
+        asked = parse(["run", *options])
+        assert (asked.resume, asked.out) == ("night-x", out)
 
 
 async def test_the_report_counts_the_calls_of_an_incident_cut_short(tmp_path, model, monkeypatch):
@@ -1324,6 +1348,11 @@ import structlog
 from sim.night_shift import _log_to
 _log_to(pathlib.Path({str(log)!r}))
 structlog.get_logger().info("by-structlog")
+try:
+    kept_out = "a-local-" + "variable"
+    raise ValueError("by-exception")
+except ValueError:
+    structlog.get_logger().exception("failed")
 logging.getLogger("x").warning("by-logging")
 logging.getLogger("x").info("too-quiet")
 warnings.warn("by-warnings")
@@ -1331,8 +1360,9 @@ os._exit(0)
 """], capture_output=True, timeout=60)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, b"", b"")
     said = log.read_text()
-    assert [w in said for w in ("by-structlog", "by-logging", "by-warnings", "too-quiet")] == [
-        True, True, True, False]
+    assert [w in said for w in ("by-structlog", "by-exception", "by-logging", "by-warnings")] == [True] * 4
+    # Nor what a terminal is sent: colors, and each frame's variables.
+    assert [w in said for w in ("too-quiet", "\x1b", "a-local-variable")] == [False] * 3
 
 
 def test_an_interrupt_before_the_night_began_is_not_an_error(monkeypatch):
@@ -1399,6 +1429,12 @@ def _answers(port: int) -> bool:
         return False
 
 
+def _stop_core(core: dict | None) -> None:
+    """The one a failed test left running."""
+    if core and _answers(core["port"]):
+        os.kill(core["pid"], signal.SIGKILL)
+
+
 def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
     """The design's "End to end on the stub". Nine incidents, not five: five
     of a real mix hold no contested one, so nothing would be approved."""
@@ -1440,8 +1476,7 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
         assert (run_dir / "workers.log").stat().st_size
     finally:
         night.kill()
-        if core and _answers(core["port"]):
-            os.kill(core["pid"], signal.SIGKILL)
+        _stop_core(core)
 
     assert run_loop.read_state(run_dir)["core"] is None
     report = json.loads((run_dir / "report.json").read_text())
@@ -1483,9 +1518,10 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told, after, 
         _until(lambda: _state(out)["done"] >= unread + after)
         night.send_signal(told)
         assert night.wait(60) == 130
+        assert not _answers(port)
     finally:
         night.kill()
-    assert not _answers(port)
+        _stop_core(_state(out).get("core"))
     (run_dir,) = out.iterdir()
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
 
@@ -1502,8 +1538,7 @@ def test_a_resumed_night_told_to_stop_does_as_a_new_one(tmp_path):
         assert not _answers(core["port"])
     finally:
         night.kill()
-        if core and _answers(core["port"]):
-            os.kill(core["pid"], signal.SIGKILL)
+        _stop_core(core)
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
     assert (run_dir / "workers.log").stat().st_size
 
@@ -1566,9 +1601,10 @@ def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, told, code):
             bench.wait(1)
         os.kill({"bench": bench.pid, "core": _state(tmp_path)["core"]["pid"]}[stop], told)
         assert bench.wait(30) == code
+        assert not _answers(port)
     finally:
         bench.kill()
-    assert not _answers(port)
+        _stop_core(_state(tmp_path)["core"])
 
 
 async def _one_night(run_dir: Path) -> None:
