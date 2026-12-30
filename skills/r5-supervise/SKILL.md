@@ -1012,7 +1012,8 @@ the exception). Then:
 5. If `len(completed_passes) == len(passes)` and no event for an advisory pass
    comes before the first `pass_started`, the gate began in the order used until
    2026-12-30: run any advisory read still missing now, on the final tree. Fold in
-   only what changes no behaviour, before the verdict, and drop or file the rest.
+   only what changes no behaviour, run and log its tests, then record the
+   verdict. Drop or file the rest.
    In a gate that ran them first, a read with no result was UNAVAILABLE and is not
    run again: go to the final step.
 6. If `len(completed_passes) == len(passes)` and `status == awaiting_user_confirmation`,
@@ -1188,7 +1189,8 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
   line in the PR body, or, when the rule allows it, filed.
 - File polish. "A bug or note found on the way" in `nthlayer/docs/r5-gate.md`
   says what becomes a bead [opensrm-v72rq].
-- Decide design questions (escalates; design-question runs do NOT auto-close).
+- Decide design questions (escalates; a run with one raised inside a blocking
+  pass does NOT auto-close).
 - Run on uncommitted working trees (pre-flight rejects).
 - Commit a provenance mutation. The post-pass tree check exists precisely to
   stop that; a dirty tree after the provenance reviewer is a re-dispatch, not a
@@ -1197,8 +1199,8 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
 ## What this skill DOES do automatically
 
 - Close the bead on all-passes-clean (no fix iterations needed, or
-  fixes converged inside the 3-iteration limit, and no design questions
-  escalated). User overrides via `bd reopen <bead-id>` if needed.
+  fixes converged inside the 3-iteration limit, and no design question
+  escalated inside a blocking pass). User overrides via `bd reopen <bead-id>` if needed.
 
 ## Output discipline
 

@@ -301,14 +301,34 @@ def test_a_paused_gate_dispatches_no_reviewer(gate, tmp_path, capsys, name):
     assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
 
 
-def test_a_paused_gate_starts_no_pass(gate, capsys):
+def test_a_verdict_needs_the_last_commit_tested(gate, tmp_path, capsys):
+    """A commit after the last pass is in no pass either: a gate that ran its
+    advisory reads last folds in there."""
+    root, repo = gate
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    commit(repo, "a.py", "y = 2\n", f"r5(advisory): 1 note · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    before = state_of(root)
+    capsys.readouterr()
+    assert run(root, "verdict", "--checkout", str(repo)) == 2
+    assert "no tests_passed after the last commit" in capsys.readouterr().err
+    assert state_of(root) == before
+    assert run(root, "tests") == 0
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+
+
+@pytest.mark.parametrize("status", ["awaiting_user_confirmation", "failed", "aborted"])
+def test_a_stopped_gate_starts_no_pass(gate, capsys, status):
     """While the status is not in_progress the parallel-block hook ignores the
     gate, so a pass started then could have two reviewers at once."""
     root, _ = gate
-    set_state(root, status="awaiting_user_confirmation")
+    set_state(root, status=status)
     before = state_of(root)
     assert run(root, "pass-start", "--pass", "correctness") == 2
-    assert "awaiting_user_confirmation" in capsys.readouterr().err
+    assert status in capsys.readouterr().err
     assert state_of(root) == before
     set_state(root, status="in_progress")
     assert run(root, "pass-start", "--pass", "correctness") == 0

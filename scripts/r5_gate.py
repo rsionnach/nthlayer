@@ -48,7 +48,8 @@ from the trail, never from the caller.
                                   pass_completed and the pass summary, current_pass = null
     advisory    --pass P --verdict WORD [--tokens N]
                                   parse the report: advisory_pass_completed, advisory_results
-    verdict     --checkout DIR    refuses until every blocking pass is complete; then
+    verdict     --checkout DIR    refuses until every blocking pass is complete and a
+                                  tests_passed follows the last commit_made; then
                                   verdict_recorded CLEAN for DIR's HEAD and tree, written
                                   only after the record it completes builds, validates and
                                   checks against that tree
@@ -247,6 +248,13 @@ def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
 # ------------------------------------------------------------------ commands
 
 
+def _refuse_an_untested_commit(g: Gate) -> None:
+    untested = _untested_commit(g)
+    if untested:
+        raise Refused(f"no tests_passed after the last commit {untested[:12]}: run the suite "
+                      "on it and log it with tests")
+
+
 def _untested_commit(g: Gate) -> str | None:
     """The last logged commit, when neither a tests_passed nor the green round 0
     re-run of a repin follows it, or a red run came after that. pass-done asks
@@ -274,10 +282,7 @@ def _refuse_while_paused(g: Gate) -> None:
 def cmd_pass_start(g: Gate, a) -> str:
     _require_pass(g, a.pass_name)
     _refuse_while_paused(g)
-    untested = _untested_commit(g)
-    if untested:
-        raise Refused(f"no tests_passed after the last commit {untested[:12]}: run the suite "
-                      "on it and log it with tests")
+    _refuse_an_untested_commit(g)
     if g.state.get("current_pass"):
         raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
     if any(s.get("name") == a.pass_name for s in g.state.get("completed_passes", [])):
@@ -548,6 +553,7 @@ def cmd_verdict(g: Gate, a) -> str:
     missing = [p for p in g.state.get("passes") or [] if p not in done]
     if missing:
         raise Refused(f"blocking pass(es) not complete: {', '.join(missing)}")
+    _refuse_an_untested_commit(g)
     if git(checkout, "status", "--porcelain"):
         raise Refused(f"{checkout} has uncommitted changes: the verdict is HEAD's tree")
     head = git(checkout, "rev-parse", "HEAD")
