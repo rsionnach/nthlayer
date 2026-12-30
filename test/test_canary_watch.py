@@ -51,6 +51,8 @@ CONSUMERS = ["nthlayer-core", "nthlayer-workers", "nthlayer-bench",
 CANARY = ".github/workflows/common-main-canary.yml"
 FLOOR = "scripts/common_floor_tag.py"
 LOCK = ".github/workflows/lock-refresh.yml"
+# The consumers with lock-refresh.yml on main: core since nthlayer-core#116.
+HAVE_LOCK_REFRESH = ["nthlayer-core", "nthlayer-bench"]
 CORE_SHA = "7785c87245d56ee35537bb1b21515c7d74e00809"
 TITLE = "Consumer canary red or stale (canary-watch)"
 
@@ -77,11 +79,12 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
 
 def _trees(**changed) -> dict:
     """Every consumer set up: the canary and the floor script everywhere, the
-    lock refresh in bench only, as on 2026-12-30 (when override-adapter had none
-    of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
+    lock refresh in bench and core, as on 2026-12-30 (when override-adapter had
+    none of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
     base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
     trees = {r: _tree(base) for r in CONSUMERS}
-    trees["nthlayer-bench"] = _tree({**base, LOCK: "b" * 40})
+    for repo in HAVE_LOCK_REFRESH:
+        trees[repo] = _tree({**base, LOCK: "b" * 40})
     trees.update({f"nthlayer-{k}": _tree(v) for k, v in changed.items()})
     return trees
 
@@ -92,7 +95,7 @@ class FakeGh:
     def __init__(self, trees=None, runs=None, issues=None, fail=(), locks=None):
         self.trees = trees or _trees()
         self.runs = runs or {r: _runs(_run()) for r in CONSUMERS}
-        self.locks = locks or {r: _runs(_run()) for r in CONSUMERS}
+        self.locks = {**{r: _runs(_run()) for r in CONSUMERS}, **(locks or {})}
         self.issues = issues if issues is not None else []
         self.fail = set(fail)
         self.writes = []
@@ -151,7 +154,7 @@ def test_the_runs_query_asks_for_the_newest_completed_run_on_main(fake):
     cw.watch(NOW)
     queries = [p for p in g.paths if "/actions/workflows/" in p]
     asked = [(r, "common-main-canary.yml") for r in CONSUMERS]
-    asked.append(("nthlayer-bench", "lock-refresh.yml"))
+    asked += [(r, "lock-refresh.yml") for r in HAVE_LOCK_REFRESH]
     assert sorted(q.split("?")[0] for q in queries) == sorted(
         f"repos/rsionnach/{r}/actions/workflows/{w}/runs" for r, w in asked)
     for q in queries:
@@ -285,23 +288,26 @@ def test_report_lists_every_consumer_and_the_red_ones(fake):
 def test_a_consumer_waiting_for_its_lock_refresh_is_not_red(fake):
     fake()
     rows = _rows(cw.watch(NOW))
-    waiting = [r for r in CONSUMERS if r != "nthlayer-bench"]
-    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 4
-    assert rows["nthlayer-bench"].lock_ok and rows["nthlayer-bench"].lock.startswith("success")
+    waiting = [r for r in CONSUMERS if r not in HAVE_LOCK_REFRESH]
+    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 3
+    for repo in HAVE_LOCK_REFRESH:
+        assert rows[repo].lock_ok and rows[repo].lock.startswith("success")
 
 
-def test_a_removed_lock_refresh_is_red(fake):
-    g = fake(trees=_trees(bench={CANARY: "c" * 40, FLOOR: CORE_SHA}))
-    row = _rows(cw.watch(NOW))["nthlayer-bench"]
+@pytest.mark.parametrize("consumer", ["bench", "core"])
+def test_a_removed_lock_refresh_is_red(fake, consumer):
+    g = fake(trees=_trees(**{consumer: {CANARY: "c" * 40, FLOOR: CORE_SHA}}))
+    row = _rows(cw.watch(NOW))[f"nthlayer-{consumer}"]
     assert row.red and not row.lock_ok and row.lock == f"missing: no {LOCK} on main"
-    assert not any("lock-refresh.yml" in p for p in g.paths)
+    assert not any(f"nthlayer-{consumer}/" in p and "lock-refresh.yml" in p for p in g.paths)
+    other = next(r for r in HAVE_LOCK_REFRESH if r != f"nthlayer-{consumer}")
+    assert any(f"{other}/" in p and "lock-refresh.yml" in p for p in g.paths)
 
 
 def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
-    locks = {r: _runs(_run()) for r in CONSUMERS}
-    locks["nthlayer-core"] = _runs(_run("failure"))
-    fake(trees=_trees(core={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}), locks=locks)
-    row = _rows(cw.watch(NOW))["nthlayer-core"]
+    fake(trees=_trees(workers={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}),
+         locks={"nthlayer-workers": _runs(_run("failure"))})
+    row = _rows(cw.watch(NOW))["nthlayer-workers"]
     assert row.lock_ok is False and row.lock.startswith("failure")
     assert row.canary_ok is True
 
@@ -340,9 +346,9 @@ def test_each_column_shows_its_own_verdict_and_detail(fake):
     bench = next(r for r in rows if r[0] == "nthlayer-bench")
     assert [c.split()[:2] for c in bench[1:]] == [
         ["RED:", "cancelled"], ["RED:", "differs"], ["RED:", "failure"]], bench
-    core = next(r for r in rows if r[0] == "nthlayer-core")
-    assert [c.split()[:2] for c in core[1:]] == [
-        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], core
+    workers = next(r for r in rows if r[0] == "nthlayer-workers")
+    assert [c.split()[:2] for c in workers[1:]] == [
+        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], workers
 
 
 def test_an_unreadable_reference_fails_every_floor_script_and_no_canary(fake):
