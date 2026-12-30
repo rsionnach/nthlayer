@@ -15,7 +15,8 @@ from the trail, never from the caller.
     pass-start  --pass P          current_pass = P, pass_started
     dispatched  --pass P --brief FILE
                                   reviewer_dispatched (iteration, brief_chars); log it
-                                  right after the launch returns, never before
+                                  right after the launch returns, never before. Refuses
+                                  while an input moved and round 0 is not green again
     findings    --pass P [--tokens N] [--mutations RUN SURVIVED]
                                   parse the newest report (prior = the open set the
                                   trail last recorded for P): findings_received; exit 2
@@ -28,6 +29,13 @@ from the trail, never from the caller.
     tests       [--suite S --hits N]
                                   tests_passed
     commit      --checkout DIR    commit_made for DIR's HEAD
+    repinned                      after `eco-gate.sh repin`: one input_repinned for each
+                                  member the folder's inputs.json moved
+    round0-rerun --checkout DIR --results FILE
+                                  round0_rerun for DIR's HEAD on the folder's inputs. FILE
+                                  is JSON: {started, steps, checks, findings}, as round 0's.
+                                  Exit 2 when it is red: it is logged, and no reviewer or
+                                  verdict may follow until a re-run is green
     pass-done   --pass P [--provenance KEY=N ...]
                                   refuses while P's open set holds a CRITICAL or IMPORTANT,
                                   or when no tests_passed follows the pass's last commit;
@@ -139,6 +147,28 @@ class Gate:
         return sum(1 for e in self.events("reviewer_unavailable", pass_name)
                    if e.get("iteration", 1) == n)
 
+    def folder_inputs(self) -> dict:
+        """The ``inputs`` of the gate folder's inputs.json."""
+        folder = self.state.get("gate_folder")
+        if not folder:
+            raise Refused("this gate has no gate_folder, so it has no pinned inputs")
+        try:
+            inputs = json.loads((Path(folder) / "inputs.json").read_text(encoding="utf-8"))["inputs"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise Refused(f"cannot read the gate folder's pinned inputs: {exc}") from None
+        problems = r5_record.pinned_problems(inputs)
+        if problems:
+            raise Refused(f"{folder}/inputs.json: {'; '.join(problems)}")
+        return inputs
+
+    def inputs_in_force(self, *events: dict) -> dict | None:
+        """The pinned inputs once ``events`` are appended; refuses a trail that
+        r5_record would refuse for its repins (opensrm-d7ky.12)."""
+        try:
+            return r5_record.inputs_in_force({"audit_trail": self.trail + list(events)})[0]
+        except r5_record.BuildRefused as exc:
+            raise Refused(str(exc)) from None
+
     def prior_open(self, pass_name: str) -> list:
         seen = self.events("findings_received", pass_name)
         return seen[-1]["open_set"] if seen else []
@@ -212,6 +242,11 @@ def cmd_dispatched(g: Gate, a) -> str:
     event = {"event": "reviewer_dispatched", "pass": a.pass_name, "brief_chars": chars}
     if n > 1:
         event["iteration"] = n
+    # Refuses a review on a repin that round 0 has not passed, logged or not.
+    inputs = g.inputs_in_force(event)
+    if g.state.get("gate_folder") and inputs is not None and g.folder_inputs() != inputs:
+        raise Refused("the gate folder's inputs moved since the trail last named them: "
+                      "log it with repinned, then round0-rerun")
     g.save(event)
     return f"{a.pass_name} review {n} dispatched; report to {g.report_path(a.pass_name)}"
 
@@ -297,6 +332,45 @@ def cmd_commit(g: Gate, a) -> str:
     return f"commit_made {sha[:12]}"
 
 
+def cmd_repinned(g: Gate, a) -> str:
+    folder, inputs = g.folder_inputs(), g.inputs_in_force()
+    if inputs is None:
+        raise Refused("round 0 names no pinned_inputs: nothing to compare the folder with")
+    if set(folder) != set(inputs):
+        raise Refused("the folder pins other members than round 0 did: "
+                      f"{', '.join(sorted(set(folder) ^ set(inputs)))}")
+    events = [{"event": "input_repinned", "member": m, "from": inputs[m], "to": folder[m]}
+              for m in sorted(inputs) if folder[m] != inputs[m]]
+    if not events:
+        raise Refused("inputs.json names the inputs already in force: nothing was repinned")
+    g.inputs_in_force(*events)
+    g.save(*events)
+    return "\n".join(f"{e['member']} repinned {e['from'][:12]} -> {e['to'][:12]}"
+                     for e in events) + "\nrun round 0 again, then round0-rerun"
+
+
+def cmd_round0_rerun(g: Gate, a) -> str:
+    checkout = Path(a.checkout)
+    try:
+        results = json.loads(Path(a.results).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refused(f"cannot read the results {a.results}: {exc}") from None
+    want = {"started", "steps", "checks", "findings"}
+    if not isinstance(results, dict) or set(results) != want:
+        raise Refused(f"{a.results}: want exactly {', '.join(sorted(want))}")
+    if git(checkout, "status", "--porcelain"):
+        raise Refused(f"{checkout} has uncommitted changes: round 0 is run on a commit")
+    event = dict({"event": "round0_rerun", "head": git(checkout, "rev-parse", "HEAD"),
+                  "pinned_inputs": g.folder_inputs()}, **results)
+    event["verdict"] = r5_record.round0_verdict(event)
+    g.inputs_in_force(event)
+    g.save(event)
+    if event["verdict"] != "ok":
+        raise Refused("round 0 is red on the repinned inputs (logged): fix it and run it "
+                      "again, or stop the gate")
+    return f"round 0 green at {event['head'][:12]} on the repinned inputs"
+
+
 def cmd_pass_done(g: Gate, a) -> str:
     if g.state.get("current_pass") != a.pass_name:
         raise Refused(f"pass {a.pass_name!r} is not the current pass")
@@ -376,13 +450,8 @@ def cmd_verdict(g: Gate, a) -> str:
     head = git(checkout, "rev-parse", "HEAD")
     tree = git(checkout, "rev-parse", "HEAD^{tree}")
     event = {"event": "verdict_recorded", "state": "CLEAN", "tree_sha": tree, "head_sha": head}
-    folder = g.state.get("gate_folder")
-    if folder:
-        try:
-            event["pinned_inputs"] = json.loads(
-                (Path(folder) / "inputs.json").read_text(encoding="utf-8"))["inputs"]
-        except (OSError, ValueError, KeyError) as exc:
-            raise Refused(f"cannot read the gate folder's pinned inputs: {exc}") from None
+    if g.state.get("gate_folder"):
+        event["pinned_inputs"] = g.folder_inputs()
     trial = dict(g.state, audit_trail=g.trail + [dict({"ts": now()}, **event)])
     try:
         record = r5_record.build(trial)
@@ -418,7 +487,8 @@ def cmd_close(g: Gate, a) -> str:
 COMMANDS = {
     "report-path": cmd_report_path, "pass-start": cmd_pass_start, "dispatched": cmd_dispatched,
     "findings": cmd_findings, "unavailable": cmd_unavailable, "fixes": cmd_fixes,
-    "tests": cmd_tests, "commit": cmd_commit, "pass-done": cmd_pass_done,
+    "tests": cmd_tests, "commit": cmd_commit, "repinned": cmd_repinned,
+    "round0-rerun": cmd_round0_rerun, "pass-done": cmd_pass_done,
     "advisory": cmd_advisory, "verdict": cmd_verdict, "close": cmd_close,
 }
 
@@ -435,7 +505,7 @@ def parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         s.add_argument("--target", required=True)
-        if name not in ("tests", "commit", "verdict", "close"):
+        if name not in ("tests", "commit", "repinned", "round0-rerun", "verdict", "close"):
             s.add_argument("--pass", dest="pass_name", required=True)
         if name in ("findings", "advisory"):
             s.add_argument("--tokens", type=int)
@@ -452,8 +522,10 @@ def parser() -> argparse.ArgumentParser:
         if name == "tests":
             s.add_argument("--suite")
             s.add_argument("--hits", type=int)
-        if name in ("commit", "verdict"):
+        if name in ("commit", "round0-rerun", "verdict"):
             s.add_argument("--checkout", required=True)
+        if name == "round0-rerun":
+            s.add_argument("--results", required=True)
         if name == "pass-done":
             s.add_argument("--provenance", nargs="+")
         if name == "advisory":

@@ -244,6 +244,10 @@ gate's archive that covers both (see "Grouped gates"; opensrm-thm6.4). Doc-only 
 (`.md`, `.rst`, `.txt`, and the static assets `.html`, `.svg`, `.png`, `.jpg`,
 `.gif`, `.webp`, `.woff2` under `docs-site/`, the MkDocs source GitHub Pages publishes;
 opensrm-73q8), which skip R5, and release-please and dependabot PRs are exempt.
+So is a consumer's weekly lock refresh (opensrm-hecqw): a PR whose one changed
+file is the root `uv.lock`, modified. It is judged by its files, not its branch,
+because a fix pushed to that branch needs a gate, and its merge must be bound to
+the head like a gated one. It can carry major versions: read its text first.
 Exempt from the gate is not exempt from the cadence: a release-please PR merges
 on green CI, bound to its head, when `docs/release-runbook.md` "When to merge a
 release PR" says (nthlayer-common's on demand or at most daily; opensrm-nzs2).
@@ -397,7 +401,8 @@ module that collects nothing and a new test that is skipped or deselected.
 A red tool, a check hit, or a check that could not run ends the gate
 `PREFLIGHT_FAILED` before any model is dispatched: the author fixes and
 re-runs it, and a hit is never waived in flight. Round 0 is the record's
-first round. The checks run again after every fix commit, beside the suite;
+first round; a second one after a mid-gate repin is an audit event, not a
+round. The checks run again after every fix commit, beside the suite;
 a hit there fails that step as a red suite does. They catch the silent skip
 that hid `test_manifest_v2_archetypes.py` (opensrm-ih0v). They do not catch
 oh27's kind, a predicate that never fires on fixtures as unreal as it is:
@@ -480,14 +485,17 @@ that is the provenance pass's kill check.
 - **Transitions.** `scripts/r5_gate.py` (shim `.claude/bin/r5-gate.sh`)
   owns each step of a gate's bookkeeping, one subcommand per transition:
   `pass-start`, `dispatched`, `report-path`, `findings`, `unavailable`,
-  `fixes`, `tests`, `commit`, `pass-done`, `advisory`, `verdict` and `close`
-  (opensrm-d7ky.5). Each reads the state, appends its event and writes it
+  `fixes`, `tests`, `commit`, `repinned`, `round0-rerun`, `pass-done`,
+  `advisory`, `verdict` and `close` (opensrm-d7ky.5, -d7ky.12). Each reads the state, appends its event and writes it
   through `r5_state.write`, so the lock and append-only checks hold. Counts
   come from the finding parser and the trail, never from the caller: the
   reviewer writes its own report to the path `report-path` prints (the brief
   names it), and `findings` parses it against the open set the trail last
   recorded for that pass. `pass-done` refuses while the open set holds a
-  CRITICAL or IMPORTANT. `verdict` refuses a dirty checkout, and writes
+  CRITICAL or IMPORTANT. After `eco-gate.sh repin` moves an input,
+  `repinned` logs the move and `round0-rerun` logs round 0 on it; until that is
+  green, `dispatched` and `verdict` refuse (`gate-folders.md`, "Recording a
+  repin"). `verdict` refuses a dirty checkout, and writes
   `verdict_recorded` only after the record it would complete builds,
   validates and checks against that tree. After it only `close` runs (it
   trial-builds the record too): any other transition is refused, because the

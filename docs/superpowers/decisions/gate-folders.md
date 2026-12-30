@@ -73,7 +73,8 @@ to be handed over (git refuses a second worktree on the same branch). If
 nthlayer-common releases mid-gate and the floor is bumped in the branch, the
 folder's common worktree is moved to the released commit, `inputs.json` is
 rewritten, and round 0 runs again; the verdict names the inputs in force when
-it is recorded, and the audit trail keeps the earlier ones.
+it is recorded, and the audit trail keeps the earlier ones ("Recording a
+repin", below).
 
 Every relative path in the table above then resolves inside the gate's own
 folder, so the sibling layout that CLAUDE.md protects still holds:
@@ -329,6 +330,43 @@ dropped by opensrm-d7ky.6, not left as dead text.
   opensrm-boar (the detached HEAD), opensrm-ku6i (the gate the pull ran
   under), opensrm-z1ru (merge collision).
 
+## Recording a repin (opensrm-d7ky.12, 2026-12-30)
+
+`eco-gate.sh repin` moves an input. The gate then logs two events in its audit
+trail, through `r5-gate.sh`:
+
+- `repinned` compares `inputs.json` with the inputs in force and logs one
+  `input_repinned` (`member`, `from`, `to`) for each member that moved.
+- `round0-rerun` logs round 0's results on the moved inputs: the same fields
+  as `round0_completed`, with `pinned_inputs` naming every input in force.
+
+**Neither is a round.** Spec section 6 gives a record one preflight round,
+round 1, and cúramóir's validator holds it to that. The re-run stays in the
+audit trail, as the merge queue's round 0 stays in `merge_verified`. The
+record's `build` and `validate` hold the trail to these rules:
+
+- `from` is the commit in force, and a re-run names exactly the inputs in force.
+- No input moves, and round 0 does not re-run, while a reviewer is in flight:
+  the reviewer reads the folder.
+- After a repin, no reviewer is dispatched and no CLEAN verdict is recorded
+  until a re-run is green. A red one is fixed and run again, or the gate stops
+  with another verdict, such as `ESCALATED`.
+- The verdict's `pinned_inputs` are the inputs in force. A verdict that names
+  others refuses, so a repin nobody logged cannot pass.
+
+The passes already complete stay complete: they judged the change, and the
+change is the same. Round 0 is what tests it against the new input.
+
+Rejected:
+
+- **A second preflight round in the record.** It needs a section 6 version and
+  a change in cúramóir first. No reader of the rounds would use it.
+- **Abort and gate again**, as the skill said until now. It repeats every
+  finished pass because an input moved.
+
+None of the 70 folder gates archived by 2026-12-30 has a verdict that names
+other inputs than its round 0, so the stricter check refuses no old record.
+
 ## Child beads
 
 | Bead | Change |
@@ -342,3 +380,4 @@ dropped by opensrm-d7ky.6, not left as dead text.
 | opensrm-d7ky.7 | This decision record |
 | opensrm-d7ky.8 | Merge queue: ancestor check, normalized diff comparison, round 0 on the merged tree |
 | opensrm-d7ky.9 | Kickoff overlap check against in-flight branches |
+| opensrm-d7ky.12 | A mid-gate repin and its second round 0 in the audit trail |

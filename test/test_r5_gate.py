@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import eco_gate  # noqa: E402
 import r5_findings  # noqa: E402
 import r5_gate  # noqa: E402
 import r5_record  # noqa: E402
@@ -686,3 +687,165 @@ def test_findings_judge_proof_against_the_states_floor(gate, capsys, floor, unpr
     write_report(root, capsys, "correctness", [finding(level="cited")])
     assert run(root, "findings", "--pass", "correctness") == 0
     assert bool(state_of(root)["audit_trail"][-1]["unproven"]) is unproven
+
+
+# ------------------------------------------------- repins (opensrm-d7ky.12)
+# gate-folders.md "Recording a repin". inputs.json is written by eco_gate's own
+# writer, as `eco-gate.sh repin` does after it moves the worktree.
+PINS = {"nthlayer-common": "c" * 40, "opensrm": "d" * 40}
+MOVED = dict(PINS, **{"nthlayer-common": "f" * 40})
+
+
+def results(tmp_path: Path, exit_: int = 0, **changed) -> str:
+    """The measured results round0-rerun takes: round 0's fields but the ones
+    the tool fills in itself."""
+    event = round0("0" * 40)
+    out = {k: event[k] for k in ("started", "steps", "checks", "findings")}
+    out["steps"] = [dict(out["steps"][0], exit=exit_)]
+    out.update(changed)
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(out))
+    return str(path)
+
+
+def pin(folder: Path, inputs) -> None:
+    eco_gate.write_inputs(folder, {"inputs": inputs})
+
+
+@pytest.fixture
+def folder_gate(gate, tmp_path):
+    """The started gate, run in a folder whose inputs round 0 named."""
+    root, repo = gate
+    folder = tmp_path / "gates"
+    folder.mkdir()
+    pin(folder, PINS)
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
+    st = json.loads(path.read_text())
+    st["gate_folder"] = str(folder)
+    st["audit_trail"][0]["pinned_inputs"] = PINS
+    path.write_text(json.dumps(st))
+    return root, repo, folder
+
+
+def rerun(root: Path, repo: Path, file: str) -> int:
+    return run(root, "round0-rerun", "--checkout", str(repo), "--results", file)
+
+
+def test_a_gate_with_a_repin_ends_clean_on_the_moved_inputs(folder_gate, tmp_path, capsys):
+    """The whole flow: a pass, a repin, round 0 again, the other passes, and
+    a verdict that names the moved inputs."""
+    root, repo, folder = folder_gate
+    clean_pass(root, tmp_path, capsys, "correctness")
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    moved, again = state_of(root)["audit_trail"][-2:]
+    assert {k: v for k, v in moved.items() if k != "ts"} == {
+        "event": "input_repinned", "member": "nthlayer-common", "from": "c" * 40, "to": "f" * 40}
+    assert (again["event"], again["head"], again["pinned_inputs"], again["verdict"]) == (
+        "round0_rerun", git(repo, "rev-parse", "HEAD"), MOVED, "ok")
+    clean_pass(root, tmp_path, capsys, "edge-cases")
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert run(root, "close", "--reason", "clean") == 0
+    record = r5_record.build(state_of(root))
+    assert record["verdict"]["pinned_inputs"] == MOVED
+    assert r5_record.validate(record)["valid"], r5_record.validate(record)
+
+
+def test_two_moved_inputs_are_one_event_each(folder_gate):
+    root, _, folder = folder_gate
+    pin(folder, {"nthlayer-common": "1" * 40, "opensrm": "2" * 40})
+    assert run(root, "repinned") == 0
+    assert [(e["member"], e["to"]) for e in state_of(root)["audit_trail"][-2:]] == [
+        ("nthlayer-common", "1" * 40), ("opensrm", "2" * 40)]
+
+
+def refused(root: Path, *args: str) -> None:
+    """The command exits 2 and leaves the state as it was."""
+    before = state_of(root)
+    assert run(root, *args) == 2
+    assert state_of(root) == before
+
+
+@pytest.mark.parametrize("inputs", [
+    PINS, dict(MOVED, nthlayer="a" * 40), {"nthlayer-common": "f" * 40},
+    dict(PINS, opensrm="d" * 39), {}, None, ["opensrm"],
+])
+def test_repinned_logs_only_a_moved_member(folder_gate, inputs):
+    root, _, folder = folder_gate
+    pin(folder, inputs)
+    refused(root, "repinned")
+
+
+def test_repinned_needs_a_gate_folder_and_a_round_0_that_named_its_inputs(gate, tmp_path):
+    root, _ = gate
+    refused(root, "repinned")
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
+    pin(tmp_path, MOVED)
+    path.write_text(json.dumps(dict(state_of(root), gate_folder=str(tmp_path))))
+    refused(root, "repinned")
+
+
+def test_no_reviewer_is_dispatched_until_the_moved_inputs_pass_round_0(folder_gate, tmp_path):
+    root, repo, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    pin(folder, MOVED)
+    refused(root, *dispatch)  # moved, not logged
+    assert run(root, "repinned") == 0
+    refused(root, *dispatch)  # logged, round 0 not run
+    assert rerun(root, repo, results(tmp_path, exit_=1)) == 2
+    red = state_of(root)["audit_trail"][-1]
+    assert (red["event"], red["verdict"]) == ("round0_rerun", "PREFLIGHT_FAILED")
+    refused(root, *dispatch)  # round 0 red
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, *dispatch) == 0
+
+
+def test_an_input_does_not_move_while_a_reviewer_runs(folder_gate, tmp_path):
+    root, _, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    pin(folder, MOVED)
+    refused(root, "repinned")
+
+
+def test_round0_rerun_refuses_with_no_repin_logged(folder_gate, tmp_path):
+    root, repo, folder = folder_gate
+    args = ("round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))
+    refused(root, *args)
+    pin(folder, MOVED)
+    refused(root, *args)
+
+
+@pytest.mark.parametrize("changed", [
+    {"steps": []}, {"checks": None}, {"findings": None}, {"extra": 1}, {"verdict": "ok"},
+    {"head": "a" * 40},
+])
+def test_round0_rerun_refuses_results_it_cannot_read(folder_gate, tmp_path, changed):
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results",
+            results(tmp_path, **changed))
+
+
+@pytest.mark.parametrize("text", [None, "{", "[]", "{}"])
+def test_round0_rerun_refuses_a_file_that_holds_no_results(folder_gate, tmp_path, text):
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    file = tmp_path / "other.json"
+    if text is not None:
+        file.write_text(text)
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", str(file))
+
+
+def test_round0_rerun_refuses_a_dirty_checkout(folder_gate, tmp_path):
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    (repo / "a.py").write_text("dirty\n")
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", results(tmp_path))

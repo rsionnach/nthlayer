@@ -544,6 +544,9 @@ REFUSAL_CASES = {
                                                                 verdict_ev()),
     "round0_without_pinned_inputs": lambda: _in_folder(_gate_after_pinned(
         round0(), verdict_ev(pinned=PINS))),
+    "bad_repin": lambda: _repinned(REPIN | {"member": "nthlayer-core"}, RERUN),
+    "repin_unverified": lambda: _repinned(REPIN),
+    "verdict_inputs_mismatch": lambda: _repinned(REPIN, RERUN, verdict=_pinned_verdict(PINS)),
     "bad_gate_folder": lambda: dict(_gate_after_pinned(round0(), verdict_ev()), gate_folder=None),
 }
 # The KNOWN_REFUSED a case is built against, where it needs one.
@@ -2798,11 +2801,10 @@ def test_the_verdict_names_the_pinned_inputs_in_force():
     assert built["audit_trail"][0]["pinned_inputs"] == PINS
 
 
-def test_a_repin_after_round_0_is_the_verdict_s_inputs():
+def test_a_verdict_on_inputs_no_event_moved_refuses():
     repinned = dict(PINS, **{"nthlayer-common": "f" * 40})
-    built = r5_record.build(_gate_after_pinned(round0(pinned_inputs=PINS),
-                                               _pinned_verdict(repinned)))
-    assert built["verdict"]["pinned_inputs"] == repinned
+    record = _gate_after_pinned(round0(pinned_inputs=PINS), _pinned_verdict(repinned))
+    assert _refusal(record) == "verdict_inputs_mismatch"
 
 
 def test_a_gate_outside_a_folder_needs_no_pinned_inputs():
@@ -2865,3 +2867,191 @@ def test_a_gate_folder_that_is_not_a_path_refuses(folder):
     assert r5_record.validate(built)["errors"] == [
         "verdict: no pinned_inputs in a gate-folder gate (opensrm-d7ky.2)",
         f"gate_folder must be a non-empty string, got {folder!r}"]
+
+
+# --- repins (opensrm-d7ky.12) ------------------------------------------------
+# docs/superpowers/decisions/gate-folders.md "Recording a repin": the two events
+# and the rules the trail is held to. ``from`` and ``to`` are what
+# ``eco_gate.py repin`` writes in inputs.json's history; a re-run carries
+# round 0's own fields.
+MOVED = "f" * 40
+REPINNED = dict(PINS, **{"nthlayer-common": MOVED})
+REPIN = ev("08:30", "input_repinned",
+           **{"member": "nthlayer-common", "from": PINS["nthlayer-common"], "to": MOVED})
+
+
+def _rerun(ts: str = "08:40", pins=None, **changed) -> dict:
+    fields = dict(round0(pinned_inputs=REPINNED if pins is None else pins),
+                  head=FIX1_FULL, event="round0_rerun")
+    return {**fields, "ts": ev(ts, "x")["ts"], **changed}
+
+
+RERUN = _rerun()
+RED_STEP = {"name": "suite", "argv": ["pytest", "-q"], "exit": 1, "duration_s": 1.0,
+            "output_tail": "1 failed\n", "output_bytes": 9}
+RED_RERUN = _rerun("08:35", steps=[RED_STEP], verdict="PREFLIGHT_FAILED")
+
+
+def _repinned(*events, verdict=None, at: str = "advisory") -> dict:
+    """The full folder gate with ``events`` after the blocking passes, before
+    the first advisory dispatch (or, ``at`` "end", after the last review)."""
+    record = _in_folder(_gate_after_pinned(round0(pinned_inputs=PINS),
+                                           verdict or _pinned_verdict(REPINNED)))
+    trail = record["audit_trail"]
+    if at == "advisory":
+        i = next(i for i, e in enumerate(trail)
+                 if e["event"] == "reviewer_dispatched" and e["pass"] == "clarity")
+    else:
+        i = len(trail) - 1
+    trail[i:i] = [copy.deepcopy(e) for e in events]
+    return record
+
+
+def _invalid(record: dict) -> list:
+    return r5_record.validate(record)["errors"]
+
+
+@pytest.mark.parametrize("at", ["advisory", "end"])
+def test_a_repin_with_a_green_rerun_gives_the_verdict_its_inputs(at):
+    record = _repinned(REPIN, RERUN, at=at)
+    built = r5_record.build(record)
+    assert built["verdict"]["pinned_inputs"] == REPINNED
+    assert _invalid(built) == []
+    # Neither event is a round: the rounds are those of the gate without them
+    # (section 6 v1.19: one preflight round, round 1).
+    plain = r5_record.build(_in_folder(_gate_after_pinned(round0(pinned_inputs=PINS),
+                                                          _pinned_verdict())))
+    assert built["rounds"] == plain["rounds"]
+    assert [e["event"] for e in built["audit_trail"]].count("round0_rerun") == 1
+
+
+def test_two_repins_share_a_rerun_and_the_second_moves_from_the_first():
+    again = ev("08:32", "input_repinned",
+               **{"member": "nthlayer-common", "from": MOVED, "to": "a" * 40})
+    other = ev("08:33", "input_repinned",
+               **{"member": "opensrm", "from": PINS["opensrm"], "to": "b" * 40})
+    pins = dict(PINS, **{"nthlayer-common": "a" * 40, "opensrm": "b" * 40})
+    built = r5_record.build(_repinned(REPIN, again, other, _rerun(pins=pins),
+                                      verdict=_pinned_verdict(pins)))
+    assert built["verdict"]["pinned_inputs"] == pins and _invalid(built) == []
+
+
+def test_a_red_rerun_is_fixed_and_run_again():
+    built = r5_record.build(_repinned(REPIN, RED_RERUN, RERUN))
+    assert built["verdict"]["state"] == "CLEAN" and _invalid(built) == []
+
+
+def test_a_gate_may_stop_on_a_red_rerun():
+    built = r5_record.build(_repinned(
+        REPIN, RED_RERUN, at="end",
+        verdict=verdict_ev(state_="ESCALATED", pinned=REPINNED)))
+    assert built["verdict"]["state"] == "ESCALATED" and _invalid(built) == []
+
+
+@pytest.mark.parametrize("events,at", [
+    ((REPIN,), "advisory"), ((REPIN, RED_RERUN), "advisory"),  # a reviewer is dispatched
+    ((REPIN,), "end"), ((REPIN, RED_RERUN), "end"),            # a CLEAN verdict
+    ((REPIN, RERUN, ev("08:45", "input_repinned", **{
+        "member": "nthlayer-common", "from": MOVED, "to": PINS["nthlayer-common"]})), "advisory"),
+])
+def test_nothing_goes_on_until_a_rerun_is_green(events, at):
+    assert _refusal(_repinned(*events, at=at)) == "repin_unverified"
+
+
+@pytest.mark.parametrize("changed", [
+    {"member": "nthlayer-core"}, {"member": None}, {"member": ["opensrm"]},
+    {"from": "9" * 40}, {"from": None},
+    {"to": PINS["nthlayer-common"]}, {"to": "f" * 39}, {"to": "F" * 40}, {"to": None},
+])
+def test_a_repin_that_contradicts_the_inputs_refuses(changed):
+    assert _refusal(_repinned({**REPIN, **changed}, RERUN)) == "bad_repin"
+
+
+@pytest.mark.parametrize("rerun", [
+    _rerun(pins=PINS), _rerun(pinned_inputs=None), _rerun(head="3333333"), _rerun(head=None),
+    _rerun(steps=[]), _rerun(steps=None), _rerun(steps=[RED_STEP]),  # red, called ok
+    _rerun(verdict="PREFLIGHT_FAILED"), _rerun(checks={"available": False}),
+    _rerun(findings=None),
+])
+def test_a_malformed_rerun_refuses(rerun):
+    assert _refusal(_repinned(REPIN, rerun)) == "bad_repin"
+
+
+def test_a_rerun_with_no_repin_to_answer_refuses():
+    assert _refusal(_repinned(_rerun(pins=PINS), verdict=_pinned_verdict())) == "bad_repin"
+    assert _refusal(_repinned(REPIN, RERUN, RERUN)) == "bad_repin"
+
+
+def test_an_input_does_not_move_under_a_reviewer():
+    for events in ((REPIN,), (REPIN, RERUN)):
+        record = _repinned(*events)
+        trail = record["audit_trail"]
+        i = next(i for i, e in enumerate(trail)
+                 if e["event"] == "reviewer_dispatched" and e["pass"] == "clarity")
+        dispatch = trail.pop(i)
+        trail.insert(i - len(events), dispatch)
+        assert _refusal(record) == "bad_repin"
+
+
+def test_a_rerun_does_not_happen_under_a_reviewer():
+    # The re-run of an earlier repin, logged with a review in flight: the
+    # dispatch itself is refused first, whichever pass it is.
+    record = _repinned(REPIN, RERUN)
+    trail = record["audit_trail"]
+    i = trail.index(RERUN)
+    trail[i], trail[i + 1] = trail[i + 1], trail[i]
+    assert _refusal(record) == "repin_unverified"
+
+
+@pytest.mark.parametrize("first", [round0(), None])
+def test_a_repin_needs_a_round_0_that_pinned_something(first):
+    record = _gate_with(REPIN, RERUN, verdict_ev(pinned=REPINNED))
+    if first is not None:
+        record["audit_trail"].insert(0, first)
+    assert _refusal(record) == "bad_repin"
+
+
+def test_a_repin_after_a_failed_round_0_refuses():
+    failed = round0(pinned_inputs=PINS, steps=[RED_STEP], verdict="PREFLIGHT_FAILED")
+    for events in ([REPIN], [RERUN]):
+        assert _refusal(state([failed, *events], [])) == "round_after_preflight_failed"
+
+
+@pytest.mark.parametrize("event", [REPIN, RERUN])
+def test_a_repin_after_the_verdict_refuses(event):
+    record = _repinned(REPIN, RERUN)
+    record["audit_trail"].append(event)
+    assert _refusal(record) == "round_after_verdict"
+
+
+def test_a_repin_with_no_verdict_yet_is_still_checked():
+    record = _repinned(REPIN | {"from": "9" * 40})
+    record["audit_trail"].pop()
+    assert _refusal(record) == "bad_repin"
+
+
+def test_validate_holds_a_built_record_to_its_repins():
+    built = r5_record.build(_repinned(REPIN, RERUN))
+    named = copy.deepcopy(built)
+    named["verdict"]["pinned_inputs"] = PINS
+    assert _invalid(named) == [
+        f"verdict.pinned_inputs: nthlayer-common: {PINS['nthlayer-common']} vs {MOVED} in force"]
+    red = copy.deepcopy(built)
+    red["audit_trail"][red["audit_trail"].index(RERUN)] = RED_RERUN
+    assert any("repin_unverified" in e for e in _invalid(red)), _invalid(red)
+    end = r5_record.build(_repinned(REPIN, RERUN, at="end"))
+    end["audit_trail"].remove(RERUN)
+    assert _invalid(end) == [f"verdict.state: CLEAN after the repin at {REPIN['ts']}, with no "
+                            "green round0_rerun"]
+
+
+@pytest.mark.parametrize("change,want", [
+    ({}, "ok"), ({"steps": [RED_STEP]}, "PREFLIGHT_FAILED"),
+    ({"checks": {"available": False}}, "PREFLIGHT_FAILED"),
+    ({"findings": [finding("provenance")]}, "PREFLIGHT_FAILED"),
+    ({"steps": []}, "PREFLIGHT_FAILED"), ({"checks": None}, "PREFLIGHT_FAILED"),
+])
+def test_round0_verdict_is_what_the_event_check_accepts(change, want):
+    event = {**_rerun(), **change}
+    del event["verdict"]
+    assert r5_record.round0_verdict(event) == want
