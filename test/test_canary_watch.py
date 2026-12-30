@@ -153,6 +153,7 @@ def test_the_runs_query_asks_for_the_newest_completed_run_on_main(fake):
     assert sorted(asked) == sorted([(r, "common-main-canary.yml") for r in CONSUMERS]
                                    + [("nthlayer-bench", "lock-refresh.yml")])
     for q in queries:
+        assert q.startswith("repos/rsionnach/nthlayer-"), q
         assert {"branch=main", "status=completed", "per_page=1"} <= set(q.split("?")[1].split("&"))
 
 
@@ -325,6 +326,29 @@ def test_a_lock_refresh_goes_stale_after_8_days(fake, hours, green):
     fake(locks={"nthlayer-bench": _runs(_run(finished=NOW - timedelta(hours=hours)))})
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
     assert row.lock_ok is green and row.lock.startswith("stale") is (not green), row.lock
+
+
+def test_each_column_shows_its_own_verdict_and_detail(fake):
+    fake(trees=_trees(bench={CANARY: "c" * 40, FLOOR: "f" * 40, LOCK: "b" * 40}),
+         runs={**{r: _runs(_run()) for r in CONSUMERS}, "nthlayer-bench": _runs(_run("cancelled"))},
+         locks={"nthlayer-bench": _runs(_run("failure"))})
+    text = cw.report(cw.watch(NOW), NOW)
+    rows = [ln.strip("| ").split(" | ") for ln in text.splitlines() if ln.startswith("|")]
+    assert rows[0] == ["consumer", "canary", "floor script", "lock refresh"]
+    assert rows[1] == ["---|---|---|---"]
+    bench = next(r for r in rows if r[0] == "nthlayer-bench")
+    assert [c.split()[:2] for c in bench[1:]] == [
+        ["RED:", "cancelled"], ["RED:", "differs"], ["RED:", "failure"]], bench
+    core = next(r for r in rows if r[0] == "nthlayer-core")
+    assert [c.split()[:2] for c in core[1:]] == [
+        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], core
+
+
+def test_an_unreadable_reference_fails_every_floor_script_and_no_canary(fake):
+    fake(fail={"nthlayer-core/git/trees"})
+    rows = _rows(cw.watch(NOW))
+    assert not any(rows[r].floor_ok for r in CONSUMERS)
+    assert all(rows[r].canary_ok for r in CONSUMERS if r != "nthlayer-core")
 
 
 def test_a_failed_lock_refresh_read_is_red(fake):
