@@ -369,7 +369,7 @@ def cmd_fixes(g: Gate, a) -> str:
         if e.get("event") == "findings_received":
             break
         if e.get("event") == "fixes_applied":
-            answered.update(e["statuses"])
+            answered.update(e.get("statuses") or {})  # a hand-logged one may have none
     left = [f["fingerprint"] for f in g.prior_open(a.pass_name)
             if f["severity"] in r5_findings.BLOCKING and f["fingerprint"] not in answered]
     if left:

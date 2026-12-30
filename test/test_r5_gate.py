@@ -434,6 +434,22 @@ def test_a_later_ruling_in_a_round_names_its_finding_alone(gate, tmp_path, capsy
                *(f"{fp}=fixed" for fp in opened)) == 0
 
 
+@pytest.mark.parametrize("event", [{}, {"statuses": None}])
+def test_an_earlier_fixes_event_without_statuses_answers_nothing(gate, capsys, event):
+    """The shape hand-logged trails had before the CLI (archives to 2026-12-17)."""
+    root, _ = gate
+    a, b = _reviewed(root, capsys, "IMPORTANT", "IMPORTANT")
+    st = state_of(root)
+    st["audit_trail"].append({"ts": "2026-12-30T10:00:00Z", "event": "fixes_applied",
+                              "pass": "correctness", "files_changed": ["a.py"], **event})
+    (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").write_text(json.dumps(st))
+    capsys.readouterr()
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed") == 2
+    assert b in capsys.readouterr().err
+    assert run(root, "fixes", "--pass", "correctness", "--status", f"{a}=fixed",
+               f"{b}=fixed") == 0
+
+
 @pytest.mark.parametrize("second", ["fixed", "could_not_fix"])
 def test_a_finding_given_two_statuses_in_one_call_is_refused(gate, capsys, second):
     root, _ = gate
