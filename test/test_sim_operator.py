@@ -636,7 +636,7 @@ async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, a
 
 
 @pytest.mark.parametrize("name", ["right", "unsafe"])
-@pytest.mark.parametrize("person", ["approves", "rejects"])
+@pytest.mark.parametrize("person", ["approves", "approves unnamed", "rejects"])
 async def test_what_a_person_decided_first_stands(night, name, person):
     """With the Bench's own functions, as a person does. An approval leaves the
     case open while respond's approved actions are off."""
@@ -649,10 +649,12 @@ async def test_what_a_person_decided_first_stands(night, name, person):
             target, "", now=now, reviewer="person"))
     else:
         target = await load_approve_target(night.client, decision.case_id)
-        await approve(night.client, target, build_approval_verdict(
-            target, "", now=now, reviewer="person"))
+        approval = build_approval_verdict(target, "", now=now, reviewer="person")
+        if person == "approves unnamed":  # not the operator's, which always signs
+            del approval["metadata"]["custom"]["reviewer"]
+        await approve(night.client, target, approval)
     case, before = await night.case(decision), await night.verdicts()
-    assert case["state"] == {"rejects": "resolved", "approves": "pending"}[person]
+    assert case["state"] == {"rejects": "resolved"}.get(person, "pending")
     with pytest.raises(DecidedByAnother):
         await apply_decision(night.client, decision)
     assert (await night.case(decision), await night.verdicts()) == (case, before)

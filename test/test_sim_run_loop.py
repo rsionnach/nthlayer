@@ -424,6 +424,21 @@ async def test_an_earlier_incident_s_snapshot_never_stands_in_for_a_missing_one(
     assert not second["foreign_changes"]
 
 
+def test_a_new_run_can_be_resumed_only_once_it_is_whole(tmp_path, monkeypatch):
+    """Its state is what makes it a run, so that is written once, and last."""
+    def files(run_dir):
+        return {p.relative_to(run_dir): p.read_text() if p.is_file() else None
+                for p in run_dir.rglob("*") if p.name != "state.json"}
+
+    before_state = []
+    monkeypatch.setattr(run_loop, "write_state", lambda run_dir, state: before_state.append(files(run_dir)))
+    run_dir = make_run(tmp_path / "run")
+    assert before_state == [files(run_dir)]
+    assert {Path("manifests"), Path("incidents")} < set(before_state[0])
+    with pytest.raises(night_shift.Refused):
+        night_shift.find_run(tmp_path, "run")
+
+
 def test_a_write_cut_short_leaves_the_state_as_it_was(tmp_path, monkeypatch):
     run_dir = make_run(tmp_path / "run")
     before = run_loop.read_state(run_dir)
@@ -442,10 +457,12 @@ def test_a_write_cut_short_leaves_the_state_as_it_was(tmp_path, monkeypatch):
 async def test_an_incident_that_breaks_the_pipeline_costs_that_one(tmp_path, monkeypatch):
     """Core did all it was asked, so only the exception says it broke."""
     run_dir = make_run(tmp_path / "run")
-    real = run_loop.drive
+    real, took = run_loop.drive, []
 
     async def drive(case, *args, **kwargs):
+        began = time.monotonic()
         await real(case, *args, **kwargs)
+        took.append(time.monotonic() - began)
         if night.state["done"] == 1:
             raise RuntimeError("broken by the test")
 
@@ -455,7 +472,37 @@ async def test_an_incident_that_breaks_the_pipeline_costs_that_one(tmp_path, mon
         incidents = night.write_report("x")["incidents"]
     assert [bool(r["failure"]) for r in incidents] == [False, True, False]
     assert "RuntimeError" in incidents[1]["failure"]
-    assert all(r["wall_seconds"] > 0 for r in incidents)
+    assert all(r["wall_seconds"] >= t for r, t in zip(incidents, took, strict=True))
+
+
+async def test_a_resume_keeps_what_first_went_wrong(tmp_path, monkeypatch):
+    """And the time it took, of an incident that was run but not yet recorded."""
+    run_dir = make_run(tmp_path / "run", MIX[:1])
+    drives = []
+
+    async def post_signals(*args):
+        raise RuntimeError("first")
+
+    async def drive(*args, **kwargs):
+        drives.append(args)
+        await asyncio.sleep(0.05)
+        raise RuntimeError("second")
+
+    async def killed(incident, result):
+        raise Killed
+
+    monkeypatch.setattr(run_loop, "post_signals", post_signals)
+    monkeypatch.setattr(run_loop, "drive", drive)
+    async with session(run_dir, mix=MIX[:1]) as night:
+        monkeypatch.setattr(night, "_settle", killed)
+        with pytest.raises(Killed):
+            await night.run()
+    async with session(run_dir, mix=MIX[:1]) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        (incident,) = night.write_report("x")["incidents"]
+    assert len(drives) == 1
+    assert "first" in incident["failure"]
+    assert incident["wall_seconds"] >= 0.05
 
 
 @pytest.mark.parametrize("verbs", [("approve", "leave"), ("leave", "approve")], ids="-".join)
@@ -497,10 +544,12 @@ async def test_a_resume_refuses_an_incident_the_code_no_longer_generates(tmp_pat
         with pytest.raises(run_loop.RunChanged, match="incident 1 "):
             await night._decide(1)
         assert (await fetch_track_record(night.client)).proposals[1].decision is Recorded.WAITING
-        night.state["current"] = {"n": 1, "cluster": saved["cluster"], "phase": "driven",
-                                  "result": saved["result"]}
-        with pytest.raises(run_loop.RunChanged):
-            await night.run()
+        for phase in ("started", "posted", "driven"):
+            night.state["current"] = {"n": 1, "cluster": saved["cluster"], "phase": phase,
+                                      "known_snapshots": [], "change_ids": [], "failure": None,
+                                      "result": saved["result"]}
+            with pytest.raises(run_loop.RunChanged):
+                await night.run()
 
 
 async def test_bench_serves_a_run_whose_fleet_has_since_grown(tmp_path, monkeypatch):
@@ -555,7 +604,7 @@ def test_the_command_reports_a_run_whose_fleet_changed(tmp_path, monkeypatch):
 # Anthropic's documentation, read 2026-12-29. A forced tool call is answered 400
 # by these: https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
 NO_FORCED_TOOL = {"claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-6",
-                  "claude-sonnet-5-5", "claude-sonnet-5-6"}
+                  "claude-mythos-5-1", "claude-mythos-5-2", "claude-sonnet-5-5", "claude-sonnet-5-6"}
 # and any call 404: https://platform.claude.com/docs/en/about-claude/model-deprecations
 RETIRED = {"claude-sonnet-4-20250514"}
 
@@ -655,6 +704,7 @@ def test_the_command_counts_a_paid_night_s_calls(tmp_path, model):
     report = json.loads((run_dir / "report.json").read_text())
     assert (report["header"]["stopped_by"], report["done"]) == (run_loop.BY_USD, 1)
     assert report["cost"]["calls"] == model.requests > 0
+    assert report["header"]["llm_stub"] is False
 
 
 @pytest.mark.parametrize("refusing", ["claude-sonnet-5-5", "claude-sonnet-4-20250514"])
@@ -957,6 +1007,62 @@ def test_a_core_is_on_record_before_it_is_waited_for(tmp_path, monkeypatch):
     assert recorded == started
 
 
+def test_a_core_is_on_record_until_it_has_stopped(tmp_path, monkeypatch):
+    """So is one that a kill during the stop leaves."""
+    run_dir = make_run(tmp_path / "run")
+    real, seen = Core.stop, []
+
+    def stop(core):
+        real(core)
+        seen.append(run_loop.read_state(run_dir)["core"])
+
+    monkeypatch.setattr(Core, "stop", stop)
+    with night_shift.core_for(run_dir) as core:
+        started = {"pid": core.pid, "port": core.port}
+    assert seen == [started]
+    assert run_loop.read_state(run_dir)["core"] is None
+
+
+def test_a_core_that_cannot_be_put_on_record_is_stopped(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    real_launch, real_write, cores = core_process.launch, run_loop.write_state, []
+
+    def launch(run_dir):
+        cores.append(real_launch(run_dir))
+        return cores[0]
+
+    def write_state(run_dir, state):
+        if state["core"]:
+            raise OSError("no space left")
+        real_write(run_dir, state)
+
+    monkeypatch.setattr(core_process, "launch", launch)
+    monkeypatch.setattr(run_loop, "write_state", write_state)
+    try:
+        with pytest.raises(OSError, match="no space"), night_shift.core_for(run_dir):
+            pass
+        assert not cores[0].alive()
+    finally:
+        cores[0].stop()
+
+
+def test_no_core_is_started_beside_a_left_over_one(tmp_path, monkeypatch):
+    run_dir = make_run(tmp_path / "run")
+    left = {"pid": os.getpid(), "port": 9}
+    run_loop.write_state(run_dir, {**run_loop.read_state(run_dir), "core": left})
+
+    def stop_left_over(run_dir, pid, port):
+        raise CoreError("it did not stop")
+
+    started = []
+    monkeypatch.setattr(core_process, "stop_left_over", stop_left_over)
+    monkeypatch.setattr(core_process, "launch", started.append)
+    with pytest.raises(CoreError), night_shift.core_for(run_dir):
+        pass
+    assert started == []
+    assert run_loop.read_state(run_dir)["core"] == left
+
+
 def test_core_reads_nothing_and_logs_to_the_run(tmp_path, monkeypatch):
     """Not from or to the terminal, which shows a line per incident."""
     talker = tmp_path / "talker"
@@ -1191,6 +1297,7 @@ def test_an_incident_that_saw_another_s_changes_fails_the_run(tmp_path, monkeypa
             codes[clusters] = night_shift._drive_night(run_dir, core)
         said = capsys.readouterr()
         assert str(run_dir / "report.md") in said.out
+        assert run_loop.ALL_RAN in said.out
         assert ("isolation" in said.err) == (codes[clusters] == 1)
     assert codes == {1: 1, 6: 0}
 
@@ -1211,9 +1318,10 @@ def command(*argv) -> list[str]:
     return [sys.executable, str(REPO_ROOT / "sim" / "night_shift.py"), *map(str, argv)]
 
 
-# A night takes neither: its core is open, and this token could not be sent.
+# A night takes none of these: its core is open, and this token could not be
+# sent; that core is on loopback; and its model is the one its settings name.
 HOSTILE = {"NTHLAYER_CORE_TOKENS_FILE": "/nowhere", "NTHLAYER_CORE_TOKEN": "not a token",
-           "HTTP_PROXY": "http://127.0.0.1:9"}
+           "HTTP_PROXY": "http://127.0.0.1:9", "NTHLAYER_MODEL": "claude-other"}
 
 
 def _until(condition, seconds=60):
@@ -1262,11 +1370,14 @@ def test_a_killed_night_is_resumed_from_the_command_line(tmp_path):
         # Without the stub, a resume would go on with a paid model.
         paid = {k: v for k, v in env.items() if k != "NTHLAYER_LLM_STUB"} | PAID_ENV | {
             "ANTHROPIC_BASE_URL": "http://127.0.0.1:9"}  # were it to, not from a test
-        refused = subprocess.run(again, env=paid, capture_output=True)
-        assert refused.returncode == 2
-        assert b"NTHLAYER_LLM_STUB" in refused.stderr
-        state = run_loop.read_state(run_dir)
-        run_loop.write_state(run_dir, {**state, "versions": [VERSIONS]})
+        left = run_loop.read_state(run_dir)
+        for versions in (left["versions"], [VERSIONS]):  # as they are now, and since changed
+            left["versions"] = versions
+            run_loop.write_state(run_dir, left)
+            refused = subprocess.run(again, env=paid, capture_output=True)
+            assert refused.returncode == 2
+            assert b"NTHLAYER_LLM_STUB" in refused.stderr
+            assert run_loop.read_state(run_dir) == left  # nor the versions it would have run on
         assert subprocess.run(again, env=env, timeout=120).returncode == 0
         assert not _answers(core["port"])
         # Resumed on the same versions, with nothing left to run.
@@ -1322,6 +1433,22 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told, after, 
     assert not _answers(port)
     (run_dir,) = out.iterdir()
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
+
+
+def test_a_night_stopped_while_its_core_starts_stops_that_too(tmp_path):
+    night = subprocess.Popen(command("run", "--incidents", 9, "--out", tmp_path), stdout=subprocess.DEVNULL)
+    core = None
+    try:
+        core = _until(lambda: _state(tmp_path).get("core"))
+        night.send_signal(signal.SIGTERM)
+        assert night.wait(60) == 130
+        assert _state(tmp_path)["core"] is None
+        with pytest.raises(ProcessLookupError):
+            os.kill(core["pid"], 0)
+    finally:
+        night.kill()
+        if core and _state(tmp_path)["core"]:
+            os.kill(core["pid"], signal.SIGKILL)
 
 
 @pytest.fixture
