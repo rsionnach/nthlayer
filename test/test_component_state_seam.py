@@ -21,10 +21,10 @@ own keys. This file runs the seam itself, core and workers in one process:
 
 Each seed is shaped from its module's ``get_state()`` in nthlayer-workers
 (named per entry), not from what ``restore_state`` happens to accept; respond's
-incident and measure's threshold entry are built with the workers' own types
-and converters. Each seeded module must save exactly its seed before the
-restart, so a ``restore_state`` that drops part of a seed fails here rather
-than passing a round trip of what was left.
+incident and waiting breach and measure's threshold entry are built with the
+workers' own types and builders. Each seeded module must save exactly its seed
+before the restart, so a ``restore_state`` that drops part of a seed fails here
+rather than passing a round trip of what was left.
 
 CI: ``.github/workflows/component-state-seam.yml``, siblings at ``main``. By
 hand, from the ecosystem root:
@@ -46,6 +46,7 @@ from nthlayer_core import server
 from nthlayer_core.store import Store
 from nthlayer_workers import cli
 from nthlayer_workers.measure.thresholds.state import KeyState
+from nthlayer_workers.measure.verdict_shape import slo_breach_verdict
 from nthlayer_workers.measure.worker import THRESHOLD_STATE_VERSION
 from nthlayer_workers.respond.context_store import incident_context_to_dict
 from nthlayer_workers.respond.types import IncidentContext, IncidentState
@@ -71,11 +72,55 @@ _SLO = "fraud-detect:reversal_rate"
 _THRESHOLD_BASE = "fraud-detect:segments:0a1b2c3d4e5f"
 _THRESHOLD_DIGEST = "1a2b3c4d"
 _THRESHOLD = f"{_THRESHOLD_BASE}~{_THRESHOLD_DIGEST}"
+# What core adds to every record it returns: who sent it, here with no token. A
+# verdict also gets ``derived``.
+_FROM_CORE = {"recorded_by": "anonymous"}
+
+
+def _feed(after: int, *record_types: str) -> dict:
+    """ChangeFeed.state (change_feed.py): the last feed row read and, for each
+    type a module reads, where its next list starts and the records read since,
+    each as its created_at and feed row. One that only a list has returned has
+    no row yet. ``n`` counts the types from 10, as a minute and as a row's
+    distance from ``after``, so no two share a time or a row."""
+    return {"after": after, "types": {
+        record_type: {
+            "list_from": f"2026-12-19T09:{n}:00+00:00",
+            "read": {
+                f"{record_type}-followed": [f"2026-12-19T09:{n}:20+00:00", after - n],
+                f"{record_type}-listed": [f"2026-12-19T09:{n}:40.000001+00:00", None],
+            },
+        } for n, record_type in enumerate(record_types, start=10)
+    }}
+
+
+def _snapshot(minute: int = 0) -> dict:
+    """The correlation_snapshot assessment correlate posts (_build_snapshot in
+    correlate/worker.py), with a few of its data's keys."""
+    return {
+        "id": f"csn-fraud-detect-production-0a1b2c3d4e5f60{minute:02}",
+        "created_at": f"2026-12-19T10:{minute:02}:00+00:00",
+        "kind": "correlation_snapshot",
+        "service": "fraud-detect",
+        "data": {"event_count": 1, "parent_ids": ["vrd-breach-1"],
+                 "nl_summary": {"summary": "Reversal rate breach on fraud-detect.",
+                                "notable_omissions": [], "confidence": 0.8}},
+    }
 
 
 def _respond_seed() -> dict:
-    """RespondModule.get_state (respond/worker.py): cursors, cooldowns and
-    active incidents, each incident through incident_context_to_dict."""
+    """RespondModule.get_state (respond/worker.py): the feed's position, the
+    breaches waiting for a snapshot (each the verdict measure sends, as core
+    returns it), cooldowns and active incidents, each incident through
+    incident_context_to_dict."""
+    breach = {
+        **slo_breach_verdict(
+            verdict_id="vrd-breach-2", service="fraud-detect", slo_name="reversal_rate",
+            slo_key=_SLO, severity="critical", judgment_type="reversal_rate", target=5.0,
+            current_value=7.5, evaluation_id="asm-slo-status-1"),
+        **_FROM_CORE,
+        "derived": {"reversed": False, "outcome_in_effect_id": None},  # Store._with_derived
+    }
     incident = IncidentContext(
         id="INC-2026-0001",
         state=IncidentState.INVESTIGATING,
@@ -90,8 +135,8 @@ def _respond_seed() -> dict:
         service="fraud-detect",
     )
     return {
-        "cursors": {"snapshot_after": "csn-fraud-detect-production-1a2b3c4d",
-                    "breach_after": "vrd-breach-1"},
+        "feed": _feed(400, "verdict:quality_breach", "assessment:correlation_snapshot"),
+        "breaches_waiting": {breach["id"]: breach},
         "cooldowns": {"restart_service": {"fraud-detect": 1766138400.0}},
         "incidents": {incident.id: incident_context_to_dict(incident)},
     }
@@ -125,11 +170,14 @@ def _measure_seed() -> dict:
 
 
 SEEDS = {
-    # CorrelateSessionModule.get_state (correlate/worker.py): the cursor and
-    # SessionManager.to_state's open windows (correlate/session.py). A
-    # restored window holds no events, so event_count is 0 on both sides.
+    # CorrelateSessionModule.get_state (correlate/worker.py): the feed's
+    # position, the snapshots core has not taken, oldest first, and
+    # SessionManager.to_state's open windows (correlate/session.py). A restored
+    # window holds no events, so event_count is 0 on both sides.
     "correlate": {
-        "cursor": "2026-12-19T10:00:00+00:00",
+        "feed": _feed(300, "verdict:quality_breach", "verdict:autonomy_change",
+                      "assessment:slo_status", "assessment:drift_signal"),
+        "unsent": [_snapshot(0), _snapshot(1)],
         "windows": {"fraud-detect:production": {
             "opened_at": "2026-12-19T09:58:00+00:00",
             "last_event_at": "2026-12-19T10:00:00+00:00",
@@ -142,19 +190,12 @@ SEEDS = {
         "cursor": "2026-12-19T10:00:00+00:00",
         "expiry_cursor": "2026-12-18T10:00:00+00:00",
     },
-    # LearnRetrospectiveModule.get_state (learn/worker.py): the cursor and the
-    # snapshots still waiting out their quiet period, by snapshot id. Each is
-    # the correlation_snapshot assessment as core returns it, which is what
-    # correlate posts (correlate/worker.py's `assessment`).
+    # LearnRetrospectiveModule.get_state (learn/worker.py): the feed's position
+    # and the snapshots still waiting out their quiet period, by snapshot id,
+    # each as core returns it.
     "learn.retrospective": {
-        "cursor": "2026-12-19T10:00:00+00:00",
-        "pending": {"csn-fraud-detect-production-1a2b3c4d": {
-            "id": "csn-fraud-detect-production-1a2b3c4d",
-            "created_at": "2026-12-19T10:00:00+00:00",
-            "kind": "correlation_snapshot",
-            "service": "fraud-detect",
-            "data": {"nl_summary": "Reversal rate breach on fraud-detect."},
-        }},
+        "feed": _feed(200, "assessment:correlation_snapshot"),
+        "pending": {_snapshot()["id"]: {**_snapshot(), **_FROM_CORE}},
     },
     "measure": _measure_seed(),
     "respond": _respond_seed(),
