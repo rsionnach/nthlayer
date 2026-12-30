@@ -72,7 +72,8 @@ _SLO = "fraud-detect:reversal_rate"
 _THRESHOLD_BASE = "fraud-detect:segments:0a1b2c3d4e5f"
 _THRESHOLD_DIGEST = "1a2b3c4d"
 _THRESHOLD = f"{_THRESHOLD_BASE}~{_THRESHOLD_DIGEST}"
-# What core adds to a record it returns: who sent it, here with no token.
+# What core adds to every record it returns: who sent it, here with no token. A
+# verdict also gets ``derived``.
 _FROM_CORE = {"recorded_by": "anonymous"}
 
 
@@ -80,15 +81,16 @@ def _feed(after: int, *record_types: str) -> dict:
     """ChangeFeed.state (change_feed.py): the last feed row read and, for each
     type a module reads, where its next list starts and the records read since,
     each as its created_at and feed row. One that only a list has returned has
-    no row yet. No two types share a time or a row."""
+    no row yet. ``n`` counts the types from 10, as a minute and as a row's
+    distance from ``after``, so no two share a time or a row."""
     return {"after": after, "types": {
         record_type: {
-            "list_from": f"2026-12-19T09:{minute}:00+00:00",
+            "list_from": f"2026-12-19T09:{n}:00+00:00",
             "read": {
-                f"{record_type}-followed": [f"2026-12-19T09:{minute}:20+00:00", after - minute],
-                f"{record_type}-listed": [f"2026-12-19T09:{minute}:40.000001+00:00", None],
+                f"{record_type}-followed": [f"2026-12-19T09:{n}:20+00:00", after - n],
+                f"{record_type}-listed": [f"2026-12-19T09:{n}:40.000001+00:00", None],
             },
-        } for minute, record_type in enumerate(record_types, start=10)
+        } for n, record_type in enumerate(record_types, start=10)
     }}
 
 
@@ -101,7 +103,8 @@ def _snapshot(minute: int = 0) -> dict:
         "kind": "correlation_snapshot",
         "service": "fraud-detect",
         "data": {"event_count": 1, "parent_ids": ["vrd-breach-1"],
-                 "nl_summary": "Reversal rate breach on fraud-detect."},
+                 "nl_summary": {"summary": "Reversal rate breach on fraud-detect.",
+                                "notable_omissions": [], "confidence": 0.8}},
     }
 
 
