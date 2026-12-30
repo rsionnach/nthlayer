@@ -64,7 +64,9 @@ rules by default than 0.15, so an upgrade alone would turn CI red.
 - Canary-watch reads this workflow too: a failed run, or none for over 8 days,
   turns it red (opensrm-hecqw). A consumer without the workflow shows "not set
   up yet" and is not red. When one gets it, add the repo to `LOCK_REFRESHERS` in
-  `scripts/canary_watch.py`, so that removing it later is red.
+  `scripts/canary_watch.py`, so that removing it later is red. Then run
+  the workflow once by hand (`gh workflow run`): it is red until its first
+  completed run, which the schedule alone can leave for a week.
 - The other consumers need the same workflow and script.
 
 ## Reversing it

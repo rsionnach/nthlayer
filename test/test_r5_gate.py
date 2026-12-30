@@ -701,6 +701,7 @@ def results(tmp_path: Path, exit_: int = 0, **changed) -> str:
     the tool fills in itself."""
     event = round0("0" * 40)
     out = {k: event[k] for k in ("started", "steps", "checks", "findings")}
+    out["started"] = r5_gate.now()
     out["steps"] = [dict(out["steps"][0], exit=exit_)]
     out.update(changed)
     path = tmp_path / "results.json"
@@ -708,8 +709,11 @@ def results(tmp_path: Path, exit_: int = 0, **changed) -> str:
     return str(path)
 
 
-def pin(folder: Path, inputs) -> None:
-    eco_gate.write_inputs(folder, {"inputs": inputs})
+def pin(folder: Path, inputs, *moved_at: str) -> None:
+    """inputs.json as eco-gate's repin leaves it, one history entry per move."""
+    eco_gate.write_inputs(folder, {"inputs": inputs, "history": [
+        {"at": at, "member": "nthlayer-common", "from": "c" * 40, "to": "f" * 40}
+        for at in moved_at]})
 
 
 @pytest.fixture
@@ -912,7 +916,9 @@ def test_a_report_from_before_an_input_moved_is_not_taken(folder_gate, tmp_path,
     write_report(root, capsys, name, [])
     pin(folder, MOVED)
     take = (command[0], "--pass", name, *command[1:], "--tokens", "70")
+    capsys.readouterr()
     assert run(root, *take) == 2
+    assert "log it with repinned" in capsys.readouterr().err
     last = state_of(root)["audit_trail"][-1]
     assert (last["event"], last["pass"], last["iteration"], last["tokens_total"]) == (
         "reviewer_unavailable", name, 1, 70)
@@ -1002,4 +1008,74 @@ def test_in_flight_reads_only_this_pass_s_reviews(events, want):
     g = r5_gate.Gate.__new__(r5_gate.Gate)
     g.state = {"audit_trail": [dict({"event": e}, **({"pass": p} if p else {}))
                                for e, p in events]}
-    assert g.in_flight("clarity") is want
+    assert (g.in_flight("clarity") is not None) is want
+
+
+def test_round0_rerun_refuses_results_from_before_the_repin(folder_gate, tmp_path):
+    """The first round 0's file has the same fields."""
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    old = results(tmp_path, started=round0("0" * 40)["started"])
+    refused(root, "round0-rerun", "--checkout", str(repo), "--results", old)
+    assert rerun(root, repo, results(tmp_path)) == 0
+
+
+@pytest.mark.parametrize("name", ["correctness", "clarity"])
+def test_a_commit_is_not_logged_while_a_reviewer_is_out(folder_gate, tmp_path, capsys, name):
+    """It would move no head, and a repin after it could never be verified."""
+    root, repo, folder = folder_gate
+    if name == "correctness":
+        assert run(root, "pass-start", "--pass", name) == 0
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+    commit(repo, "a.py", "x = 3\n", f"fix: raise the floor · {BEAD}")
+    refused(root, "commit", "--checkout", str(repo))
+    write_report(root, capsys, name, [])
+    take = ("findings",) if name == "correctness" else ("advisory", "--verdict", "PASS")
+    assert run(root, take[0], "--pass", name, *take[1:]) == 0
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+
+
+@pytest.mark.parametrize("at,taken", [
+    (["2026-12-01T00:00:00Z"], True),                          # before the dispatch
+    (["2999-01-01T00:00:00Z"], False),
+    (["2026-12-01T00:00:00Z", "2999-01-01T00:00:00Z"], False),
+    (["2999-01-01T00:00:00Z", "2026-12-01T00:00:00Z"], False),
+])
+def test_an_input_moved_and_moved_back_under_a_reviewer_is_seen(folder_gate, tmp_path, capsys,
+                                                                at, taken):
+    root, _, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, "correctness", [])
+    pin(folder, PINS, *at)
+    capsys.readouterr()
+    assert run(root, "findings", "--pass", "correctness") == (0 if taken else 2)
+    if not taken:
+        assert state_of(root)["audit_trail"][-1]["event"] == "reviewer_unavailable"
+        # the inputs are round 0's again, so there is no repin to log
+        assert "repinned" not in capsys.readouterr().err
+        assert run(root, *dispatch) == 0
+
+
+def test_a_move_in_the_second_of_the_dispatch_counts(folder_gate, tmp_path, capsys):
+    root, _, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness", [])
+    pin(folder, PINS, state_of(root)["audit_trail"][-1]["ts"])
+    assert run(root, "findings", "--pass", "correctness") == 2
+
+
+@pytest.mark.parametrize("history", [[{"at": "soon"}], [{}], ["x"], 5])
+def test_an_unreadable_repin_history_is_refused(folder_gate, tmp_path, capsys, history):
+    root, _, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    assert run(root, "dispatched", "--pass", "correctness", "--brief", brief(tmp_path)) == 0
+    write_report(root, capsys, "correctness", [])
+    eco_gate.write_inputs(folder, {"inputs": PINS, "history": history})
+    refused(root, "findings", "--pass", "correctness")

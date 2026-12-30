@@ -2882,7 +2882,7 @@ REPIN = ev("08:30", "input_repinned",
 
 def _rerun(ts: str = "08:40", pins=None, **changed) -> dict:
     fields = dict(round0(pinned_inputs=REPINNED if pins is None else pins),
-                  head=FIX1_FULL, event="round0_rerun")
+                  head=FIX1_FULL, event="round0_rerun", started=ev(ts, "x")["ts"])
     return {**fields, "ts": ev(ts, "x")["ts"], **changed}
 
 
@@ -3189,3 +3189,27 @@ def test_a_rerun_in_a_gate_whose_range_names_no_commit_builds():
     span["head"] = "HEAD"
     record["audit_trail"][-1] = verdict_ev(head=HEAD0_FULL, pinned=REPINNED)
     assert r5_record.build(record)["verdict"]["head_sha"] == HEAD0_FULL
+
+
+@pytest.mark.parametrize("started", [
+    ev("08:29", "x")["ts"],         # round 0's results, or any from before the move
+    None, 5, "garbage", "2026-11-13", "2026-11-13T10:08:40",  # no aware timestamp
+])
+def test_a_rerun_that_did_not_start_after_the_repin_refuses(started):
+    assert _refusal(_repinned(REPIN, dict(RERUN, started=started))) == "bad_repin"
+
+
+def test_a_rerun_is_timed_against_the_repin_it_answers():
+    other = ev("08:50", "input_repinned",
+               **{"member": "opensrm", "from": PINS["opensrm"], "to": "a" * 40})
+    pins = dict(REPINNED, opensrm="a" * 40)
+    late = _rerun("08:55", pins=pins)
+    events = (REPIN, RERUN, other)
+    verdict = _pinned_verdict(pins)
+    assert _invalid(r5_record.build(_repinned(*events, late, verdict=verdict))) == []
+    stale = dict(late, started=RERUN["started"])
+    assert _refusal(_repinned(*events, stale, verdict=verdict)) == "bad_repin"
+
+
+def test_a_repin_with_no_readable_time_cannot_be_answered():
+    assert _refusal(_repinned(dict(REPIN, ts="soon"), RERUN)) == "bad_repin"

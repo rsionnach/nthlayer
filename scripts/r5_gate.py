@@ -29,12 +29,14 @@ from the trail, never from the caller.
                                   fixes_applied
     tests       [--suite S --hits N]
                                   tests_passed
-    commit      --checkout DIR    commit_made for DIR's HEAD
+    commit      --checkout DIR    commit_made for DIR's HEAD; refuses while a reviewer is
+                                  in flight
     repinned                      after `eco-gate.sh repin`: one input_repinned for each
                                   member the folder's inputs.json moved
     round0-rerun --checkout DIR --results FILE
                                   round0_rerun for DIR's HEAD on the folder's inputs. FILE
-                                  is JSON: {started, steps, checks, findings}, as round 0's.
+                                  is JSON: {started, steps, checks, findings}, as round 0's,
+                                  started after the repin.
                                   DIR's HEAD must be the gate's: log its commits first.
                                   Exit 2 when it is red: it is logged, and no reviewer or
                                   verdict may follow until a re-run is green
@@ -149,21 +151,25 @@ class Gate:
         return sum(1 for e in self.events("reviewer_unavailable", pass_name)
                    if e.get("iteration", 1) == n)
 
-    def in_flight(self, pass_name: str) -> bool:
-        """Whether the last review of this pass the trail logs is unanswered."""
-        last = [e["event"] for e in self.trail if e.get("pass") == pass_name and e.get("event") in
+    def in_flight(self, pass_name: str) -> dict | None:
+        """The dispatch of this pass's last review, while nothing answers it."""
+        last = [e for e in self.trail if e.get("pass") == pass_name and e.get("event") in
                 (r5_record.DISPATCH, r5_record.UNAVAILABLE, *r5_record.RECEIPTS)][-1:]
-        return last == [r5_record.DISPATCH]
+        return last[0] if last and last[0]["event"] == r5_record.DISPATCH else None
 
-    def folder_inputs(self) -> dict:
-        """The ``inputs`` of the gate folder's inputs.json."""
+    def _inputs_json(self, read):
+        """``read`` applied to the gate folder's inputs.json."""
         folder = self.state.get("gate_folder")
         if not folder:
             raise Refused("this gate has no gate_folder, so it has no pinned inputs")
         try:
-            inputs = json.loads((Path(folder) / "inputs.json").read_text(encoding="utf-8"))["inputs"]
+            return read(json.loads((Path(folder) / "inputs.json").read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise Refused(f"cannot read the gate folder's pinned inputs: {exc}") from None
+            raise Refused(f"cannot read the gate folder's pinned inputs: {exc!r}") from None
+
+    def folder_inputs(self) -> dict:
+        """The ``inputs`` of the gate folder's inputs.json."""
+        folder, inputs = self.state.get("gate_folder"), self._inputs_json(lambda d: d["inputs"])
         problems = r5_record.pinned_problems(inputs)
         if problems:
             raise Refused(f"{folder}/inputs.json: {'; '.join(problems)}")
@@ -174,6 +180,13 @@ class Gate:
         inputs = self.inputs_in_force()
         return bool(self.state.get("gate_folder")) and inputs is not None \
             and self.folder_inputs() != inputs
+
+    def moved_since(self, ts: str) -> bool:
+        """Whether eco-gate repinned the folder at or after ``ts``, also when a
+        later repin moved it back."""
+        since = r5_record._instant(ts)
+        return self._inputs_json(lambda d: any(r5_record._instant(h["at"]) >= since
+                                               for h in d.get("history", [])))
 
     def inputs_in_force(self, *events: dict) -> dict | None:
         """The pinned inputs once ``events`` are appended; refuses a trail that
@@ -276,10 +289,13 @@ def _refuse_a_review_on_unverified_inputs(g: Gate, pass_name: str, tokens: int |
     ``dispatched`` refused was launched on a repin no green round 0 had
     verified: it is not taken. A reviewer reads the folder, so one an input
     moved under may have read both commits: it is UNAVAILABLE."""
-    moved = g.inputs_moved()
+    if not g.state.get("gate_folder"):
+        return
+    differ, dispatch = g.inputs_moved(), g.in_flight(pass_name)
+    moved = differ or (dispatch is not None and g.moved_since(dispatch["ts"]))
     if not moved and not g.events(r5_record.REPIN):
         return
-    if not g.in_flight(pass_name):
+    if dispatch is None:
         raise Refused(f"no {pass_name} review was dispatched for this report: in a gate with a "
                       "repin, dispatch it again once round0-rerun is green")
     if not moved:
@@ -288,9 +304,10 @@ def _refuse_a_review_on_unverified_inputs(g: Gate, pass_name: str, tokens: int |
     g.save({"event": "reviewer_unavailable", "pass": pass_name, "iteration": n,
             "reason": "a pinned input moved while the reviewer ran", "tokens_total": tokens})
     _not_twice_unavailable(g, pass_name, n)
-    raise Refused(f"{pass_name} is UNAVAILABLE: a pinned input moved while the reviewer ran. Log it "
-                  "with repinned, then round0-rerun, then re-dispatch, its report to "
-                  f"{g.report_path(pass_name)}")
+    # Moved and moved back leaves nothing to log: round 0's inputs are in force.
+    first = "log it with repinned, then round0-rerun, then " if differ else ""
+    raise Refused(f"{pass_name} is UNAVAILABLE: a pinned input moved while the reviewer ran; "
+                  f"{first}re-dispatch, its report to {g.report_path(pass_name)}")
 
 
 def cmd_findings(g: Gate, a) -> str:
@@ -359,6 +376,12 @@ def cmd_tests(g: Gate, a) -> str:
 
 
 def cmd_commit(g: Gate, a) -> str:
+    # Logged now, it would be no part of any round and move no head.
+    out = [p for p in (g.state.get("passes") or []) + (g.state.get("advisory_passes") or [])
+           if g.in_flight(p)]
+    if out:
+        raise Refused(f"a reviewer is in flight ({', '.join(out)}): log the commit once its "
+                      "review is answered")
     checkout = Path(a.checkout)
     if git(checkout, "status", "--porcelain"):
         raise Refused(f"{checkout} has uncommitted changes")

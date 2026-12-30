@@ -217,11 +217,12 @@ merge queue's round 0 stays in ``merge_verified``.
      "started", "steps", "checks", "findings", "verdict": as round0_completed's}
 
 ``from`` is the commit in force for that member. A re-run names every input in
-force, and its ``head`` is the gate's, as the logged commits moved it. In a
-gate with a repin that includes a commit before the first review (a floor bump
-made for the repin), which otherwise is no part of the rounds. ``build`` and ``validate`` hold the trail to three rules. No
-input moves, and round 0 does not re-run, while a reviewer is in flight (it
-reads the folder). After a repin, no reviewer is dispatched until a re-run is
+force, ``started`` at or after the repin it answers, and its ``head`` is the
+gate's, as the logged commits moved it. In a gate with a repin that includes a
+commit before the first review (a floor bump made for the repin), which
+otherwise is no part of the rounds. ``build`` and ``validate`` hold the trail
+to three rules. No input moves, and round 0 does not re-run, while a reviewer
+is in flight (it reads the folder). After a repin, no reviewer is dispatched until a re-run is
 green (``repin_unverified``); a red one is fixed and run again, or the gate
 stops. A CLEAN verdict needs the same; any other state may stop there. A
 malformed or misplaced event is ``bad_repin``.
@@ -909,9 +910,14 @@ def _inputs_diff(named: dict, inputs: dict) -> str:
                      for m in sorted({*named, *inputs}) if named.get(m) != inputs.get(m))
 
 
-def _rerun_problems(event: dict, inputs: dict) -> list[str]:
-    """What is wrong with a round0_rerun event, given the inputs in force."""
+def _rerun_problems(event: dict, inputs: dict, repin: dict) -> list[str]:
+    """What is wrong with a round0_rerun event, given the inputs in force and
+    the repin it answers."""
     problems = _step_event_problems(event)
+    started, moved = _instant(event.get("started")), _instant(repin.get("ts"))
+    if started is None or moved is None or started < moved:
+        problems.append(f"started {event.get('started')!r}: not a timestamp at or after "
+                        f"the repin's, {repin.get('ts')!r}")
     if not _full_sha(event.get("head")):
         problems.append("head: not a full 40-hex lower-case SHA")
     if event.get(PINNED) != inputs:
@@ -962,7 +968,7 @@ def inputs_in_force(record: dict) -> tuple[dict | None, dict | None]:
             else:
                 if owed is None:
                     refuse(e, "no repin it answers")
-                problems = _rerun_problems(e, inputs)
+                problems = _rerun_problems(e, inputs, owed)
                 if problems:
                     refuse(e, "; ".join(problems))
                 if e["verdict"] == "ok":
