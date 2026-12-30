@@ -1,10 +1,25 @@
-# Model id (as passed to run_eval.py --model) -> training data cutoff.
+# Model id (as passed to --model) -> training data cutoff, and its price.
 # A model missing here stops run_eval.py before any paid call (spec,
 # "Repetition and aggregation"). Cases published after the cutoff form the
 # post-cutoff subset. The cutoff is the last day of the stated month.
+# ``price`` is US dollars per million input and output tokens. Night Shift
+# (sim/night_shift.py) needs it to stop at --max-usd; the eval does not read it.
 claude-sonnet-4-20250514:
   # Anthropic Transparency Hub, "Claude Opus 4 and Claude Sonnet 4": training
   # data cutoff March 2025 (reliable knowledge cutoff January 2025).
   # Recorded in docs/superpowers/specs/2026-12-10-respond-eval-postmortem-shortlist.md.
   cutoff: 2025-03-31
   source: https://www.anthropic.com/transparency
+  price: {input: 3, output: 15}
+  # Retired 2026-06-15: calls to it are answered 404
+  # (https://platform.claude.com/docs/en/about-claude/model-deprecations).
+claude-sonnet-5:
+  # Training data cutoff January 2026. Its page and the pricing page, read
+  # 2026-12-29 (https://platform.claude.com/docs/en/about-claude/pricing).
+  cutoff: 2026-01-31
+  source: https://platform.claude.com/docs/en/models/sonnet-5/overview
+  price: {input: 2, output: 10}
+# Not Sonnet 5.5 or 5.6, Opus 5.5 or 5.6, Fable 5.1 or 5.2, or Mythos 5.1 or
+# 5.2: they answer 400 to a forced tool call, the only kind nthlayer-common's
+# structured calls make (opensrm-s6f4m; read 2026-12-29:
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools).

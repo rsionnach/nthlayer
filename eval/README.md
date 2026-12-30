@@ -18,7 +18,7 @@ Spec (the contract for everything here):
 | `harness.py` | runs one case once: `run_case(case, run_index, config, workdir)` |
 | `grade.py` | scores a run (`grade_run`) and a set of runs (`aggregate`) |
 | `run_eval.py` | the CLI: every case N times, one JSON and one Markdown report |
-| `models.yaml` | model id to training cutoff, with its source |
+| `models.yaml` | model id to training cutoff, with its source, and its price (read by Night Shift only) |
 | `reports/` | the default output; gitignored, so a published report is added with `git add -f` |
 
 ## Writing a case

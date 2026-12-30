@@ -505,8 +505,9 @@ examples, generator-specific scripts.
   `run_eval.py` (all cases N times to a JSON and Markdown report in
   `reports/`; the report names any case whose snapshot carried manifest
   context, and `test_eval_harness.py` checks no case's manifest gives any,
-  opensrm-tko8.7), and `models.yaml` (model to training cutoff; a model missing
-  there stops a run before any paid call). An operator tool, never imported
+  opensrm-tko8.7), and `models.yaml` (model to training cutoff, and the price
+  Night Shift's cap needs; a model missing there stops a run before any paid
+  call). An operator tool, never imported
   by a component. Spec:
   `docs/superpowers/specs/2026-12-10-respond-eval-design.md`; how to run:
   `eval/README.md`.
@@ -516,8 +517,11 @@ examples, generator-specific scripts.
   `schedule.py` (the cooldown rule) and `night_shift.py plan`
   (opensrm-ukja), `simulated_operator.py` (decides a proposal by the answer
   key and writes through the Bench's own functions as `nthlayer-sim`) and
-  `report.py` (the morning report) (opensrm-xjgb.1); the run loop is
-  opensrm-xjgb.2. Output in `sim-output/`
+  `report.py` (the morning report) (opensrm-xjgb.1). `run_loop.py` runs a
+  night's incidents and resumes one stopped at any point, `core_process.py`
+  starts and stops the night's own core, `meter.py` counts tokens for the
+  spend cap, and `night_shift.py run` and `bench` are the commands
+  (opensrm-xjgb.2). Output in `sim-output/<run-id>/`
   (gitignored). An operator tool, never imported by a component. Spec:
   `docs/superpowers/specs/2026-12-16-night-shift-design.md`; how to run:
   `sim/README.md`.
@@ -676,8 +680,10 @@ examples, generator-specific scripts.
     `test/test_sim_schedule.py` (fleet, recipes, clarity, isolation),
     `test/test_sim_operator.py` (the decision table through the real core app,
     correlate and respond with scripted model answers, and its records against
-    the Bench's), `test/test_sim_report.py` (opensrm-xjgb.1) and
-    `sim/night_shift.py plan`, no model, in core's environment with
+    the Bench's), `test/test_sim_report.py` (opensrm-xjgb.1),
+    `test/test_sim_run_loop.py` (stub nights on a real core process, killed
+    before every write and resumed; the spend caps over a fake model
+    transport; opensrm-xjgb.2) and `sim/night_shift.py plan`, no model, in core's environment with
     workers and bench; nightly, and on PRs/pushes touching `sim/`, `eval/`,
     the tests or the workflow (opensrm-ukja).
   - `component-state-seam.yml` — `test/test_component_state_seam.py`:

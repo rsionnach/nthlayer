@@ -192,6 +192,8 @@ The run loop records, per incident, any change in the snapshot's `change_candida
 
 ### One incident
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 1. Generate the incident. Write `incidents/<n>.json` with the full case, key, shape, clarity and seed, marked `status: started`.
 2. Post changes, decoys and breaches to core over HTTP, exactly as `eval/harness.py:_drive` does (changed in the build: the public `eval.harness.post_signals`, then `eval.harness.drive` for step 3; see "Changed in the build").
 3. Drive `CorrelateSessionModule` and `RespondModule` in this process against the HTTP core, with the eval's cycle caps, until the scored incident is terminal, escalated or awaiting approval.
@@ -273,6 +275,8 @@ The pure half (fetch and aggregate) lives in `sre/track_record.py` with unit tes
 
 ### CLI
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 ```bash
 # From the workspace root, in core's environment with workers and bench installed
 uv run --frozen --directory nthlayer-core --extra dev \
@@ -289,6 +293,8 @@ night_shift.py bench <run-id>            # start core on that run's store and pr
 
 ### Safety rails
 
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
+
 - Refuse to start if `RESPOND_APPROVED_ACTIONS` is set to on.
 - Only ever talk to the core this run started. No `--core-url` flag in v1.
 - A model missing from `eval/models.yaml` stops the run before any call, as in the eval.
@@ -296,6 +302,8 @@ night_shift.py bench <run-id>            # start core on that run's store and pr
 - On the stub (`NTHLAYER_LLM_STUB=canned`) the report says so at the top and the track record line still says a simulator decided.
 
 ## Tests (CI, no paid calls)
+
+Changed in the build: see "Changed in the build (2026-12-29, opensrm-xjgb.2)".
 
 - **Generator.** Every shape and clarity produces a case `load_case` accepts. Same seed, same night.
 - **No tell.** Cause and decoy summaries are produced by the same function; over 1,000 generated incidents, every template appears for both. No ID or `ref` pattern differs between them.
@@ -413,3 +421,18 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 - **A cascade opens two cases, and the operator decides both.** Respond opens an incident per breached service, and the cause and accepted actions are the dependency's, which both proposals are about. Only the scored service's incident is graded.
 - **The operator judges the action's name and the named change, not the action's target**, which is the model's free text.
 - **Breach values are percentages.** The generator posted `target: 0.999` and a ratio; observe and measure report 0 to 100, so it now posts 99.9 and a value from 90 to 98.5. The manifest's objective stays a ratio, as v2 writes it.
+
+## Changed in the build (2026-12-29, opensrm-xjgb.2)
+
+- **What correlate and respond remember is kept in the run's `state.json`**, not in core's component state as the workers runner does. One replaced file then holds an incident's result and the modules' memory of it together, so no kill can fall between the two. "One incident" step 6 gains three phases, `started`, `posted` and `driven`; `sim/run_loop.py` says what a resume does from each.
+- **An incident killed while its signals were posted is reported as failed.** Some of its signals may be missing, and posting it again would send the others twice. Killed at any later point, it is finished.
+- **`--leave-open N` keeps the latest N incidents the operator could decide**, deciding one only when N newer ones exist. "The last five" cannot be known ahead when `--hours` or `--max-usd` ends the night, and a proposal the operator leaves anyway holds no place. One a person decided in the Bench while a run was stopped stays theirs: the operator writes nothing on it.
+- **`--hours` counts running time**, so a night stopped and resumed the next day still gets its hours.
+- **Requests are counted at the HTTP client**, below Anthropic's SDK, which sends a failed one again itself without telling Instructor.
+- **The cap counts a request that got no answer as the dearest one seen**, since it reports no usage and may have been charged. The report's cost leaves those out and says how many there were.
+- **A night also stops after three incidents in a row in which the model answered no call**: a wrong key or a retired model would otherwise fail every incident to the end. It exits 1, as a night a fault ended does.
+- **The run's core is never reached through a proxy**: `run` adds `127.0.0.1` to `NO_PROXY`.
+- **The default model is `claude-sonnet-5`.** The one the eval and the components default to, `claude-sonnet-4-20250514`, was retired on 2026-06-15 (opensrm-s6f4m moves those). Its named replacement, `claude-sonnet-5-5`, answers 400 to a forced tool call, which is how common makes every structured call; Sonnet 5 costs the same and is not among the models Anthropic lists as refusing one. From Anthropic's documentation, not tried with a paid call.
+- **`--resume` takes no other option**, and refuses to go on with a paid model where the run began on the stub, or the other way round. A run is one process at a time; a core left running by a killed one is stopped first, and recognised by the manifests directory its `GET /ready` names.
+- **`run` waits for core's `/ready`**, not `/health`, and for every manifest to be loaded, since core skips one it cannot read with only a warning.
+- **The end-to-end test runs nine incidents, not five**: five of a real mix hold no contested one, so nothing would be approved. The canned stub names no change, so the rows of the decision table that need one are covered by opensrm-xjgb.1's tests.

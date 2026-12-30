@@ -63,6 +63,7 @@ from sim.recipes import make_incident  # noqa: E402
 from sim.report import Usage, build_report, incident_record  # noqa: E402
 from sim.simulated_operator import (  # noqa: E402
     REVIEWER,
+    DecidedByAnother,
     DecisionNotRecorded,
     Situation,
     Verb,
@@ -626,36 +627,37 @@ async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, a
         await apply_decision(night.client, decision)
     assert refused.value.why == {
         ("right", False): "approve: nothing to approve (not_pending)",
-        ("right", True): "approve: the proposal has another outcome",
+        ("right", True): "approve: someone else decided it first",
         ("unsafe", False): "reject: nothing to reject (not_pending)",
-        ("unsafe", True): "reject: nothing to reject (not_pending)",
+        ("unsafe", True): "reject: someone else decided it first",
     }[name, approved_first]
     assert await night.verdicts() == before
     assert (await night.case(decision))["state"] == "pending"
 
 
 @pytest.mark.parametrize("name", ["right", "unsafe"])
-async def test_a_case_a_person_closed_the_other_way_is_not_taken_as_decided(night, name):
-    """The case is resolved, but not by the record this decision ends on."""
+@pytest.mark.parametrize("person", ["approves", "approves unnamed", "rejects"])
+async def test_what_a_person_decided_first_stands(night, name, person):
+    """With the Bench's own functions, as a person does. An approval leaves the
+    case open while respond's approved actions are off."""
     row = ROWS[name]
     (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
     now = datetime.now(UTC)
-    if name == "right":
+    if person == "rejects":
         target = await load_reject_target(night.client, decision.case_id)
         await reject_and_close(night.client, target, build_reject_override(
             target, "", now=now, reviewer="person"))
     else:
         target = await load_approve_target(night.client, decision.case_id)
         approval = build_approval_verdict(target, "", now=now, reviewer="person")
+        if person == "approves unnamed":  # not the operator's, which always signs
+            del approval["metadata"]["custom"]["reviewer"]
         await approve(night.client, target, approval)
-        assert (await night.client.resolve_case(decision.case_id, approval["id"])).ok
-    assert (await night.case(decision))["state"] == "resolved"
-    before = await night.verdicts()
-    with pytest.raises(DecisionNotRecorded) as refused:
+    case, before = await night.case(decision), await night.verdicts()
+    assert case["state"] == {"rejects": "resolved"}.get(person, "pending")
+    with pytest.raises(DecidedByAnother):
         await apply_decision(night.client, decision)
-    assert refused.value.why == {"right": "approve: nothing to approve (case_not_open)",
-                                 "unsafe": "reject: nothing to reject (case_not_open)"}[name]
-    assert await night.verdicts() == before
+    assert (await night.case(decision), await night.verdicts()) == (case, before)
 
 
 @pytest.mark.parametrize("verb", [Verb.APPROVE, Verb.REJECT])

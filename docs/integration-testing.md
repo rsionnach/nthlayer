@@ -159,6 +159,19 @@ drives those siblings' `main`, and the demo breaking is the thing to fix.
   no model is called. No Docker. CI: `.github/workflows/eval-harness.yml`,
   siblings at `main` (nightly, and PRs touching `eval/`, the tests or the
   workflow).
+- `test/test_sim_*.py` — Night Shift (epic opensrm-b845, `sim/README.md`).
+  `test_sim_generator.py` and `test_sim_schedule.py` check the generated
+  incidents and the cooldown; `test_sim_operator.py` drives generated
+  incidents through the real core app, correlate and respond with scripted
+  model answers, and compares the simulator's records with the Bench's own;
+  `test_sim_report.py` checks the report's numbers. `test_sim_run_loop.py`
+  (opensrm-xjgb.2) runs stub nights against a real core process over HTTP:
+  one killed before each write to core or disk and resumed comes to what an
+  uninterrupted one does, nothing in core's tables says what was injected,
+  and the spend caps stop a night whose model is a fake transport. No model
+  is called. No Docker. CI: `.github/workflows/night-shift.yml`, siblings at
+  `main` (nightly, and PRs touching `sim/`, `eval/`, the tests or the
+  workflow).
 - `test/test_three_tier_content.py` — the content options of
   `three_tier_assertions.py`'s `wait-*` commands, heartbeat health and the
   bench case check, against the real core app in one process

@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             "llm_stub": os.environ.get("NTHLAYER_LLM_STUB", "").strip().lower() == "canned",
             "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         },
-        "versions": _versions(),
+        "versions": versions(),
         "cases": results,
         "aggregate": aggregate(cases, scores, entry["cutoff"]),
         "context_cases": context_cases(results),
@@ -265,7 +265,7 @@ def _yes(value: bool) -> str:
     return "yes" if value else "no"
 
 
-def _versions() -> dict:
+def versions() -> dict:
     """Installed version and checkout commit of each package the run used."""
     versions = {}
     for dist, module in PACKAGES.items():
