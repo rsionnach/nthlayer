@@ -421,9 +421,10 @@ def test_every_blocking_pass_needs_its_statuses(gate, tmp_path, capsys, name):
     assert run(root, "fixes", "--pass", name, "--status", f"{a}=fixed", f"{b}=fixed") == 0
 
 
-@pytest.mark.parametrize("status", r5_gate.FIX_STATUSES)
+@pytest.mark.parametrize("status", ["fixed", "could_not_fix", "disputed", "fixed_in_passing"])
 def test_any_status_answers_a_blocking_finding(gate, capsys, status):
-    """In the call itself, and for a later call of the same round."""
+    """The skill's four Step 5 statuses, in the call itself and for a later
+    call of the same round."""
     root, _ = gate
     a, b = _reviewed(root, capsys, "IMPORTANT", "CRITICAL")
     actor = ["--actor", f"{a}=service"] if status == "disputed" else []
