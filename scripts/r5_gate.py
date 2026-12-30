@@ -200,6 +200,17 @@ class Gate:
         seen = self.events("findings_received", pass_name)
         return seen[-1]["open_set"] if seen else []
 
+    def answered_this_round(self) -> set:
+        """The findings given a status since the last review. Only the current
+        pass logs either event, so the newest review is always its own."""
+        out: set = set()
+        for e in reversed(self.trail):
+            if e.get("event") == "findings_received":
+                break
+            if e.get("event") == "fixes_applied":
+                out.update(e.get("statuses") or {})  # a hand-logged one may have none
+        return out
+
 
 def _pairs(items: list, allowed: tuple, what: str) -> dict:
     out = {}
@@ -207,6 +218,8 @@ def _pairs(items: list, allowed: tuple, what: str) -> dict:
         key, sep, value = item.partition("=")
         if not sep or not key or value not in allowed:
             raise Refused(f"{what} {item!r}: want FINGERPRINT=" + "|".join(allowed))
+        if key in out:
+            raise Refused(f"{what}: {key} is given twice")
         out[key] = value
     return out
 
@@ -360,6 +373,14 @@ def cmd_fixes(g: Gate, a) -> str:
     missing = sorted(fp for fp, s in statuses.items() if s == "disputed" and fp not in actors)
     if missing:
         raise Refused(f"a disputed finding needs --actor: {', '.join(missing)}")
+    # A later ruling in the same round names its finding alone, so what this
+    # round already recorded counts.
+    answered = g.answered_this_round() | set(statuses)
+    left = [f["fingerprint"] for f in g.prior_open(a.pass_name)
+            if f["severity"] in r5_findings.BLOCKING and f["fingerprint"] not in answered]
+    if left:
+        raise Refused(f"an open blocking finding has no --status: {', '.join(left)}; add each "
+                      "as FINGERPRINT=" + "|".join(FIX_STATUSES))
     event = {"event": "fixes_applied", "pass": a.pass_name, "files_changed": a.files or [],
              "statuses": statuses}
     if actors:
@@ -474,6 +495,8 @@ def cmd_pass_done(g: Gate, a) -> str:
             key, sep, value = item.partition("=")
             if not sep or key not in PROVENANCE_KEYS or not value.isdigit():
                 raise Refused(f"--provenance {item!r}: want one of {PROVENANCE_KEYS}=N")
+            if key in counters:
+                raise Refused(f"--provenance: {key} is given twice")
             counters[key] = int(value)
         summary["provenance"] = dict(counters, checks_runnable=True)
     elif a.pass_name == "provenance":
@@ -587,9 +610,11 @@ def parser() -> argparse.ArgumentParser:
         if name == "unavailable":
             s.add_argument("--reason", required=True)
         if name == "fixes":
-            s.add_argument("--status", nargs="+", required=True)
-            s.add_argument("--actor", nargs="+")
-            s.add_argument("--files", nargs="+")
+            # extend: a repeated flag adds its values, where argparse's default
+            # keeps the last repeat only (opensrm-1du41).
+            s.add_argument("--status", nargs="+", action="extend", required=True)
+            s.add_argument("--actor", nargs="+", action="extend")
+            s.add_argument("--files", nargs="+", action="extend")
         if name == "tests":
             s.add_argument("--suite")
             s.add_argument("--hits", type=int)
@@ -598,7 +623,7 @@ def parser() -> argparse.ArgumentParser:
         if name == "round0-rerun":
             s.add_argument("--results", required=True)
         if name == "pass-done":
-            s.add_argument("--provenance", nargs="+")
+            s.add_argument("--provenance", nargs="+", action="extend")
         if name == "advisory":
             s.add_argument("--verdict", required=True)
         if name == "close":

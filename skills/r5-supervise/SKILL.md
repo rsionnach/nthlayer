@@ -416,7 +416,7 @@ command instead. `init`, `preflight_drift_checked`, `batch_declared`,
 | 3 brief | `$G report-path $A --pass <pass>` prints the report file. Put it in the brief: "Write your full report, ending with the `R5-FINDINGS:` line, to `<path>`; reply with one line naming it." |
 | 3 dispatched (right after the launch returns) | `$G dispatched $A --pass <pass> --brief <brief file>` |
 | 4 parse | `$G findings $A --pass <pass> [--tokens N] [--mutations RUN SURVIVED]`. Exit 2 = UNAVAILABLE, already logged: re-dispatch once, to the new `report-path` (`-retry`). A stall with no report: `$G unavailable $A --pass <pass> --reason <why>` |
-| 5 fixes | `$G fixes $A --pass <pass> --status FP=fixed\|fixed_in_passing\|could_not_fix\|disputed ... [--actor FP=human\|service] [--files ...]` |
+| 5 fixes | `$G fixes $A --pass <pass> --status FP=fixed\|fixed_in_passing\|could_not_fix\|disputed ... [--actor FP=human\|service] [--files ...]`. Every open CRITICAL and IMPORTANT needs a status; a later ruling in the same round may name its finding alone |
 | 6 tests | `$G tests $A` and, after 7b, `$G tests $A --suite r5_provenance_checks --hits 0` |
 | 7 commit (also an advisory fold-in) | `$G commit $A --checkout <gated checkout>` |
 | a repin, between reviews ("Gate folder", "A repin") | `$G repinned $A`, round 0 again, `$G round0-rerun $A --checkout <gated checkout> --results <file>` |

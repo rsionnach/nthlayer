@@ -693,6 +693,19 @@ def test_affected_lists_pages_citing_a_changed_path(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md", "site/e.md", "site/f.md"]
 
 
+def test_affected_keeps_every_path_of_a_repeated_changed(tmp_path, capsys):
+    # argparse alone would keep only the last --changed (opensrm-1du41).
+    root = workspace(tmp_path, {
+        "a.md": page(path=["lib/src/lib/core.py"]),
+        "b.md": page(path=["lib/src/lib/other.py"]),
+        "c.md": page(symbol=["lib/src/lib/core.py::Store"]),
+    })
+    argv = ["affected", "--config", str(root / "docs" / "docs-drift.yaml")]
+    assert docs_drift.main([*argv, "--changed", "lib/src/lib/core.py",
+                            "--changed", "lib/src/lib/other.py"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["site/a.md", "site/b.md", "site/c.md"]
+
+
 def test_affected_treats_a_cited_path_literally_not_as_a_glob(tmp_path, capsys):
     # The decision doc defines a path citation as a file or directory; a
     # glob-looking citation matches only itself.
