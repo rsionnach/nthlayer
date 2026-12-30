@@ -225,6 +225,54 @@ def test_advisory_reads_can_run_before_the_blocking_passes(gate, tmp_path, capsy
         ("clarity", "excellence", "correctness", "edge-cases", "provenance"), 1)
 
 
+def set_state(root: Path, **fields) -> None:
+    path = root / ".claude" / f"r5-active-{REPO}--{BEAD}.json"
+    path.write_text(json.dumps(dict(state_of(root), **fields)))
+
+
+def test_a_pass_starts_only_once_the_last_commit_is_tested(gate, capsys):
+    """An advisory fold-in is in no pass, so pass-done never looks for its
+    tests: a gate interrupted between the two must not go on (opensrm-v72rq).
+    A run logged before the commit does not cover it, and a second commit needs
+    its own."""
+    root, repo = gate
+    for text in ("y = 2\n", "y = 3\n"):
+        commit(repo, "a.py", text, f"r5(advisory): 1 note · {BEAD}")
+        assert run(root, "commit", "--checkout", str(repo)) == 0
+        before = state_of(root)
+        capsys.readouterr()
+        assert run(root, "pass-start", "--pass", "correctness") == 2
+        assert git(repo, "rev-parse", "HEAD")[:12] in capsys.readouterr().err
+        assert state_of(root) == before
+        assert run(root, "tests") == 0
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+@pytest.mark.parametrize(("verdict", "code"), [("ok", 0), ("PREFLIGHT_FAILED", 2)])
+def test_a_green_round0_rerun_tests_the_commit_before_it(gate, verdict, code):
+    """A floor bump for a repin is tested by the round 0 run again after it."""
+    root, repo = gate
+    commit(repo, "a.py", "y = 2\n", f"floor bump · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, {"ts": "2026-12-22T11:00:00Z", "event": "round0_rerun",
+                                          "verdict": verdict}])
+    assert run(root, "pass-start", "--pass", "correctness") == code
+
+
+def test_a_paused_gate_starts_no_pass(gate, capsys):
+    """While the status is not in_progress the parallel-block hook ignores the
+    gate, so a pass started then could have two reviewers at once."""
+    root, _ = gate
+    set_state(root, status="awaiting_user_confirmation")
+    before = state_of(root)
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert "awaiting_user_confirmation" in capsys.readouterr().err
+    assert state_of(root) == before
+    set_state(root, status="in_progress")
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
 # ---------------------------------------------------------------- refusals
 
 

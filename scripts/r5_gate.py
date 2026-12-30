@@ -12,7 +12,9 @@ from the trail, never from the caller.
     r5_gate.py --root <eco> <cmd> --repo <member> --target <bead> [...]
 
     report-path --pass P          the file the next reviewer writes its report to
-    pass-start  --pass P          current_pass = P, pass_started
+    pass-start  --pass P          current_pass = P, pass_started; refuses while the
+                                  status is not in_progress, or when no
+                                  tests_passed follows the last commit_made
     dispatched  --pass P --brief FILE
                                   reviewer_dispatched (iteration, brief_chars); log it
                                   right after the launch returns, never before. Refuses
@@ -245,8 +247,29 @@ def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
 # ------------------------------------------------------------------ commands
 
 
+def _untested_commit(g: Gate) -> str | None:
+    """The last logged commit, when neither a tests_passed nor the green round 0
+    re-run of a repin follows it. pass-done asks the same of a pass's own
+    commits; an advisory fold-in is in no pass."""
+    untested = None
+    for e in g.trail:
+        if e.get("event") == "commit_made":
+            untested = str(e.get("sha"))
+        elif e.get("event") == "tests_passed" or (
+                e.get("event") == r5_record.RERUN and e.get("verdict") == "ok"):
+            untested = None
+    return untested
+
+
 def cmd_pass_start(g: Gate, a) -> str:
     _require_pass(g, a.pass_name)
+    if g.state.get("status") != "in_progress":  # r5-parallel-block.sh guards only that status
+        raise Refused(f"the gate's status is {g.state.get('status')!r}: settle what it waits "
+                      "for, then set it back to in_progress")
+    untested = _untested_commit(g)
+    if untested:
+        raise Refused(f"no tests_passed after the last commit {untested[:12]}: run the suite "
+                      "on it and log it with tests")
     if g.state.get("current_pass"):
         raise Refused(f"pass {g.state['current_pass']!r} is still in flight")
     if any(s.get("name") == a.pass_name for s in g.state.get("completed_passes", [])):

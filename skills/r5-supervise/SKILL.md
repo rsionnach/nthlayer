@@ -369,8 +369,8 @@ affected repo, in its checkout at HEAD (the dry-run worktree in dry-run mode):
    The record's preflight round becomes `lenses.provenance {model: null, status:
    ok | UNAVAILABLE, findings}` plus `preflight: {steps}`. Events logged before
    6kqs.20 carry `results: {<tool>: {ok, command, output_tail}}` instead; they
-   still build, with no `preflight` object. Log it before any `pass_started`:
-   the preflight round must be round 1.
+   still build, with no `preflight` object. Log it before any dispatch, the
+   advisory ones included: the preflight round must be round 1.
 4. **Decide.**
    - Every tool green and no check hit: round 0 is clean; run the advisory
      stage, then pass 1.
@@ -478,12 +478,16 @@ commit, go to pass 1.
 **The tool's ESCALATE** (NEEDS WORK from excellence, FAIL from clarity, or a
 CRITICAL from either) must be settled before pass 1. Fix it in the fold-in, and
 the blocking lenses check the fix. If you dispute it or cannot fix it there, set
-`status: "awaiting_user_confirmation"`, surface the finding, and ask.
+`status: "awaiting_user_confirmation"`, surface the finding, and ask, keeping
+the lock. Once the user has ruled, act on it and set `status` back to
+`in_progress` (`r5-state.sh write`): `pass-start` refuses until then, because the
+parallel-block hook guards only a gate in progress.
 
 In dry-run mode there is no fold-in: report the notes and go to pass 1.
 
 If an advisory dispatch itself fails, log it (`$G unavailable`), go on to the next
-advisory read, and settle the notes you did get. An advisory pass must never be able to block a clean gate.
+advisory read, and settle the notes you did get. An advisory pass must never be
+able to block a clean gate.
 
 ## Pass loop
 
@@ -964,8 +968,10 @@ Live (non-dry-run) runs skip this step — no worktrees were created.
 
 Acquire the lock first (pre-flight 0: the same supervisor and bead takes the
 lock over, even from a new session), then read `<STATE_FILE>`. If it exists
-with `status: in_progress` and the user invokes `/r5-supervise` (with or
-without args):
+with `status: in_progress` or `awaiting_user_confirmation` and the user invokes
+`/r5-supervise` (with or without args), first put any question it was paused on to
+the user and set the status back to `in_progress` once they have ruled (item 6 is
+the exception). Then:
 1. Read state. Confirm `target_bead` matches incoming arg (or assume
    incoming if arg omitted).
 2. Resume from `current_pass` (if non-null, the previous run was
@@ -983,18 +989,21 @@ without args):
    - run each read that has neither an `advisory_results` record nor two
      `reviewer_unavailable` events;
    - a dirty tree is a fold-in cut short: finish it, or undo it with the user's
-     agreement. A commit past the trail's head is one not logged: log it, then
-     run and log its tests;
-   - settle the notes from the saved reports, unless a `commit_made` after the
-     last read shows it was done. Doing it twice costs little; skipping it loses
-     the notes;
+     agreement. A commit past the trail's head is one not logged: log it;
+   - the fold-in is done only when a `tests_passed` for the suite and one for
+     `r5_provenance_checks` follow its last `commit_made`. Otherwise go through
+     the saved reports note by note against the commits made so far, finish what
+     is missing, then run and log both. With no fold-in commit at all, settle the
+     notes from the start: doing it twice costs little, skipping it loses them;
    - an ESCALATE still open goes back to the user before pass 1.
 4. If `current_pass == null`, a pass has started and `len(completed_passes) <
    len(passes)`, start the next pass.
-5. If `len(completed_passes) == len(passes)` and `advisory_results` is short of
-   `advisory_passes`, the gate began in the order used until 2026-12-30: run the
-   missing reads now, on the final tree. Fold in only what changes no behaviour,
-   before the verdict, and drop or file the rest.
+5. If `len(completed_passes) == len(passes)` and no event for an advisory pass
+   comes before the first `pass_started`, the gate began in the order used until
+   2026-12-30: run any advisory read still missing now, on the final tree. Fold in
+   only what changes no behaviour, before the verdict, and drop or file the rest.
+   In a gate that ran them first, a read with no result was UNAVAILABLE and is not
+   run again: go to the final step.
 6. If `len(completed_passes) == len(passes)` and `status == awaiting_user_confirmation`,
    re-prompt for close confirmation.
 
