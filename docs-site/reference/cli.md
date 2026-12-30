@@ -4,15 +4,15 @@ Every console script the published NthLayer packages install, with every subcomm
 
 `nthlayer` is nthlayer-generate's CLI only. The runtime has its own commands, one per package. `pip install nthlayer` (the meta-package) installs the four tiers' scripts but not the override adapter's; see [Installation](../getting-started/installation.md). nthlayer-common installs no script.
 
-The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2.
+The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2.
 
 | Package | Console script | Commands |
 |---|---|---|
 | nthlayer-generate 7.2.3 | `nthlayer` | `plan`, `apply`, `generate-slo`, `generate-alerts`, `generate-backstage`, `generate-docs`, `validate`, `lint`, `setup-pagerduty`, `init`, `list-templates`, `list-environments`, `diff-envs`, `validate-env`, `generate-dashboard`, `generate-recording-rules`, `config`, `secrets`, `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `grafana`, `prometheus-alerts`, `slo`, `setup`, `generate-loki-alerts`, `validate-metadata`, `validate-spec`, `topology`, `ownership`, `identity`, `validate-slo`, `recommend-metrics`, `alerts`, `migrate`, `migrate-manifest`, `simulate` |
-| nthlayer-core 4.6.1 | `nthlayer-core` | `serve` |
-| nthlayer-workers 5.7.1 | `nthlayer-workers` | `serve`, `gate` |
-| nthlayer-workers 5.7.1 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
-| nthlayer-workers 5.7.1 | `python -m nthlayer_workers.observe` | `collect`, `drift`, `verify`, `discover`, `dependencies`, `blast-radius`, `portfolio`, `scorecard`, `check-deploy`, `explain`, `verify-records` |
+| nthlayer-core 5.7.0 | `nthlayer-core` | `serve` |
+| nthlayer-workers 9.1.0 | `nthlayer-workers` | `serve`, `gate` |
+| nthlayer-workers 9.1.0 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
+| nthlayer-workers 9.1.0 | `python -m nthlayer_workers.observe` | `collect`, `drift`, `verify`, `discover`, `dependencies`, `blast-radius`, `portfolio`, `scorecard`, `check-deploy`, `explain`, `verify-records` |
 | nthlayer-bench 1.12.1 | `nthlayer-bench` | (none) |
 | nthlayer-override-adapter 0.4.2 | `nthlayer-override-adapter` | `serve` |
 
@@ -967,7 +967,7 @@ usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--ref-root DIR] [
 | `--min-p-sla MIN_P_SLA` | Minimum P(meeting SLA) threshold for pass/fail exit code |  |
 | `--demo` | Show demo output with sample data |  |
 
-## nthlayer-core 4.6.1: `nthlayer-core`
+## nthlayer-core 5.7.0: `nthlayer-core`
 
 Tier 1, the HTTP API and the verdict store.
 
@@ -986,15 +986,16 @@ Start the core HTTP server.
 Page: [Core](../runtime/core.md).
 
 ```
-usage: nthlayer-core serve [-h] [--host HOST] [--port PORT]
+usage: nthlayer-core serve [-h] [--host HOST] [--port PORT] [--insecure-no-auth]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
-| `--host HOST` |  | `0.0.0.0` |
+| `--host HOST` | interface to bind (default 127.0.0.1). Any non-loopback address needs NTHLAYER_CORE_TOKENS_FILE or --insecure-no-auth | `127.0.0.1` |
 | `--port PORT` |  | `8000` |
+| `--insecure-no-auth` | serve every caller without a token, on any interface; logged at startup and reported by GET /whoami |  |
 
-## nthlayer-workers 5.7.1: `nthlayer-workers`
+## nthlayer-workers 9.1.0: `nthlayer-workers`
 
 Tier 2, the worker process and the deployment gate.
 
@@ -1008,13 +1009,13 @@ usage: nthlayer-workers [-h] [-V] {serve,gate} ...
 
 ### `nthlayer-workers serve`
 
-Start the workers process (all modules).
+Start the workers process.
 
 Page: [Workers](../runtime/workers.md).
 
 ```
 usage: nthlayer-workers serve [-h] [--core-url CORE_URL] [--instance-id INSTANCE_ID]
-                              [--prometheus-url PROMETHEUS_URL]
+                              [--modules NAME[,NAME...]] [--prometheus-url PROMETHEUS_URL]
                               [--collect-interval COLLECT_INTERVAL]
                               [--drift-interval DRIFT_INTERVAL]
                               [--topology-interval TOPOLOGY_INTERVAL]
@@ -1037,7 +1038,8 @@ usage: nthlayer-workers serve [-h] [--core-url CORE_URL] [--instance-id INSTANCE
 | Argument | Description | Default |
 |---|---|---|
 | `--core-url CORE_URL` | Core API URL (default: http://localhost:8000) | `http://localhost:8000` |
-| `--instance-id INSTANCE_ID` | Instance ID for heartbeats (default: workers-1) | `workers-1` |
+| `--instance-id INSTANCE_ID` | This process's name in heartbeats and leases (default: workers-1) | `workers-1` |
+| `--modules NAME[,NAME...]` | Run only these modules (default: all). A component name selects all of its modules. One process runs a module at a time; another that names it stands by. Give each process its own --instance-id. Modules: observe.collect, observe.drift, observe.topology, correlate.session, correlate.topology, correlate.contract, learn.outcome, learn.retrospective, measure, respond |  |
 | `--prometheus-url PROMETHEUS_URL` | Prometheus URL (default: http://localhost:9090) | `http://localhost:9090` |
 | `--collect-interval COLLECT_INTERVAL` | SLO collection + portfolio cycle interval in seconds (default: 60) | `60` |
 | `--drift-interval DRIFT_INTERVAL` | Drift analysis cycle interval in seconds (default: 1800) | `1800` |
@@ -1065,7 +1067,8 @@ Page: [Deploy protection](../protect/index.md#the-gate-nthlayer-workers-gate).
 
 ```
 usage: nthlayer-workers gate [-h] --service SERVICE [--tier TIER] [--commit-sha COMMIT_SHA]
-                             [--core-url CORE_URL]
+                             [--core-url CORE_URL] [--max-evidence-age SECONDS]
+                             [--allow-missing-evidence]
 ```
 
 | Argument | Description | Default |
@@ -1074,8 +1077,10 @@ usage: nthlayer-workers gate [-h] --service SERVICE [--tier TIER] [--commit-sha 
 | `--tier TIER` | Service tier (default: resolved from manifest) |  |
 | `--commit-sha COMMIT_SHA` | Commit SHA (informational) |  |
 | `--core-url CORE_URL` | Core API URL (default: http://localhost:8000) | `http://localhost:8000` |
+| `--max-evidence-age SECONDS` | A reading older than this is not evidence; with none newer, the gate cannot evaluate and exits 1 (default: 180, three collect intervals) | `180.0` |
+| `--allow-missing-evidence` | With no fresh reading, answer WARNING (exit 0) instead of exit 1; the JSON decision records that it was used |  |
 
-## nthlayer-workers 5.7.1: `nthlayer-learn`
+## nthlayer-workers 9.1.0: `nthlayer-learn`
 
 The second console script in nthlayer-workers. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`) directly, not through core; see [Workers](../runtime/workers.md#nthlayer-learn).
 
@@ -1159,7 +1164,7 @@ usage: nthlayer-learn recommendations [-h] (--incident INCIDENT | --from FROM_PA
 | `--include INCLUDE` | Comma-separated rec ids to apply; mutually exclusive with --exclude. Requires --apply-to. |  |
 | `--exclude EXCLUDE` | Comma-separated rec ids to skip; mutually exclusive with --include. Requires --apply-to. |  |
 
-## nthlayer-workers 5.7.1: `python -m nthlayer_workers.observe`
+## nthlayer-workers 9.1.0: `python -m nthlayer_workers.observe`
 
 The observe module's own command line. It has no console script, and its usage line still says `nthlayer-observe`, a retired repo's name (opensrm-dhd5). None of these commands talks to core; see [Deploy protection](../protect/index.md#the-observe-commands).
 
@@ -1401,9 +1406,9 @@ usage: nthlayer-override-adapter serve [-h] [--config CONFIG] [--host HOST] [--p
 
 ## Sources
 
-- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
+- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
 - Console scripts: each package's installed entry points; in source, nthlayer-generate `pyproject.toml:128-130`, nthlayer-core `pyproject.toml:48-49`, nthlayer-workers `pyproject.toml:92-94`, nthlayer-bench `pyproject.toml:36-37`, nthlayer-override-adapter `pyproject.toml:37-38`. Meta-package contents: [Installation](../getting-started/installation.md).
-- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
+- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py` (`build_parser`); nthlayer-workers `src/nthlayer_workers/cli.py` (`build_parser`), `src/nthlayer_workers/learn/cli.py`, `src/nthlayer_workers/observe/cli.py`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
 - `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`: nthlayer-generate `src/nthlayer_generate/demo.py:79-86` (sample data), `:103-175`, `:238-265` (v7.2.3); run with nthlayer-generate 7.2.3 outside a source tree.
 - `grafana`: nthlayer-generate `src/nthlayer_generate/demo.py:301-348`, `:387-403` (v7.2.3).
 - `prometheus-alerts`: nthlayer-generate `src/nthlayer_generate/demo.py:353-373` (v7.2.3); `nthlayer prometheus-alerts --technology postgres --limit 2` with nthlayer-generate 7.2.3.

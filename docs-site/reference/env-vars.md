@@ -50,6 +50,8 @@ sources:
     - nthlayer-generate:TRAVIS
     - nthlayer-core:NTHLAYER_STORE_PATH
     - nthlayer-core:NTHLAYER_MANIFESTS_DIR
+    - nthlayer-core:NTHLAYER_CORE_TOKENS_FILE
+    - nthlayer-core:NTHLAYER_RETENTION_INTERVAL_SECONDS
     - nthlayer-workers:NTHLAYER_MODEL
     - nthlayer-workers:RESPOND_APPROVED_ACTIONS
     - nthlayer-workers:NTHLAYER_WEBHOOK_ALLOWLIST
@@ -134,8 +136,10 @@ Paths are under `src/nthlayer_core/`.
 
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
-| `NTHLAYER_STORE_PATH` | `nthlayer.db` | `server.py:90` | [Core](../runtime/core.md) |
-| `NTHLAYER_MANIFESTS_DIR` | unset: the catalogue is empty | `server.py:104` | [Core](../runtime/core.md) |
+| `NTHLAYER_STORE_PATH` | `nthlayer.db` | `server.py:121` | [Core](../runtime/core.md) |
+| `NTHLAYER_MANIFESTS_DIR` | unset: the catalogue is empty | `server.py:135` | [Core](../runtime/core.md) |
+| `NTHLAYER_CORE_TOKENS_FILE` | unset: no authentication, and core serves only its own machine | `auth.py:214-215`, at startup | [Core](../runtime/core.md#authentication) |
+| `NTHLAYER_RETENTION_INTERVAL_SECONDS` | `86400`; `0` turns retention off | `server.py:1917`, at startup | [Core](../runtime/core.md#retention) |
 
 Core reads nothing else, and never calls a model.
 
@@ -216,7 +220,7 @@ A model name without a `provider/` prefix is routed by its name: `claude*` goes 
 ## Sources
 
 - nthlayer-generate (v7.2.3, `e56fe6e2`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
-- nthlayer-core (main, `4652484`): `src/nthlayer_core/server.py:90`, `:104`
+- nthlayer-core (v5.7.0, `80bc284`): `src/nthlayer_core/server.py:121`, `:135`, `:1917`; `auth.py:214-215`; `grep -rn environ src/`
 - nthlayer-workers (main, `630d36f`): every file and line in its tables; `src/nthlayer_workers/cli.py:106-180` (what `serve` constructs), `respond/worker.py:355-378` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
 - nthlayer-bench (main, `005d4cc`): `src/nthlayer_bench/sre/operator_identity.py:32-60`, `cli.py:65`
 - nthlayer-override-adapter (main, `73851f0`): `src/nthlayer_override_adapter/cli.py:21`, `:52-57`, `:82`, `:93`; `app.py:27`

@@ -2,7 +2,7 @@
 
 NthLayer's commands come from several packages. `nthlayer` (also installed as `nthlayer-generate`) is the CLI of nthlayer-generate, the compiler: it reads manifests and writes files, and needs no running services. The runtime has its own commands, one per package. Every flag of every command is in the [CLI reference](../reference/cli.md).
 
-Commands below are from nthlayer-generate 7.2.3, nthlayer-core 4.6.1, nthlayer-workers 5.7.1, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
+Commands below are from nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
 
 ## nthlayer (nthlayer-generate)
 
@@ -67,7 +67,7 @@ These are in the parser and listed with their flags in the [CLI reference](../re
 | Command | Package | What it does |
 |---|---|---|
 | [`nthlayer-core serve`](../runtime/core.md) | nthlayer-core | Tier 1: the HTTP API and the only process that opens the verdict store |
-| [`nthlayer-workers serve`](../runtime/workers.md) | nthlayer-workers | Tier 2: runs the observe, measure, correlate, respond and learn modules on timers, through core |
+| [`nthlayer-workers serve`](../runtime/workers.md) | nthlayer-workers | Tier 2: runs the observe, measure, correlate, respond and learn modules, through core |
 | [`nthlayer-workers gate`](../protect/index.md#the-gate-nthlayer-workers-gate) | nthlayer-workers | The deployment gate: decides from the budget assessments in core and exits 0, 1 or 2 |
 | [`nthlayer-learn`](../runtime/workers.md#nthlayer-learn) | nthlayer-workers | Queries a verdict store file: accuracy, verdict lists, retrospectives, recommendations |
 | [`python -m nthlayer_workers.observe`](../protect/index.md#the-observe-commands) | nthlayer-workers | One-shot observe commands (drift, verify, portfolio and others); no console script, and they do not talk to core (opensrm-dhd5) |
