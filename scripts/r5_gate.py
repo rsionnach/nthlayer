@@ -149,6 +149,12 @@ class Gate:
         return sum(1 for e in self.events("reviewer_unavailable", pass_name)
                    if e.get("iteration", 1) == n)
 
+    def in_flight(self, pass_name: str) -> bool:
+        """Whether the last review of this pass the trail logs is unanswered."""
+        last = [e["event"] for e in self.trail if e.get("pass") == pass_name and e.get("event") in
+                (r5_record.DISPATCH, r5_record.UNAVAILABLE, *r5_record.RECEIPTS)][-1:]
+        return last == [r5_record.DISPATCH]
+
     def folder_inputs(self) -> dict:
         """The ``inputs`` of the gate folder's inputs.json."""
         folder = self.state.get("gate_folder")
@@ -265,13 +271,23 @@ def cmd_report_path(g: Gate, a) -> str:
     return str(path)
 
 
-def _refuse_a_review_the_inputs_moved_under(g: Gate, pass_name: str, tokens: int | None) -> None:
-    """A reviewer reads the folder, so one an input moved under may have read
-    both commits: its report is not taken, and it is UNAVAILABLE (opensrm-d7ky.12)."""
-    if not g.inputs_moved():
+def _refuse_a_review_on_unverified_inputs(g: Gate, pass_name: str, tokens: int | None) -> None:
+    """The rules a repin adds to taking a report (opensrm-d7ky.12). A review
+    ``dispatched`` refused was launched on a repin no green round 0 had
+    verified: it is not taken. A reviewer reads the folder, so one an input
+    moved under may have read both commits: it is UNAVAILABLE."""
+    moved = g.inputs_moved()
+    if not moved and not g.events(r5_record.REPIN):
         return
-    g.save({"event": "reviewer_unavailable", "pass": pass_name, "iteration": g.iteration(pass_name),
+    if not g.in_flight(pass_name):
+        raise Refused(f"no {pass_name} review was dispatched for this report: in a gate with a "
+                      "repin, dispatch it again once round0-rerun is green")
+    if not moved:
+        return
+    n = g.iteration(pass_name)
+    g.save({"event": "reviewer_unavailable", "pass": pass_name, "iteration": n,
             "reason": "a pinned input moved while the reviewer ran", "tokens_total": tokens})
+    _not_twice_unavailable(g, pass_name, n)
     raise Refused(f"{pass_name} is UNAVAILABLE: a pinned input moved while the reviewer ran. Log it "
                   "with repinned, then round0-rerun, then re-dispatch, its report to "
                   f"{g.report_path(pass_name)}")
@@ -282,7 +298,7 @@ def cmd_findings(g: Gate, a) -> str:
         raise Refused(f"pass {a.pass_name!r} is not the current pass")
     n, path = g.iteration(a.pass_name), g.report_path(a.pass_name)
     _not_twice_unavailable(g, a.pass_name, n)
-    _refuse_a_review_the_inputs_moved_under(g, a.pass_name, a.tokens)
+    _refuse_a_review_on_unverified_inputs(g, a.pass_name, a.tokens)
     try:
         result = _parse(g, a.pass_name, path, g.prior_open(a.pass_name))
     except r5_findings.ReportError as exc:
@@ -443,7 +459,7 @@ def cmd_advisory(g: Gate, a) -> str:
     _require_pass(g, a.pass_name, advisory=True)
     if any(r.get("pass") == a.pass_name for r in g.state.get("advisory_results", [])):
         raise Refused(f"advisory pass {a.pass_name!r} is already recorded")
-    _refuse_a_review_the_inputs_moved_under(g, a.pass_name, a.tokens)
+    _refuse_a_review_on_unverified_inputs(g, a.pass_name, a.tokens)
     path = g.report_path(a.pass_name)
     try:
         result = _parse(g, a.pass_name, path, [])

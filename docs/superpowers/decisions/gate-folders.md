@@ -352,7 +352,8 @@ record's `build` and `validate` hold the trail to these rules:
   UNAVAILABLE and is sent again after the re-run.
 - After a repin, no reviewer is dispatched and no CLEAN verdict is recorded
   until a re-run is green. A red one is fixed and run again, or the gate stops
-  with another verdict, such as `ESCALATED`.
+  with another verdict, such as `ESCALATED`. A review launched before the green re-run is not
+  taken: it is dispatched again.
 - The verdict's `pinned_inputs` are the inputs in force. A verdict that names
   others refuses, so a repin nobody logged cannot pass.
 

@@ -921,3 +921,85 @@ def test_a_report_from_before_an_input_moved_is_not_taken(folder_gate, tmp_path,
     assert run(root, *dispatch) == 0
     assert write_report(root, capsys, name, []).name == f"{name}-1-retry.md"
     assert run(root, *take) == 0
+
+
+@pytest.mark.parametrize("name,command", [
+    ("correctness", ("findings",)), ("clarity", ("advisory", "--verdict", "PASS"))])
+@pytest.mark.parametrize("logged", [False, True])
+def test_a_review_whose_dispatch_was_refused_is_not_taken(folder_gate, tmp_path, capsys, name,
+                                                          command, logged):
+    """`dispatched` runs after the launch, so the refused review still reports."""
+    root, repo, folder = folder_gate
+    if name == "correctness":
+        assert run(root, "pass-start", "--pass", name) == 0
+    pin(folder, MOVED)
+    if logged:
+        assert run(root, "repinned") == 0
+    dispatch = ("dispatched", "--pass", name, "--brief", brief(tmp_path))
+    take = (command[0], "--pass", name, *command[1:])
+    refused(root, *dispatch)
+    write_report(root, capsys, name, [])
+    refused(root, *take)
+    if not logged:
+        assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    refused(root, *take)  # a green re-run does not verify the review before it
+    assert run(root, *dispatch) == 0
+    assert run(root, *take) == 0
+
+
+def test_a_second_report_needs_its_own_dispatch_after_a_repin(folder_gate, tmp_path, capsys):
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    assert rerun(root, repo, results(tmp_path)) == 0
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, "correctness", []).write_text("no findings line\n")
+    assert run(root, "findings", "--pass", "correctness") == 2
+    write_report(root, capsys, "correctness", [])
+    refused(root, "findings", "--pass", "correctness")
+    assert run(root, *dispatch) == 0
+    assert run(root, "findings", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [])
+    refused(root, "findings", "--pass", "correctness")
+
+
+def test_an_input_moved_under_a_retry_makes_the_pass_not_clean(folder_gate, tmp_path, capsys):
+    """The second UNAVAILABLE of one review: surface it, no third dispatch."""
+    root, _, folder = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    dispatch = ("dispatched", "--pass", "correctness", "--brief", brief(tmp_path))
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, "correctness", []).write_text("no findings line\n")
+    assert run(root, "findings", "--pass", "correctness") == 2
+    assert run(root, *dispatch) == 0
+    write_report(root, capsys, "correctness", [])
+    pin(folder, MOVED)
+    capsys.readouterr()
+    assert run(root, "findings", "--pass", "correctness") == 2
+    said = capsys.readouterr().err
+    assert "surface it" in said and "round0-rerun" not in said
+    assert len([e for e in state_of(root)["audit_trail"]
+                if e["event"] == "reviewer_unavailable"]) == 2
+
+
+@pytest.mark.parametrize("events,want", [
+    ([], False),
+    ([("reviewer_dispatched", "clarity")], True),
+    # other events, and other passes' reviews, do not answer it
+    ([("reviewer_dispatched", "clarity"), ("tests_passed", None)], True),
+    ([("reviewer_dispatched", "clarity"), ("pass_started", "clarity")], True),
+    ([("reviewer_dispatched", "clarity"), ("findings_received", "correctness")], True),
+    ([("reviewer_dispatched", "correctness")], False),
+    ([("reviewer_dispatched", "clarity"), ("reviewer_unavailable", "clarity")], False),
+    ([("reviewer_dispatched", "clarity"), ("advisory_pass_completed", "clarity")], False),
+    ([("reviewer_dispatched", "clarity"), ("findings_received", "clarity"),
+      ("reviewer_dispatched", "clarity")], True),
+])
+def test_in_flight_reads_only_this_pass_s_reviews(events, want):
+    g = r5_gate.Gate.__new__(r5_gate.Gate)
+    g.state = {"audit_trail": [dict({"event": e}, **({"pass": p} if p else {}))
+                               for e, p in events]}
+    assert g.in_flight("clarity") is want
