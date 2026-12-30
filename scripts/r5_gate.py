@@ -288,7 +288,8 @@ def _refuse_a_review_on_unverified_inputs(g: Gate, pass_name: str, tokens: int |
     """The rules a repin adds to taking a report (opensrm-d7ky.12). A review
     ``dispatched`` refused was launched on a repin no green round 0 had
     verified: it is not taken. A reviewer reads the folder, so one an input
-    moved under may have read both commits: it is UNAVAILABLE."""
+    moved under may have read both commits: this logs it UNAVAILABLE, then
+    refuses."""
     if not g.state.get("gate_folder"):
         return
     differ, dispatch = g.inputs_moved(), g.in_flight(pass_name)

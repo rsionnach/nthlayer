@@ -3016,9 +3016,8 @@ def test_an_unavailable_reviewer_no_longer_holds_the_folder():
     assert _invalid(r5_record.build(record)) == []
 
 
-def test_a_rerun_does_not_happen_under_a_reviewer():
-    # The re-run of an earlier repin, logged with a review in flight: the
-    # dispatch itself is refused first, whichever pass it is.
+def test_a_dispatch_before_the_rerun_is_refused_first():
+    # So no re-run is ever logged with a review in flight.
     record = _repinned(REPIN, RERUN)
     trail = record["audit_trail"]
     i = trail.index(RERUN)
@@ -3128,7 +3127,7 @@ def test_a_repin_commit_before_the_first_review_moves_the_gate_s_head(events):
         ("preflight", HEAD0), ("review", FIX1), ("review", FIX1), ("review", FIX1)]
 
 
-def test_a_gate_that_stops_on_its_repin_ends_at_the_repin_s_repin_commit():
+def test_a_gate_that_stops_on_its_repin_ends_at_the_repin_s_commit():
     stop = verdict_ev("09:00", "ESCALATED", pinned=REPINNED)
     built = r5_record.build(_before_the_first_review(_repin_commit("01:00"), REPIN, RED_RERUN,
                                                      verdict=stop))

@@ -292,7 +292,7 @@ The schema:
 fixes_applied | tests_passed | tests_failed | commit_made | pass_completed
 | reviewer_unavailable | supervisor_blocked | supervisor_completed | worktree_removed |
 worktree_remove_failed | advisory_pass_completed | provenance_checks_skipped
-| round0_completed | verdict_recorded`.
+| round0_completed | verdict_recorded | input_repinned | round0_rerun`.
 
 `version` is now `2` — the schema gained `advisory_passes`, `advisory_results`,
 and the `provenance` pass-summary keys below. Version-1 state files (the 21
@@ -1022,7 +1022,9 @@ A batch of one is the single-bead gate: run it without `--batch` (item 10).
 
 Decision: `nthlayer/docs/superpowers/decisions/gate-folders.md`. `<BEAD>` is the
 gate's target (the batch bead under `--batch`), `<REPO>` its repo, `<BRANCH>`
-the branch under gate, `G=<ECOSYSTEM_ROOT>/.claude/bin/eco-gate.sh`. The roster,
+the branch under gate, `G=<ECOSYSTEM_ROOT>/.claude/bin/eco-gate.sh` (in this
+section only) and `GT=<ECOSYSTEM_ROOT>/.claude/bin/r5-gate.sh`, which the
+transitions table calls `$G`. The roster,
 the fix loop, the record and the lock are unchanged. These are the deltas:
 
 - **Pre-flight, after the lock (0) and the range (2).** Fetch the gated repo
@@ -1067,7 +1069,7 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
   # round 0 again in $F/<REPO>: every step and the provenance checks, as in Round 0
   $GT round0-rerun --repo <REPO> --target <BEAD> --checkout "$F/<REPO>" --results <FILE>
   ```
-  `$GT` is `<ECOSYSTEM_ROOT>/.claude/bin/r5-gate.sh`. `<FILE>` holds exactly
+  `<FILE>` holds exactly
   `{started, steps, checks, findings}`, measured as for `round0_completed`; the
   tool adds the head, the inputs and the verdict. Exit 2 with "round 0 is red"
   means it was logged red: fix, commit, log the commit and re-run, or stop the

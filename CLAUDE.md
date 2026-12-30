@@ -473,12 +473,12 @@ examples, generator-specific scripts.
     for core, workers, bench, override-adapter and generate, the newest
     completed `common-main-canary.yml` run on `main` (red when it did not
     succeed, none finished in 48 hours, or the workflow is missing) and
-    `scripts/common_floor_tag.py` compared with core's by git blob SHA, and
-    the newest weekly `lock-refresh.yml` run (opensrm-hecqw; red when it
-    failed or is over 8 days old; a consumer that has not copied the workflow
-    yet is not red, and `LOCK_REFRESHERS` names those that have); a failed read is red, never green. `--issue` keeps one front-door issue
-    with a fixed title open while red and closes it on green. Standard
-    library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
+    `scripts/common_floor_tag.py` compared with core's by git blob SHA. It also
+    reads the newest weekly `lock-refresh.yml` run (opensrm-hecqw): red when it
+    failed or is over 8 days old. A consumer that has not copied the workflow
+    yet is not red; `LOCK_REFRESHERS` names those that have. A failed read is
+    red, never green. `--issue` keeps one front-door issue with a fixed title
+    open while red and closes it on green. Standard library and `gh`. Tests: `test/test_canary_watch.py`, on the runner's
     Python and on 3.9.
   - `meta-resolve-check.sh` — fails when `pip install nthlayer` would
     hold a tier below its newest in-range release, or a tier's newest

@@ -218,12 +218,12 @@ merge queue's round 0 stays in ``merge_verified``.
 
 ``from`` is the commit in force for that member. A re-run names every input in
 force, ``started`` at or after the repin it answers, and its ``head`` is the
-gate's, as the logged commits moved it. In a gate with a repin that includes a
-commit before the first review (a floor bump made for the repin), which
-otherwise is no part of the rounds. ``build`` and ``validate`` hold the trail
-to three rules. No input moves, and round 0 does not re-run, while a reviewer
-is in flight (it reads the folder). After a repin, no reviewer is dispatched until a re-run is
-green (``repin_unverified``); a red one is fixed and run again, or the gate
+gate's, as the logged commits moved it. When the gate has a repin, a commit
+logged before the first review (a floor bump) moves that head too; without one
+it does not. ``build`` and ``validate`` hold the trail to three rules. No input
+moves, and round 0 does not re-run, while a reviewer is in flight (it reads the
+folder). After a repin, no reviewer is dispatched until a re-run is green
+(``repin_unverified``); a red one is fixed and run again, or the gate
 stops. A CLEAN verdict needs the same; any other state may stop there. A
 malformed or misplaced event is ``bad_repin``.
 
@@ -451,7 +451,7 @@ REFUSALS = {
                                "0's, as every input_repinned moved them (opensrm-d7ky.12)",
     "bad_gate_folder": "a state's gate_folder is present but not a non-empty string, "
                        "which would leave the folder flow's rules unknown (opensrm-d7ky.2)",
-    "round_after_verdict": "a round 0, dispatch, receipt, fix, commit or batch event "
+    "round_after_verdict": "a round 0, repin, dispatch, receipt, fix, commit or batch event "
                            "follows the verdict_recorded",
     "bad_batch_event": "a batch_declared or member_dropped event is malformed, out of "
                        "order or contradicts the batch (opensrm-thm6.3)",
