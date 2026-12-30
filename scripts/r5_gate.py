@@ -36,7 +36,7 @@ from the trail, never from the caller.
     round0-rerun --checkout DIR --results FILE
                                   round0_rerun for DIR's HEAD on the folder's inputs. FILE
                                   is JSON: {started, steps, checks, findings}, as round 0's,
-                                  started after the repin.
+                                  started after the repin and after HEAD's commit.
                                   DIR's HEAD must be the gate's: log its commits first.
                                   Exit 2 when it is red: it is logged, and no reviewer or
                                   verdict may follow until a re-run is green
@@ -424,6 +424,11 @@ def cmd_round0_rerun(g: Gate, a) -> str:
                   "pinned_inputs": g.folder_inputs()}, **results)
     event["verdict"] = r5_record.round0_verdict(event)
     g.inputs_in_force(event)
+    # The commit's own time, not its commit_made's: it may be logged after the run.
+    made = git(checkout, "show", "-s", "--format=%cI", "HEAD")
+    if r5_record._instant(event["started"]) < r5_record._instant(made):
+        raise Refused(f"these results started at {event['started']}, before HEAD was committed "
+                      f"({made}): run round 0 on it")
     try:  # the trail with it must derive: its head is the gate's, every commit logged
         r5_record.derive_rounds(dict(g.state, audit_trail=g.trail + [event]))
     except r5_record.BuildRefused as exc:

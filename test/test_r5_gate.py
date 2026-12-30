@@ -1079,3 +1079,23 @@ def test_an_unreadable_repin_history_is_refused(folder_gate, tmp_path, capsys, h
     write_report(root, capsys, "correctness", [])
     eco_gate.write_inputs(folder, {"inputs": PINS, "history": history})
     refused(root, "findings", "--pass", "correctness")
+
+
+@pytest.mark.parametrize("started,taken", [
+    ("2098-12-31T23:59:59Z", False), ("2099-01-01T00:00:00Z", True),
+    ("2099-01-01T01:00:00+02:00", False),  # 23:00Z the day before
+])
+def test_round0_rerun_refuses_results_from_before_its_commit(folder_gate, tmp_path, monkeypatch,
+                                                             started, taken):
+    root, repo, folder = folder_gate
+    pin(folder, MOVED)
+    assert run(root, "repinned") == 0
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
+    commit(repo, "a.py", "x = 3\n", f"fix: raise the floor · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    command = ("round0-rerun", "--checkout", str(repo), "--results",
+               results(tmp_path, started=started))
+    if taken:
+        assert run(root, *command) == 0
+    else:
+        refused(root, *command)
