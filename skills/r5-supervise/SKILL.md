@@ -2,13 +2,13 @@
 name: r5-supervise
 description: >-
   Supervises a sequential 3-pass Rule-of-Five review (Correctness / Edge Cases /
-  Fixture Provenance) plus advisory Clarity and Excellence reads on a target
+  Fixture Provenance), after advisory Clarity and Excellence reads, on a target
   bead. Wraps the existing
   rule-of-five-review skill: each blocking pass dispatches a fresh reviewer
   subagent, applies the resulting fixes, runs pytest + ruff + mypy in affected
   repos, commits with a structured message, then re-dispatches until zero
-  findings. Closes the bead once all three blocking passes are clean and the
-  advisory reads have not escalated. Activate when the user
+  findings. Closes the bead once the advisory reads are settled and all three
+  blocking passes are clean. Activate when the user
   invokes /r5-supervise <bead-id> or asks to "supervise the R5 review."
 ---
 
@@ -17,11 +17,16 @@ description: >-
 Automates the manual sequential R5 discipline. Runs in main thread (this
 session); dispatches reviewer subagents one at a time per pass.
 
-## Pass roster (revised 2026-11-12)
+## Pass roster (revised 2026-11-12; order revised 2026-12-30)
 
-Blocking, in order: **correctness → edge-cases → provenance**.
-Then **clarity** and **excellence**, advisory: one dispatch each on the final
-tree, no fix-loop, never block close.
+First **clarity** and **excellence**, advisory: one dispatch each on the tree
+round 0 passed, then one fold-in commit, no fix-loop.
+Then blocking, in order: **correctness → edge-cases → provenance**.
+
+The advisory reads ran last until 2026-12-30 [opensrm-v72rq]. No blocking lens
+could then read a fix for their notes, so a note whose fix changed behaviour
+became a bead and a gate of its own. First, their fold-in is reviewed by all
+three blocking lenses. The cost: they do not see the blocking passes' fixes.
 
 Clarity moved to the advisory roster on 2026-11-12 [opensrm-6kqs.11, R5 Gate
 v2 spec v1.9 Phase A bead 9, R5-R12]: over corpus-v1's 91 records it was 256
@@ -118,7 +123,11 @@ if any fail:
 
 1. **bead exists and is reviewable.** Run `bd show <bead-id>` (from
    `opensrm/`). Confirm `status` is `open` or `in_progress`. Read
-   `description` for context.
+   `description` for context. **A P3 or P4 bead is not gated alone**
+   [opensrm-v72rq]: without `--batch`, abort and point to `/lane` section 2,
+   unless the user named this bead for a gate, it is urgent, or it blocks other
+   work. Say which in the final summary. Not under `--dry-run`, and not when
+   resuming a gate already in flight.
 2. **diff range identified.** If `--base`/`--head` not provided:
    - For each member repo (every directory in the root CLAUDE.md "Active
      members" table, `nthlayer/` and `opensrm/` included), and for the
@@ -362,7 +371,8 @@ affected repo, in its checkout at HEAD (the dry-run worktree in dry-run mode):
    still build, with no `preflight` object. Log it before any `pass_started`:
    the preflight round must be round 1.
 4. **Decide.**
-   - Every tool green and no check hit: round 0 is clean; start pass 1.
+   - Every tool green and no check hit: round 0 is clean; run the advisory
+     stage, then pass 1.
    - A tool red, a check hit, or a check that could not run: the gate ENDS here
      (verdict `PREFLIGHT_FAILED`). Log `verdict_recorded` with state
      `PREFLIGHT_FAILED` (Final step 0a's shape, for the commit round 0 ran on), before the archive.
@@ -428,7 +438,51 @@ command instead. `init`, `preflight_drift_checked`, `batch_declared`,
 Reports live in `<ECOSYSTEM_ROOT>/.claude/r5-reports/<bead-id>/`. A refusal
 (exit 2) names its reason: fix the cause, never fall back to jq.
 
+## Advisory stage — clarity, then excellence, before pass 1
+
+After a clean round 0 and before any `pass-start` [opensrm-v72rq], dispatch
+each entry of the state file's `advisory_passes`, in order, **once**, both on
+the head round 0 passed: no commit between the two. Refresh the lock before
+each, as with any dispatch. Each one follows every rule below; `<pass>` is the
+entry.
+
+- Template: `~/.claude/skills/rule-of-five-review/<pass>-reviewer.md`.
+- Same brief shape as Step 3, with the line: `This pass is ADVISORY and runs
+  before the blocking passes. Report findings; it is not looped on and will not
+  block bead close.`
+- **No fix-loop. No re-dispatch for its findings.**
+- Save and parse the report as in Step 4 with the pass's lens (an advisory
+  lens is never UNPROVEN). Exit 2: re-dispatch once; a second exit 2 logs
+  `{ts, event: "reviewer_unavailable", pass: <pass>}` and proceeds, because an
+  advisory pass never blocks.
+- Append `{ts, event: "advisory_pass_completed", pass: <pass>, counts,
+  findings, verdict: "<PASS|SHIP IT|...>"}` (counts and findings from the
+  parser; the verdict word from the prose) and push a record into
+  `advisory_results`.
+
+**Then settle the notes of both, once**, by "A bug or note found on the way" in
+`nthlayer/docs/r5-gate.md`: fix, drop with a "Not done" line in the PR body, or,
+only where that rule says so, file. Confirm a claim before you edit for it.
+Behaviour may change here, with a test for it: all three blocking lenses still
+read the result. Make ONE fold-in commit, `r5(advisory): <N> notes · <bead-id>`,
+run Step 6's tests and Step 7b's checks on it, and log them after it
+(`$G commit`, then `$G tests` for each). A red suite is handled as in Step 6.
+No notes worth fixing: no commit, go to pass 1.
+
+**The tool's ESCALATE** (NEEDS WORK from excellence, FAIL from clarity, or a
+CRITICAL from either) must be settled before pass 1. Fix it in the fold-in, and
+the blocking lenses check the fix. If you dispute it or cannot fix it there, set
+`status: "awaiting_user_confirmation"`, surface the finding, and ask.
+
+In dry-run mode there is no fold-in: report the notes and go to pass 1.
+
+If an advisory dispatch itself fails, log it and go on to pass 1. An advisory
+pass must never be able to block a clean gate.
+
 ## Pass loop
+
+Starts once the advisory stage is settled. Its reviewers read the diff to the
+gate's current head, the advisory fold-in included.
 
 For each `pass_name` in `["correctness", "edge-cases", "provenance"]`:
 
@@ -614,7 +668,13 @@ bash <ECOSYSTEM_ROOT>/.claude/hooks/r5-lock.sh refresh r5-supervise --repo <REPO
 ```
 
 For each CRITICAL and IMPORTANT finding in the open set (skip MINOR unless
-trivially addressable in passing), apply the recommended change.
+trivially addressable in passing), apply the recommended change. A MINOR you
+skip, and a bug you notice outside the findings, follow "A bug or note found on
+the way" in `nthlayer/docs/r5-gate.md`: fixed here if it fits, else dropped with
+a "Not done" line in the PR body, or filed when that rule says so. A fix that
+is not for a finding is its own commit, made and logged (`$G commit`, then
+`$G tests`) before the next review is dispatched. None after provenance's last
+review.
 
 **UNPROVEN first.** A blocking finding whose fingerprint is in `unproven` (its
 `verification_level` is below the floor) still blocks, but verify it before
@@ -757,49 +817,15 @@ it is the count of shipped behaviours that had no test at all.
 Set `current_pass = null` before continuing (this signals the parallel-
 block hook that a new dispatch is allowed).
 
-## Advisory stage — clarity, then excellence
-
-After all the blocking passes are clean, dispatch each entry of the state
-file's `advisory_passes`, in order, **once**, on the final tree (the blocking
-fixes included): clarity then excellence under the current roster, excellence
-alone for a state started before 2026-11-12. Refresh the lock before each, as
-with any dispatch. Each one follows every rule below; `<pass>` is the entry.
-
-- Template: `~/.claude/skills/rule-of-five-review/<pass>-reviewer.md`.
-- Same brief shape as Step 3, with the line: `This pass is ADVISORY. Report
-  findings; they will not be auto-fixed and will not block bead close.`
-- **No fix-loop. No re-dispatch. No commit.** Do not apply its fixes.
-- Save and parse the report as in Step 4 with the pass's lens (an advisory
-  lens is never UNPROVEN). Exit 2: re-dispatch once; a second exit 2 logs
-  `{ts, event: "reviewer_unavailable", pass: <pass>}` and proceeds, because an
-  advisory pass never blocks.
-- Append `{ts, event: "advisory_pass_completed", pass: <pass>, counts,
-  findings, verdict: "<PASS|SHIP IT|...>"}` (counts and findings from the
-  parser; the verdict word from the prose) and push a record into
-  `advisory_results`.
-
-Two escalations, both questions rather than gates:
-
-- **Verdict is NEEDS WORK** (excellence) **or FAIL** (clarity), or either reports a CRITICAL: do not auto-close. Set
-  `status: "awaiting_user_confirmation"`, surface the finding and which blocking
-  lens should have caught it, and ask. A CRITICAL here is rare — 0 in 18 recorded
-  runs — so treat one as a signal that a blocking lens has a gap, not just as a
-  fix to apply.
-- **Anything else** (the expected case): proceed to auto-close. Carry the
-  advisory findings into the final summary as advice, unactioned.
-
-If an advisory dispatch itself fails, log it and proceed to close. An advisory
-pass must never be able to block a clean gate.
-
 ## Final step — auto-close
 
 After all 3 blocking passes complete with `findings_count_final == 0` and the
-advisory stage has run without escalating:
+advisory stage was settled:
 
 0a. **Record the verdict** [opensrm-6kqs.6, R5-R49]. The gate's outcome is
    settled: no review, fix or commit may follow this event (r5_record refuses
-   one, `round_after_verdict`). Advisory fixes you mean to fold in go BEFORE
-   it; a change after it needs the bead gated again, because `bd close` and
+   one, `round_after_verdict`). Advisory fixes went in before pass 1; a
+   change after the verdict needs the bead gated again, because `bd close` and
    the `gh pr merge` hook both check the tree. In the gated repo (a gate over
    several repos records no verdict and cannot close by this step: stop and
    ask the user, CLAUDE.md gates each repo on its own):
@@ -836,7 +862,7 @@ advisory stage has run without escalating:
 1. `bd close <bead-id>` from `opensrm/` with a reason summarising the
    supervisor run (per-pass findings counts, total commits, fix
    iterations, test status, provenance mutation counts, and a one-line
-   note of any unactioned advisory findings).
+   note of what was fixed in passing and what was not done).
 2. Append `{ts, event: "bead_closed", reason: <summary>}` to audit_trail.
 3. Set `status: "completed"`.
 3a. **Archive** the gate. Never overwrite an archive: a bead gated once per
@@ -943,10 +969,15 @@ without args):
    dirty, show the user the diff and confirm before `git checkout -- .` — the
    mutation is indistinguishable from real uncommitted work by inspection alone,
    and only they know which it is.
-3. If `current_pass == null` and `len(completed_passes) < len(passes)`, start the
-   next pass.
-4. If `len(completed_passes) == len(passes)` and `advisory_results` is short of `advisory_passes`, run the missing
-   advisory stage.
+3. If `current_pass == null` and no blocking pass has started, and an entry of
+   `advisory_passes` has neither an `advisory_results` record nor two
+   `reviewer_unavailable` events, run the rest of the advisory stage. When every
+   one has, check the tree before pass 1: a dirty tree is a fold-in cut short.
+   Finish it, or undo it with the user's agreement.
+4. If `current_pass == null` and `len(completed_passes) < len(passes)`, start the
+   next pass. A gate that started a blocking pass before its advisory reads (the
+   order until 2026-12-30) finishes that way: run the missing reads after the
+   last blocking pass, and fold in only what changes no behaviour.
 5. If `len(completed_passes) == len(passes)` and `status == awaiting_user_confirmation`,
    re-prompt for close confirmation.
 
@@ -1114,10 +1145,10 @@ the fix loop, the record and the lock are unchanged. These are the deltas:
 
 - Run reviewers in parallel (the parallel-block hook enforces this; the
   skill writes `current_pass` before dispatch as the hook's signal).
-- Address MINOR findings (advisory; mention in the final summary but
-  don't loop on them).
-- Apply or loop on excellence findings (advisory stage — reported, never fixed
-  automatically, never blocking).
+- Loop on MINOR findings or advisory notes. Each is fixed once, dropped with a
+  line in the PR body, or, when the rule allows it, filed.
+- File polish. "A bug or note found on the way" in `nthlayer/docs/r5-gate.md`
+  says what becomes a bead [opensrm-v72rq].
 - Decide design questions (escalates; design-question runs do NOT auto-close).
 - Run on uncommitted working trees (pre-flight rejects).
 - Commit a provenance mutation. The post-pass tree check exists precisely to

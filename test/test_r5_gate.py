@@ -20,6 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import eco_gate  # noqa: E402
+import r5_baseline  # noqa: E402
 import r5_findings  # noqa: E402
 import r5_gate  # noqa: E402
 import r5_record  # noqa: E402
@@ -181,6 +182,47 @@ def test_a_whole_gate_builds_a_record_that_checks_clean(gate, tmp_path, capsys):
     record = r5_record.build(st)
     assert r5_record.validate(record)["valid"]
     assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
+
+
+def test_advisory_reads_can_run_before_the_blocking_passes(gate, tmp_path, capsys):
+    """The order since opensrm-v72rq: clarity and excellence on the head round
+    0 passed, one fold-in commit, then the blocking passes. The record builds,
+    every blocking round names the fold-in as its head, and the verdict is for
+    the fold-in's tree."""
+    root, repo = gate
+    before = git(repo, "rev-parse", "HEAD")
+    for name in ("clarity", "excellence"):
+        assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+        write_report(root, capsys, name, [finding("MINOR", "rename x", lens=name)])
+        assert run(root, "advisory", "--pass", name, "--verdict", "PASS") == 0
+    folded = commit(repo, "a.py", "y = 2\n", f"r5(advisory): 2 notes · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    assert run(root, "tests") == 0
+    for name in ("correctness", "edge-cases"):
+        clean_pass(root, tmp_path, capsys, name)
+    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", "mutations_run=4",
+               "mutations_survived=0")
+    assert run(root, "verdict", "--checkout", str(repo)) == 0
+    assert run(root, "close", "--reason", "clean") == 0
+
+    st = state_of(root)
+    # The fold-in belongs to no blocking pass, and none of them needed a fix.
+    assert [(s["name"], s["fix_iterations"], s["commit_shas"]) for s in st["completed_passes"]] == [
+        ("correctness", 0, []), ("edge-cases", 0, []), ("provenance", 0, [])]
+    record = r5_record.build(st)
+    assert r5_record.validate(record)["valid"]
+    assert [(r["kind"], list(r["lenses"]), r["head"]) for r in record["rounds"]] == [
+        ("preflight", ["provenance"], before),
+        ("review", ["clarity"], before), ("review", ["excellence"], before),
+        ("fix", [], folded),
+        ("review", ["correctness"], folded), ("review", ["edge_cases"], folded),
+        ("review", ["provenance"], folded)]
+    assert record["verdict"]["head_sha"] == folded
+    assert r5_record.check(record, git(repo, "rev-parse", "HEAD^{tree}"))["ok"]
+    assert not r5_record.check(record, git(repo, "rev-parse", f"{before}^{{tree}}"))["ok"]
+    row = r5_baseline.analyse_record(record)
+    assert {k: v["reviews"] for k, v in row["lenses"].items()} == dict.fromkeys(
+        ("clarity", "excellence", "correctness", "edge-cases", "provenance"), 1)
 
 
 # ---------------------------------------------------------------- refusals

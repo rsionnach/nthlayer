@@ -79,8 +79,21 @@ A lane works in batches [opensrm-thm6]. From the ready beads labelled
 `repo:<repo>` (never `repo:cross`: those run in the nthlayer-common lane, the
 shared repo gated and released first), pick the highest-priority theme and every
 ready bead sharing it, under the soft cap: 5 members, ~400 changed lines with
-goldens and lockfiles excluded. Over it is a note, not a refusal. A single bead
-is right only when nothing ready shares its theme, or it is urgent.
+goldens and lockfiles excluded. Over it is a note, not a refusal. A single P0,
+P1 or P2 bead is right only when nothing ready shares its theme, or it is urgent.
+
+**Never gate a P3 or P4 bead alone** [opensrm-v72rq]: alone it costs about six
+reviews, in a batch about two and a half. In this order:
+
+1. its theme's batch, whatever that batch's priority, while under the cap;
+2. a batch of the repo's ready P3 and P4 beads, any theme, those touching the
+   same files first;
+3. leave it ready, and take other work. When it is the only ready bead left,
+   stop and report it as waiting for a batch.
+
+The exceptions are a bead that is urgent (a red `main`, a blocked release),
+that blocks other work, or that the user asks for by name. Say which in the PR
+body.
 
 ```bash
 cd <ROOT>/opensrm && bd ready --label repo:<repo> --json
@@ -115,6 +128,15 @@ opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
   characters (GitHub cuts longer subjects, and the bead id with them).
   `feat:`/`fix:` where a release should follow; front-door `scripts/` and
   `test/` take `chore`/`test`/`ci`.
+- **A bug or note found on the way** [opensrm-v72rq]: fix it in this branch when
+  it is in a file the branch already changes, small, and no contract or design
+  change; its own commit and test, a "Fixed in passing" line in the PR body.
+  File a bead only for a defect or needed work that does not fit, after
+  searching for an open one that covers it, with
+  `-l repo:<repo>,follow-up --deps discovered-from:<bead>`. Polish is fixed now
+  or dropped with a "Not done" line, never filed, and a follow-up never spawns
+  a P3 or P4 follow-up. The whole rule: `nthlayer/docs/r5-gate.md`, "A bug or
+  note found on the way".
 - `git status` before each commit; no secrets, scratch paths or private gate
   notes in the repo.
 - A decision you take ("Decide, don't block") goes in the member bead
@@ -127,7 +149,9 @@ opensrm-uyqr rewrites this section for the tool-owned bookkeeping).
 
 ## 4. Gate
 
-`/r5-supervise --batch <batch>`. Never merge before it. Every gate runs in a
+`/r5-supervise --batch <batch>`. Never merge before it. Clarity and excellence
+run first, and their notes are settled in one fold-in commit before the
+blocking passes [opensrm-v72rq]. Every gate runs in a
 gate folder (`--folder` is the default except under `--dry-run`), under its
 own lock and state, `r5-supervisor-<repo>--<batch>.lock` and
 `r5-active-<repo>--<batch>.json` (opensrm-d7ky.6). The supervisor writes the
@@ -157,7 +181,8 @@ stops the lane: report and wait.
 
 - One PR from the branch. Title: plain words summarising the batch, not a
   conventional-commit prefix. Body: the members, the decisions taken, any
-  dropped member with its reason, ending with the attribution line.
+  dropped member with its reason, "Fixed in passing" and "Not done" where there
+  is anything to list, ending with the attribution line.
 - The lane merges its own PR without asking when all three hold: the gate is
   CLEAN, every required check is green, and the PR head is the verdict's head:
   `gh pr merge <n> -R rsionnach/<repo> --merge --match-head-commit <sha>`, never

@@ -25,15 +25,15 @@ them is wrong and should be fixed, not silently preferred.
 > and until then every bead is gated on its own, as described below. See
 > "Grouped gates" at the end.
 
-## The roster (revised 2026-11-12)
+## The roster (revised 2026-11-12; order revised 2026-12-30)
 
 | # | Pass | Kind | Asks |
 |---|---|---|---|
+| — | clarity | advisory, first | Naming, structure, stale or misleading comments, duplication. |
+| — | excellence | advisory, first | Docs, API design, conventions, dependencies, compatibility. |
 | 1 | correctness | blocking | Is anything wrong, broken, or a contract mismatch with a caller? |
 | 2 | edge-cases | blocking | Empty input, boundaries, concurrency, partial failure, rollback, config edges. |
 | 3 | fixture provenance | blocking | Do the tests exercise reality? Mutation kill check, silent skips, fixture shapes traced to the spec. |
-| — | clarity | advisory | Naming, structure, stale or misleading comments, duplication. |
-| — | excellence | advisory | Docs, API design, conventions, dependencies, compatibility. |
 
 The blocking passes run **in that order, one at a time, never in parallel**.
 Each is a fix-loop: review, fix, run the suite, commit, re-review the same
@@ -43,11 +43,21 @@ and decides nothing. Three fix iterations without converging escalate to a
 human. MINOR findings are fixed in passing
 when trivial and otherwise listed, never looped on.
 
-Clarity and excellence each run **once**, on the final tree, after the three
-blocking passes are clean. Their findings are reported and never auto-fixed,
-and neither can hold a bead open. A CRITICAL, a FAIL from clarity or a NEEDS
-WORK from excellence is escalated as a question, read as a sign that a blocking
-lens has a gap.
+Clarity and excellence each run **once**, after a clean round 0 and before the
+first blocking pass, both on the same tree. Their notes are then settled in one
+go, by the rule in "A bug or note found on the way": fixed in one fold-in
+commit, dropped with a line in the PR, or, rarely, filed. Neither is looped on
+or re-reviewed, and a note left alone holds nothing open. A CRITICAL, a FAIL
+from clarity or a NEEDS WORK from excellence must be settled before the first
+blocking pass: fixed, or, when it is disputed or cannot be fixed there,
+escalated as a question.
+
+They ran last, on the final tree, until 2026-12-30 [opensrm-v72rq]. By then
+every blocking pass had ended, so no blocking lens would read a fix for one of
+their notes, and a note whose fix changed behaviour became a bead with a gate
+of its own. Run first, their fold-in is read by all three blocking lenses. The
+cost is that they do not see the blocking passes' own fixes. A gate that had
+completed a blocking pass before this change finishes in the old order.
 
 Clarity became advisory on 2026-11-12 [opensrm-6kqs.11, R5 Gate v2 spec v1.9
 Phase A bead 9, R5-R12]. Over corpus-v1's 91 source records it took 256 of the
@@ -162,6 +172,43 @@ A fix made for one lens changes what the next lens reads. Parallel passes
 review a diff that is about to change and produce fixes that collide. The
 parallel-block hook (below) refuses a second reviewer while one is in flight.
 
+## A bug or note found on the way (opensrm-v72rq)
+
+What a session does with something it finds while working a bead: a bug it
+trips over, a MINOR finding, an advisory note. A blocking finding is not
+covered: the fix loop fixes it. Decision:
+[`fewer-follow-up-beads.md`](superpowers/decisions/fewer-follow-up-beads.md).
+
+1. **Fix it in the branch** when all of these hold:
+   - it is in the gated repo, in a file the branch already changes;
+   - the fix and its test are small, about 50 lines, and do not take the
+     batch over the soft cap (a few lines are fine in a batch already over);
+   - it changes no contract and needs no design decision: no wire shape,
+     schema, CLI flag, exit code or config key;
+   - a blocking review will still read it. After provenance's last review it
+     is too late, and after the verdict it is a re-gate.
+
+   It gets its own commit with its test, its subject naming the bead or batch
+   (`fix:` where a release should carry it), and a line under "Fixed in
+   passing" in the PR body.
+2. **File a bead** when it is a defect, or work something needs, and rule 1
+   does not hold. Search the open beads first, and append to one that covers
+   it. Otherwise label the new bead `follow-up` and link it to the bead that
+   found it: `-l repo:<repo>,follow-up --deps discovered-from:<bead>`.
+3. **Drop the rest**: wording, naming, comments, log text, tidying, a
+   refactor nobody needs yet. Fix it now under rule 1, or give it a line under
+   "Not done" in the PR body. No bead.
+
+**No follow-up to a follow-up below P2.** When the bead being worked is itself
+a follow-up (the label, or a description that says another bead's gate or
+review raised it), a P3 or P4 find is fixed or dropped, never filed. Do not
+raise its priority to get round this: P2 means someone can hit it and get a
+wrong result, a lost record or a failure.
+
+Two things are always filed: part of a bead's own accepted scope that is split
+off, which is work owed and not a find, and a security defect that rule 1
+does not cover. srm/v1-only finds never are.
+
 ## Fixture provenance, concretely
 
 The provenance pass is largely mechanical, and it is the only pass that
@@ -226,7 +273,7 @@ is that tree; anything else refuses, naming the state or the mismatch
 (`scripts/r5_record.py check`). A squash, a reorder or a reworded message
 leaves the tree, and so the verdict, intact. Any change to the content after
 the verdict, one line included, refuses until the bead is gated again. That
-covers advisory fixes too: fold them in before the verdict, or re-gate. The
+covers advisory fixes too: fold them in before the first blocking pass, or re-gate. The
 one exception is a merge of `main` into the branch that the merge queue
 verified (below, opensrm-d7ky.8): the batch's own change came through it
 unchanged and round 0 is green on the merged tree.
@@ -545,7 +592,8 @@ that is the provenance pass's kill check.
 Round 0 was clean; each of the three blocking passes ended with no CRITICAL
 or IMPORTANT finding in its parsed open set; the suite, lint and round 0's
 provenance checks passed after every fix commit; and the provenance kill
-checks ran and went red. The advisory reads ran on the final tree. The
+checks ran and went red. The advisory reads ran before the blocking passes,
+and those passes read whatever was folded in from them. The
 supervisor then records a `CLEAN` verdict keyed to that tree (`tree_sha`,
 the tree of the commit the gate ended on), checks the tree being closed
 against it, and closes the bead. The same verdict is what the merge check
@@ -570,6 +618,9 @@ not change, and neither does anything above about what a gate runs.
   v1.20). A record without them is a single-bead gate.
 - **Size**: at most five members and about 400 changed lines, not counting
   goldens and lockfiles. Logged, not refused.
+- **P3 and P4 beads are gated in batches** (opensrm-v72rq): with no theme-mate,
+  one joins other ready P3 and P4 beads of its repo, whatever their theme, or
+  waits for one. Alone only when it is urgent, blocks other work, or Rob asks.
 - **A member that holds the batch back** is reverted out before the verdict
   (`member_dropped`) and returns to ready.
 - **Close and merge**: every member and the batch bead close together on the
