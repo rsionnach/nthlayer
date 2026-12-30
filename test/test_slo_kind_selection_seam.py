@@ -94,9 +94,6 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
         ("caller_guarded", "called per SLO of get_standard_slos()"),
     ("nthlayer-workers", "nthlayer_workers/correlate/prometheus.py", "verdict_to_event"):
         ("not_an_slo", "copies slo_type from a verdict's custom metadata"),
-    ("nthlayer-workers", "nthlayer_workers/correlate/worker.py",
-     "CorrelateContractModule._query_latency"):
-        ("not_an_slo", "a catalogue SLO dict, compared to latency only"),
     ("nthlayer-workers", "nthlayer_workers/learn/recommendations.py",
      "_tighten_slo_recommendations"):
         ("not_an_slo", "evaluation event dicts, slo_type 'judgment'"),
@@ -106,7 +103,7 @@ LEDGER: dict[tuple[str, str, str], tuple[str, str]] = {
     ("nthlayer-workers", "nthlayer_workers/learn/retrospective.py", "_generate_recommendations"):
         ("not_an_slo", "verdict custom metadata, slo_type 'judgment'"),
     ("nthlayer-workers", "nthlayer_workers/measure/adapters/prometheus.py", "_classical_kind"):
-        ("classifier", "measure's kind function; its caller checks judgment_type first"),
+        ("classifier", "measure's kind function; its callers check judgment_type first"),
     ("nthlayer-workers", "nthlayer_workers/measure/adapters/prometheus.py",
      "evaluation_custom_metadata"):
         ("not_an_slo", "an evaluation result's slo_type (traditional/judgment)"),
