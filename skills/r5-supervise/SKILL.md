@@ -706,7 +706,8 @@ If a finding is ambiguous or requires a design decision, **pause and ask
 the user** (this is one of the few in-flight interruptions allowed; the
 supervisor cannot guess design intent). Append `{ts, event:
 "design_question_raised", finding: ..., status: "blocked"}` and write
-state with `status: "awaiting_user_confirmation"` before asking.
+state with `status: "awaiting_user_confirmation"` before asking. Set it back to
+`in_progress` once the user has ruled: `pass-start` refuses a paused gate.
 
 After fixes: append `{ts, event: "fixes_applied", pass: pass_name,
 files_changed: [...], statuses: {<fingerprint>: <status>}}`. For every
@@ -943,8 +944,8 @@ trusted in practice — see `feedback_supervisor_invariants.md`.
 **Exception — design questions surfaced mid-run.** If a Step 5 fix
 escalated a `design_question_raised` event during a pass, the
 supervisor is not eligible for auto-close even if subsequent re-runs
-report zero findings; leave `status: "awaiting_user_confirmation"`
-and surface the question to the user.
+report zero findings; at the final step set `status:
+"awaiting_user_confirmation"` and surface the question to the user.
 
 ## Cleanup (dry-run mode)
 
