@@ -1,0 +1,70 @@
+# Consumers refresh their own lock, not Dependabot
+
+**Status:** Decided 2026-12-29 (`opensrm-qr1w`), first in nthlayer-bench. Taken
+in the nthlayer-bench lane under "decide, don't block"; reversible, see the end.
+
+## The problem
+
+Every consumer of nthlayer-common declares it as a path source
+(`[tool.uv.sources]`, `../nthlayer-common`). Dependabot reads only the files of
+the repo it runs on, so its Python run ends with
+`path_dependencies_not_reachable`. The runs of 2026-12-20 and 2026-12-28 failed
+that way in nthlayer-bench, nthlayer-core, nthlayer-workers and
+nthlayer-override-adapter, and none of the four has ever had a Python update.
+
+It went unseen because nothing depends on those runs. The cost: users install
+the newest versions the ranges allow, while CI tests the versions in `uv.lock`.
+For nthlayer-bench those were eight months old, with 15 packages a major (or a
+0.x) behind.
+
+## Decision
+
+A weekly workflow, `lock-refresh.yml`, in the consumer itself:
+
+1. Check out the repo and nthlayer-common beside it, at the tag of the declared
+   floor, as CI does.
+2. `uv lock --upgrade --no-build`: the newest versions the ranges allow, without
+   running any package's build code.
+3. Only then create the release App's token, and let `scripts/propose_lock.py`
+   push one branch (`lock-refresh`) and open or update one pull request. With
+   `GITHUB_TOKEN` the pull request would open without CI.
+
+The Python entry leaves `dependabot.yml`; the GitHub Actions entry stays.
+
+**Nothing merges it by itself.** It carries majors, and one pull request cannot
+be split by risk as Dependabot's were. Its text lists what may break first.
+
+**It never raises the nthlayer-common floor.** That stays a choice made when a
+consumer needs newer common (`dependency-pinning-and-release-cadence.md`).
+
+**A fix pushed to the branch is safe.** The job fails rather than replace a
+commit that is not its own.
+
+**The lint rules are named** in `pyproject.toml`. Ruff 0.17 selects many more
+rules by default than 0.15, so an upgrade alone would turn CI red.
+
+## Alternatives rejected
+
+- **Drop the path source.** Local work and CI both use the common checkout
+  beside the repo; without the source they would test the published one.
+- **A git source or a submodule.** Dependabot could read it, but it changes what
+  every development install uses, and adds a second place that pins common.
+- **Renovate.** Needs a Mend.io account, the reason it was dropped before.
+- **`exclude-newer`, to wait some days before taking a release.** uv writes it
+  into the lock and resolves again when a later command does not pass it too.
+- **Merging patch updates by itself.** Possible later; one pull request a week
+  is little to look at.
+
+## Consequences
+
+- The merge check (`scripts/r5_merge_check.py`) exempts Dependabot's branches,
+  not this one. Until it has a rule for a pull request that changes only
+  `uv.lock`, the owner merges these.
+- A failed run is reported only by GitHub's mail to whoever last edited the
+  schedule. Canary-watch should read this workflow as well.
+- The other consumers need the same workflow and script.
+
+## Reversing it
+
+Delete the workflow and the script, and put the `uv` entry back in
+`dependabot.yml` if Dependabot learns to read a source outside the repo.
