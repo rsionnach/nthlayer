@@ -75,7 +75,7 @@ The PagerDuty urgency column is defined but nothing in generate, core or workers
 
 ## What tier changes at run time
 
-`nthlayer-workers gate` (nthlayer-workers) uses the same warning and blocking thresholds. It reads the service's error budget from core's assessments: at or below the blocking threshold the deploy is blocked; `standard` and `low` have none, so they warn but never block. Without `--tier`, the gate takes the tier from the manifest core serves. See [Deployment gates](deployment-gates.md).
+`nthlayer-workers gate` (nthlayer-workers) uses the same warning and blocking thresholds. It reads the service's error budgets from core's assessments, and the SLO that has spent the most decides: at or below the blocking threshold the deploy is blocked; `standard` and `low` have none, so they warn but never block. Without `--tier`, the gate takes the tier from the manifest core serves. With no recent reading it does not decide, and exits `1`. See [Deployment gates](deployment-gates.md).
 
 ## Choosing a tier
 

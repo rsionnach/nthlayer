@@ -20,7 +20,7 @@ python -m nthlayer_workers.observe <command> ...
 
 **None of these commands talks to core.** None takes a core URL. They read manifest files (`--specs-dir`) and Prometheus, and write a local SQLite file (`--store`, default `assessments.db`). What they produce never reaches core, bench or the gate above.
 
-Run with nthlayer-workers 5.7.1 against the two [example manifests](../examples/checkout-api.yaml) and an empty Prometheus:
+Run with nthlayer-workers 5.7.1 (`check-deploy`: 9.1.0) against the two [example manifests](../examples/checkout-api.yaml) and an empty Prometheus:
 
 | Command | Reads | What happened |
 |---|---|---|
@@ -32,7 +32,7 @@ Run with nthlayer-workers 5.7.1 against the two [example manifests](../examples/
 | `discover --prometheus-url [--service]` | Prometheus | `Discovered 0 metrics for checkout-api`. |
 | `portfolio` | Local store | Both services listed, every SLO `NO_DATA`. |
 | `scorecard` | Local store | `checkout-api: 0/100 (NO_DATA, 2 SLOs)`. |
-| `check-deploy --service [--tier]` | Local store | `"decision": "WARNING"`, `"No budget data for 2 SLOs"`, exit 1. Against an empty store: `APPROVED`, exit 0. |
+| `check-deploy --service [--tier]` | Local store | `"decision": "WARNING"`, `"No budget data for 2 SLOs"`, exit 1. Against an empty store: `COULD_NOT_EVALUATE`, exit 1. |
 
 Two differences from `nthlayer-workers gate` matter if you script `check-deploy`: it reads the local store, not core, and it exits `1` on a warning, where the gate exits `0`. `--tier` defaults to `standard` rather than the manifest's tier.
 
@@ -44,9 +44,9 @@ Earlier versions of this page documented `nthlayer check-deploy`, `drift`, `port
 
 ## Sources
 
-- nthlayer-workers: `src/nthlayer_workers/cli.py:80-87`, `:193-201` (gate flags, exit codes)
+- nthlayer-workers: `src/nthlayer_workers/cli.py:80-87`, `_run_gate` (gate flags, exit codes)
 - nthlayer-workers: `src/nthlayer_workers/observe/__main__.py`; `src/nthlayer_workers/observe/cli.py:601-605` (`prog="nthlayer-observe"`), `:609-704` (subcommands and flags; no core URL), `:74-135` (`collect`), `:193-259` (`verify` skips services with no metrics), `:374-423` (`check-deploy` exit codes 0/1/2)
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:1-9` (the same jobs as serve modules), `src/nthlayer_workers/cli.py:124-130` (their intervals)
 - nthlayer-workers `pyproject.toml` (console scripts: `nthlayer-workers`, `nthlayer-learn` only)
 - Bead: opensrm-dhd5; docs-site audit `docs/superpowers/specs/2026-12-20-docs-site-audit.md` (protect row: commands absent from generate, no v2 gate resource)
-- Output: each command above, run from published nthlayer-workers 5.7.1 with `--specs-dir docs-site/examples` against an empty Prometheus 2.51
+- Output: each command above, run from published nthlayer-workers 5.7.1 with `--specs-dir docs-site/examples` against an empty Prometheus 2.51; `check-deploy` again from 9.1.0, run 2026-12-30

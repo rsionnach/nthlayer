@@ -5,7 +5,7 @@ The runtime is what runs after [nthlayer-generate](../getting-started/installati
 | Part | Package and command | What it does | Never does |
 |---|---|---|---|
 | [Core](core.md), tier 1: record | `nthlayer-core serve` | HTTP API and the SQLite verdict store. Serves manifests to the others. | Call a model, or edit a verdict once written. |
-| [Workers](workers.md), tier 2: think | `nthlayer-workers serve` (and `nthlayer-workers gate` for deploy gates) | One process, five modules on timers: observe, measure, correlate, respond, learn. | Touch the store directly, or act without approval by default. |
+| [Workers](workers.md), tier 2: think | `nthlayer-workers serve` (and `nthlayer-workers gate` for deploy gates) | Five modules: observe, measure, correlate, respond, learn. One process runs them all, or several share them. | Touch the store directly, or act without approval by default. |
 | [Bench](bench.md), tier 3: decide | `nthlayer-bench` | The operator's terminal UI: case queue, situation board, approve or reject respond's proposals. | Bypass core: a rejection is recorded as an override. |
 | [Override adapter](override-adapter.md), sidecar | `nthlayer-override-adapter serve` | Takes human overrides from any tool that can send a webhook and binds each to its verdict. | Store overrides itself: core keeps the record. |
 
@@ -15,12 +15,14 @@ For the picture, open the [system map](../architecture/system-map.html) in the [
 
 ## Start order
 
-1. **Core.** Wait until `GET /health` answers. Point `NTHLAYER_MANIFESTS_DIR` at your manifests, because workers read them from core, not from disk.
+1. **Core.** Wait until `GET /ready` answers 200. Point `NTHLAYER_MANIFESTS_DIR` at your manifests, because workers read them from core, not from disk.
 2. **Workers.** Their modules start posting assessments, verdicts and heartbeats to core.
 3. **Bench**, when an operator wants it. It is interactive, not a service.
 4. **Override adapter**, if overrides arrive from outside bench (a webhook from another tool).
 
 `pip install nthlayer` installs core, workers, bench and generate together; see [Installation](../getting-started/installation.md).
+
+Core serves only its own machine until you give it a tokens file. To run the parts on different hosts, set one up first and give each part a token: see [Authentication](core.md#authentication).
 
 ## With the demo
 

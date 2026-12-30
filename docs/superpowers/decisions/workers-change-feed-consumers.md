@@ -50,6 +50,34 @@ nthlayer-common 6.7.0 reads it (`iter_events(records=True)`).
    fallback. A snapshot always follows its breaches in the feed, so when one
    arrives its breaches are dropped, with no list of snapshots to search.
 
+## Added in the gate (2026-12-29)
+
+The edge-cases reviews asked what happens when core answers one of the two
+reads and not the other. One stored record that core cannot send is enough: a
+record nested too deep fails every feed page that holds it, and one NaN fails
+every list. None of this may stop a module for good, so neither read waits for
+the other without a limit. The choices were in the opensrm-iibu notes only.
+
+9. **A cursor is given up when the feed keeps failing** for 30 seconds while
+   core still lists. The reader lists, then follows from the newest row, and
+   logs `feed_cursor_given_up`. Keeping the cursor would let one record stop
+   correlate, respond and learn. Cost: with more than 1000 records of one type
+   waiting, the older ones are missed, as before 9.1. If core does not list
+   either, the cursor is kept.
+10. **A type that cannot be listed is followed unlisted.** After 30 seconds the
+    reader follows the feed from its end as it was when the wait began, and
+    goes on trying the list. A cursor whose feed and one list both fail is
+    kept for up to an hour.
+11. **On a core with no feed, a failing list is shortened.** After 15 minutes
+    the type is cut to its newest 100 records from the last 15 minutes
+    (`feed_list_shortened`). Only a 500 from core counts towards the 15
+    minutes: any other failure begins them again, since it says nothing about
+    a record. They are not saved, so a restart begins them again too.
+12. **A request that raises is made once more**, because core closes the
+    connection after a 500 it did not handle.
+13. **respond's breach fallback does not wait for a failing snapshot list.** A
+    second incident is safer than none.
+
 ## Departures from item 2
 
 - **Only respond is woken by the feed**, by a correlation snapshot or an
@@ -81,6 +109,8 @@ nthlayer-common 6.7.0 reads it (`iter_events(records=True)`).
   the rest.
 - A record the feed missed is found only if its `created_at` falls inside the
   resync's span.
+- If core reports `last_seq` 0 twice running (opensrm-ja4ai) while a type
+  cannot be listed, that type's rows before the new cursor are missed.
 
 ## Unwinds when
 

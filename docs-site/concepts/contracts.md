@@ -74,7 +74,7 @@ What it compares with what, from the code:
 - `promise.availability` against the indicator query of the service's SLO named exactly `availability`. checkout-api's SLO is named `checkout-availability`, so its availability promise is not checked.
 - `promise.latency_p99` against the indicator query of the service's latency SLO, read as seconds. A latency SLO written as a good/total ratio, like `checkout-latency-p99`, has a ratio as its indicator query, not a latency, so this comparison does not measure p99 for it.
 
-Throughput promises are not checked. Correlate's topology module has a check of dependency expectations against trace edges, but core's manifest API serves each dependency's name, type and critical flag only, without `expected_*`, so that check has nothing to compare.
+Throughput promises are not checked. Correlate's topology module checks the other side: with `--tempo-endpoint` set, it compares each dependency's `expected_availability` and `expected_latency_p99` with the traces between the two services, and reports a miss in its `topology_drift` assessment.
 
 ## Metric assumptions in generated rules
 
@@ -94,7 +94,7 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1299-1371` in 6.6.0 (dependencies; `critical` is always false)
 - nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-183` (`ContractRegistry`, warnings only), `:228-263` (expectation vs promise), `:266-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:636` (`--registry-dir`)
 - nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
-- nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `:403,449-500` (dependency guarantee check)
-- nthlayer-core: `src/nthlayer_core/catalogue.py:176-183` (dependencies served without expectations), `src/nthlayer_workers/cli.py:56,149` (interval, default 3600)
+- nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `_check_guarantee_mismatches` (dependency expectations against trace edges)
+- nthlayer-core 5.7.0: `src/nthlayer_core/catalogue.py` (`_dependency_to_dict`: expectations served as `slo`; `GET /manifests/checkout-api` run 2026-12-30); nthlayer-workers: `src/nthlayer_workers/cli.py` (interval, default 3600)
 - nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
 - `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`
