@@ -43,6 +43,7 @@ from nthlayer_bench.sre.track_record import Decision as Recorded  # noqa: E402
 from nthlayer_bench.sre.track_record import fetch_track_record  # noqa: E402
 from nthlayer_common import llm_structured  # noqa: E402
 from nthlayer_common.api_client import CoreAPIClient  # noqa: E402
+from nthlayer_common.llm_stub import is_stub_enabled  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from eval.cases import signal_lead  # noqa: E402
@@ -402,6 +403,27 @@ async def test_a_core_that_refuses_one_incident_s_writes_costs_that_one(
     assert [r["n"] for r in incidents if any(d["not_recorded"] for d in r["decisions"])] == not_recorded
 
 
+async def test_a_refused_decision_leaves_the_cascade_s_other_one_to_be_made(tmp_path):
+    mix = [("cascade", "contested")]
+    run_dir = make_run(tmp_path / "run", mix)
+    refused = []
+
+    class Client(CoreAPIClient):
+        async def _request(self, method, path, **kwargs):
+            current = night.state["current"] or {}
+            if (method, path, current.get("phase")) == ("POST", "/verdicts", "driven") and not refused:
+                refused.append(path)
+                raise httpx.ReadError("refused by the test")
+            return await super()._request(method, path, **kwargs)
+
+    async with session(run_dir, mix=mix, client=Client) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        (incident,) = night.write_report("x")["incidents"]
+        track = await fetch_track_record(night.client)
+    assert [bool(d["not_recorded"]) for d in incident["decisions"]] == [True, False]
+    assert Counter(p.decision for p in track.proposals) == {Recorded.WAITING: 1, Recorded.APPROVED: 1}
+
+
 async def test_an_earlier_incident_s_snapshot_never_stands_in_for_a_missing_one(
         tmp_path, monkeypatch):
     """Both are on the one AI service of the only cluster, and core refuses
@@ -631,6 +653,13 @@ def model(monkeypatch):
     that would refuse the request refuses it here."""
     class Model:
         requests = 0
+
+        def connect(self):
+            """A client of its own, as each process makes one."""
+            monkeypatch.setattr(llm_structured, "_anthropic_client", instructor.from_anthropic(Anthropic(
+                api_key="not-a-key",
+                http_client=httpx.Client(transport=httpx.MockTransport(self.handle)))))
+
         stop_reason = "tool_use"
 
         @staticmethod
@@ -663,9 +692,7 @@ def model(monkeypatch):
     monkeypatch.delenv("NTHLAYER_LLM_STUB")
     # The summary's, which the command sets before common is imported.
     monkeypatch.setattr(llm_structured, "DEFAULT_MODEL", night_shift.DEFAULT_MODEL)
-    monkeypatch.setattr(llm_structured, "_anthropic_client", instructor.from_anthropic(Anthropic(
-        api_key="not-a-key",
-        http_client=httpx.Client(transport=httpx.MockTransport(fake.handle)))))
+    fake.connect()
     return fake
 
 
@@ -705,6 +732,25 @@ def test_the_command_counts_a_paid_night_s_calls(tmp_path, model):
     assert (report["header"]["stopped_by"], report["done"]) == (run_loop.BY_USD, 1)
     assert report["cost"]["calls"] == model.requests > 0
     assert report["header"]["llm_stub"] is False
+
+
+def test_a_resumed_paid_night_counts_its_calls_to_the_cap(tmp_path, model, monkeypatch):
+    run_dir = make_run(tmp_path / "run", stub=False, incidents=3, max_usd=0.003 * (PER_INCIDENT + 1))
+
+    def ctrl_c(line):
+        if line.startswith("#0 "):
+            raise KeyboardInterrupt
+
+    ended = []
+    for say in (ctrl_c, print):
+        monkeypatch.setattr(night_shift, "_say", say)
+        model.connect()
+        with night_shift.core_for(run_dir) as core:
+            code = night_shift._drive_night(run_dir, core)
+        report = json.loads((run_dir / "report.json").read_text())
+        assert report["cost"]["calls"] == model.requests
+        ended.append((code, report["header"]["stopped_by"], report["done"]))
+    assert ended == [(130, "an interrupt", 1), (0, run_loop.BY_USD, 2)]
 
 
 @pytest.mark.parametrize("refusing", ["claude-sonnet-5-5", "claude-sonnet-4-20250514"])
@@ -1209,6 +1255,15 @@ def test_an_environment_a_night_must_not_run_in_is_refused(env, stub, model):
         night_shift.check_environment(env, stub, model)
 
 
+@pytest.mark.parametrize(("value", "stub"), [
+    ("canned", True), (" CANNED\n", True), ("", False), ("1", False), ("true", False), ("off", False)],
+    ids=repr)
+def test_the_stub_is_on_exactly_when_the_pipeline_s_is(monkeypatch, value, stub):
+    """Else a night taken for a stub one would call a paid model, uncounted."""
+    monkeypatch.setenv("NTHLAYER_LLM_STUB", value)
+    assert night_shift.is_stub(os.environ) == is_stub_enabled() == stub
+
+
 @pytest.mark.parametrize(("argv", "why"), [
     (["run", "--resume", "gone"], "gone"), (["bench", "gone"], "gone"),
     (["bench", "../out/run"], "../out/run"),
@@ -1416,7 +1471,7 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told, after, 
     ``| tee`` that died of the same Ctrl-C, or ``after`` incidents before.
     ``unbuffered``, a line fails as it is printed; else at the next flush."""
     out = tmp_path / "new" / "out"
-    night = subprocess.Popen(command("run", "--incidents", 9, "--out", out),
+    night = subprocess.Popen(command("run", "--incidents", 9, "--out", "new/out"), cwd=tmp_path,
                              env={**os.environ, "PYTHONUNBUFFERED": unbuffered}, stdout=subprocess.PIPE)
     try:
         _until(lambda: _state(out).get("done", 0) >= 1)
@@ -1433,6 +1488,24 @@ def test_a_night_told_to_stop_reports_and_stops_its_core(tmp_path, told, after, 
     assert not _answers(port)
     (run_dir,) = out.iterdir()
     assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
+
+
+def test_a_resumed_night_told_to_stop_does_as_a_new_one(tmp_path):
+    run_dir = make_run(tmp_path / "run", incidents=9)
+    night = subprocess.Popen(command("run", "--resume", "run", "--out", tmp_path), stdout=subprocess.DEVNULL)
+    core = None
+    try:
+        _until(lambda: _state(tmp_path)["done"] >= 1)
+        core = _state(tmp_path)["core"]
+        night.send_signal(signal.SIGTERM)
+        assert night.wait(60) == 130
+        assert not _answers(core["port"])
+    finally:
+        night.kill()
+        if core and _answers(core["port"]):
+            os.kill(core["pid"], signal.SIGKILL)
+    assert 1 <= json.loads((run_dir / "report.json").read_text())["done"] < 9
+    assert (run_dir / "workers.log").stat().st_size
 
 
 def test_a_night_stopped_while_its_core_starts_stops_that_too(tmp_path):
@@ -1482,7 +1555,7 @@ def test_bench_serves_the_run_until_it_is_stopped(tmp_path, stop, told, code):
     asyncio.run(_one_night(run_dir))
     said = tmp_path / "said"
     with open(said, "w") as to:
-        bench = subprocess.Popen(command("bench", "run", "--out", tmp_path), stdout=to,
+        bench = subprocess.Popen(command("bench", "run", "--out", "."), stdout=to, cwd=tmp_path,
                                  env={**os.environ, **HOSTILE, "PYTHONUNBUFFERED": ""})
     try:
         port = _until(lambda: (_state(tmp_path)["core"] or {}).get("port"))
