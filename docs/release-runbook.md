@@ -141,8 +141,9 @@ Renovate is not used (Mend.io account requirement). Dependabot
 handles dep bumps:
 
 > **Consumers of nthlayer-common get no Python updates from Dependabot**: it
-> cannot read their path source to common. nthlayer-bench refreshes `uv.lock`
-> itself, weekly (`lock-refresh.yml`); the others follow. Decision:
+> cannot read their path source to common. nthlayer-core and nthlayer-bench
+> refresh `uv.lock` themselves, weekly (`lock-refresh.yml`); the others follow
+> (`LOCK_REFRESHERS` in `scripts/canary_watch.py` lists them). Decision:
 > [consumer-lock-refresh.md](superpowers/decisions/consumer-lock-refresh.md).
 > The rules below are for the repos and updates Dependabot does reach.
 

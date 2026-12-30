@@ -399,7 +399,8 @@ examples, generator-specific scripts.
     `verdict`, `close`. Each appends its event through `r5_state.write` (the
     lock and append-only checks unchanged) with counts from `r5_findings.py`
     and the trail, never typed. The reviewer writes its report to the path
-    `report-path` prints; `pass-done` refuses a blocking open set; `verdict`
+    `report-path` prints; `fixes` refuses a blocking finding left with no
+    status, `pass-done` a blocking open set; `verdict`
     refuses a dirty checkout and trial-builds, validates and checks the
     record before logging; after the verdict only `close` runs, and it
     trial-builds the record too. Exit 2 refused (an UNAVAILABLE review included),

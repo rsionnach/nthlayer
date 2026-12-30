@@ -200,6 +200,17 @@ class Gate:
         seen = self.events("findings_received", pass_name)
         return seen[-1]["open_set"] if seen else []
 
+    def answered_this_round(self) -> set:
+        """The findings given a status since the last review. Only the current
+        pass logs either event, so the newest review is always its own."""
+        out: set = set()
+        for e in reversed(self.trail):
+            if e.get("event") == "findings_received":
+                break
+            if e.get("event") == "fixes_applied":
+                out.update(e.get("statuses") or {})  # a hand-logged one may have none
+        return out
+
 
 def _pairs(items: list, allowed: tuple, what: str) -> dict:
     out = {}
@@ -364,16 +375,12 @@ def cmd_fixes(g: Gate, a) -> str:
         raise Refused(f"a disputed finding needs --actor: {', '.join(missing)}")
     # A later ruling in the same round names its finding alone, so what this
     # round already recorded counts.
-    answered = set(statuses)
-    for e in reversed(g.trail):
-        if e.get("event") == "findings_received":
-            break
-        if e.get("event") == "fixes_applied":
-            answered.update(e.get("statuses") or {})  # a hand-logged one may have none
+    answered = g.answered_this_round() | set(statuses)
     left = [f["fingerprint"] for f in g.prior_open(a.pass_name)
             if f["severity"] in r5_findings.BLOCKING and f["fingerprint"] not in answered]
     if left:
-        raise Refused(f"an open blocking finding has no --status: {', '.join(left)}")
+        raise Refused(f"an open blocking finding has no --status: {', '.join(left)}; add each "
+                      "as FINGERPRINT=" + "|".join(FIX_STATUSES))
     event = {"event": "fixes_applied", "pass": a.pass_name, "files_changed": a.files or [],
              "statuses": statuses}
     if actors:

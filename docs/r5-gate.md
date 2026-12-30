@@ -491,8 +491,9 @@ that is the provenance pass's kill check.
   come from the finding parser and the trail, never from the caller: the
   reviewer writes its own report to the path `report-path` prints (the brief
   names it), and `findings` parses it against the open set the trail last
-  recorded for that pass. `pass-done` refuses while the open set holds a
-  CRITICAL or IMPORTANT. After `eco-gate.sh repin` moves an input,
+  recorded for that pass. `fixes` refuses while an open CRITICAL or IMPORTANT
+  has no status in the round (opensrm-1du41), and `pass-done` while the open
+  set holds one. After `eco-gate.sh repin` moves an input,
   `repinned` logs the move and `round0-rerun` logs round 0 on it; until that is
   green, `dispatched` and `verdict` refuse (`gate-folders.md`, "Recording a
   repin"). `verdict` refuses a dirty checkout, and writes

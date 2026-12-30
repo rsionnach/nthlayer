@@ -95,7 +95,7 @@ class FakeGh:
     def __init__(self, trees=None, runs=None, issues=None, fail=(), locks=None):
         self.trees = trees or _trees()
         self.runs = runs or {r: _runs(_run()) for r in CONSUMERS}
-        self.locks = locks or {r: _runs(_run()) for r in CONSUMERS}
+        self.locks = {**{r: _runs(_run()) for r in CONSUMERS}, **(locks or {})}
         self.issues = issues if issues is not None else []
         self.fail = set(fail)
         self.writes = []
@@ -305,9 +305,8 @@ def test_a_removed_lock_refresh_is_red(fake, consumer):
 
 
 def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
-    locks = {r: _runs(_run()) for r in CONSUMERS}
-    locks["nthlayer-workers"] = _runs(_run("failure"))
-    fake(trees=_trees(workers={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}), locks=locks)
+    fake(trees=_trees(workers={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}),
+         locks={"nthlayer-workers": _runs(_run("failure"))})
     row = _rows(cw.watch(NOW))["nthlayer-workers"]
     assert row.lock_ok is False and row.lock.startswith("failure")
     assert row.canary_ok is True
@@ -318,7 +317,7 @@ def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
     (_runs(), "no completed run"),
 ])
 def test_a_failed_or_missing_lock_refresh_run_is_red(fake, capsys, runs, detail):
-    fake(locks={"nthlayer-core": _runs(_run()), "nthlayer-bench": runs})
+    fake(locks={"nthlayer-bench": runs})
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
     assert row.lock_ok is False and row.lock.startswith(detail), row.lock
     assert row.canary_ok and row.floor_ok
@@ -331,8 +330,7 @@ def test_a_failed_or_missing_lock_refresh_run_is_red(fake, capsys, runs, detail)
 
 @pytest.mark.parametrize("hours,green", [(49, True), (192, True), (192.01, False)])
 def test_a_lock_refresh_goes_stale_after_8_days(fake, hours, green):
-    fake(locks={"nthlayer-core": _runs(_run()),
-                "nthlayer-bench": _runs(_run(finished=NOW - timedelta(hours=hours)))})
+    fake(locks={"nthlayer-bench": _runs(_run(finished=NOW - timedelta(hours=hours)))})
     row = _rows(cw.watch(NOW))["nthlayer-bench"]
     assert row.lock_ok is green and row.lock.startswith("stale") is (not green), row.lock
 
@@ -340,7 +338,7 @@ def test_a_lock_refresh_goes_stale_after_8_days(fake, hours, green):
 def test_each_column_shows_its_own_verdict_and_detail(fake):
     fake(trees=_trees(bench={CANARY: "c" * 40, FLOOR: "f" * 40, LOCK: "b" * 40}),
          runs={**{r: _runs(_run()) for r in CONSUMERS}, "nthlayer-bench": _runs(_run("cancelled"))},
-         locks={"nthlayer-bench": _runs(_run("failure")), "nthlayer-core": _runs(_run())})
+         locks={"nthlayer-bench": _runs(_run("failure"))})
     text = cw.report(cw.watch(NOW), NOW)
     rows = [ln.strip("| ").split(" | ") for ln in text.splitlines() if ln.startswith("|")]
     assert rows[0] == ["consumer", "canary", "floor script", "lock refresh"]

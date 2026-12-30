@@ -346,7 +346,7 @@ def test_a_disputed_finding_needs_its_actor(gate, capsys):
 
 
 def _log(root: Path, event: dict) -> None:
-    """Append an event the CLI has no command for, as the supervisor does."""
+    """Append a hand-logged event straight to the trail, bypassing the CLI."""
     st = state_of(root)
     st["audit_trail"].append({"ts": "2026-12-30T10:00:00Z", **event})
     (root / ".claude" / f"r5-active-{REPO}--{BEAD}.json").write_text(json.dumps(st))
@@ -363,20 +363,21 @@ def _reviewed(root: Path, capsys, *severities: str, name: str = "correctness") -
     return [f["fingerprint"] for f in state_of(root)["audit_trail"][-1]["open_set"]]
 
 
+def _flag(repeat: bool, name: str, *values: str) -> list:
+    """``name`` once with every value, or repeated with one each."""
+    return [x for v in values for x in (name, v)] if repeat else [name, *values]
+
+
 @pytest.mark.parametrize("repeat", [True, False])
 def test_fixes_keeps_every_value_of_a_repeated_flag(gate, capsys, repeat):
     """One flag with several values and the flag repeated are the same call:
     argparse alone would keep only the last repeat (opensrm-1du41)."""
     root, _ = gate
     a, b, c = _reviewed(root, capsys, "IMPORTANT", "CRITICAL", "MINOR")
-
-    def flag(name: str, *values: str) -> list:
-        return [x for v in values for x in (name, v)] if repeat else [name, *values]
-
     assert run(root, "fixes", "--pass", "correctness",
-               *flag("--status", f"{a}=disputed", f"{b}=disputed", f"{c}=fixed"),
-               *flag("--actor", f"{a}=human", f"{b}=service"),
-               *flag("--files", "a.py", "b.py")) == 0
+               *_flag(repeat, "--status", f"{a}=disputed", f"{b}=disputed", f"{c}=fixed"),
+               *_flag(repeat, "--actor", f"{a}=human", f"{b}=service"),
+               *_flag(repeat, "--files", "a.py", "b.py")) == 0
     last = state_of(root)["audit_trail"][-1]
     assert last["statuses"] == {a: "disputed", b: "disputed", c: "fixed"}
     assert last["dispute_actors"] == {a: "human", b: "service"}
@@ -389,10 +390,8 @@ def test_pass_done_keeps_every_counter_of_a_repeated_flag(gate, tmp_path, capsys
     clean_pass(root, tmp_path, capsys, "correctness")
     clean_pass(root, tmp_path, capsys, "edge-cases")
     counters = {k: i + 1 for i, k in enumerate(r5_gate.PROVENANCE_KEYS)}
-    args = [f"{k}={v}" for k, v in counters.items()]
-    if repeat:
-        args = [x for a in args for x in ("--provenance", a)][1:]
-    clean_pass(root, tmp_path, capsys, "provenance", "--provenance", *args)
+    clean_pass(root, tmp_path, capsys, "provenance",
+               *_flag(repeat, "--provenance", *(f"{k}={v}" for k, v in counters.items())))
     assert state_of(root)["completed_passes"][-1]["provenance"] == {
         **counters, "checks_runnable": True}
 
@@ -490,8 +489,8 @@ def test_two_later_rulings_may_name_different_findings(gate, capsys):
 @pytest.mark.parametrize("event", [{}, {"statuses": None}])
 def test_an_earlier_fixes_event_without_statuses_answers_nothing(gate, capsys, event):
     """No key is the shape hand-logged trails had before the CLI (archives to
-    2026-12-17). None is in no archive: r5_state would accept it, so it is
-    here only so that it refuses and does not crash."""
+    2026-12-17). `statuses: None` appears in no archive, but r5_state would
+    accept it, so this checks that it is refused without a crash."""
     root, _ = gate
     a, b = _reviewed(root, capsys, "IMPORTANT", "IMPORTANT")
     _log(root, {"event": "fixes_applied", "pass": "correctness", "files_changed": ["a.py"],
