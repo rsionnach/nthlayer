@@ -3213,3 +3213,11 @@ def test_a_rerun_is_timed_against_the_repin_it_answers():
 
 def test_a_repin_with_no_readable_time_cannot_be_answered():
     assert _refusal(_repinned(dict(REPIN, ts="soon"), RERUN)) == "bad_repin"
+
+
+@pytest.mark.parametrize("trail", [None, "x", 5])
+def test_validate_leaves_a_trail_that_is_not_a_list_to_build(trail):
+    # As before opensrm-d7ky.12: with no events there is no repin to check.
+    built = dict(r5_record.build(_repinned(REPIN, RERUN)), audit_trail=trail)
+    assert _invalid(built) == []
+    assert _refusal(built) == "no_audit_trail"

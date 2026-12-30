@@ -922,6 +922,7 @@ def test_a_report_from_before_an_input_moved_is_not_taken(folder_gate, tmp_path,
     last = state_of(root)["audit_trail"][-1]
     assert (last["event"], last["pass"], last["iteration"], last["tokens_total"]) == (
         "reviewer_unavailable", name, 1, 70)
+    assert "moved" in last["reason"]
     assert run(root, "repinned") == 0
     assert rerun(root, repo, results(tmp_path)) == 0
     assert run(root, *dispatch) == 0
@@ -1099,3 +1100,21 @@ def test_round0_rerun_refuses_results_from_before_its_commit(folder_gate, tmp_pa
         assert run(root, *command) == 0
     else:
         refused(root, *command)
+
+
+def test_a_folder_gate_with_no_repin_takes_a_report_as_before(folder_gate, capsys):
+    """Only a repin makes a dispatch a condition of taking the report."""
+    root, _, _ = folder_gate
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+    write_report(root, capsys, "correctness", [])
+    assert run(root, "findings", "--pass", "correctness") == 0
+
+
+@pytest.mark.parametrize("left_out", ["--checkout", "--results"])
+def test_round0_rerun_needs_both_its_arguments(folder_gate, tmp_path, capsys, left_out):
+    root, repo, _ = folder_gate
+    args = {"--checkout": str(repo), "--results": results(tmp_path)}
+    del args[left_out]
+    with pytest.raises(SystemExit):
+        run(root, "round0-rerun", *(x for pair in args.items() for x in pair))
+    assert left_out in capsys.readouterr().err
