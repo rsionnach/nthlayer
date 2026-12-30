@@ -54,8 +54,8 @@ MAX_AGE_HOURS = 48
 LOCK_REFRESH_FILE = "lock-refresh.yml"
 LOCK_REFRESH = f".github/workflows/{LOCK_REFRESH_FILE}"
 # The consumers that have the workflow, where a missing file is red. The rest
-# wait for theirs (opensrm-5bnjc, -ypadq, -3c32g): add each here with it.
-LOCK_REFRESHERS = ("nthlayer-core", "nthlayer-bench")
+# wait for theirs (opensrm-5bnjc, -ypadq): add each here with it.
+LOCK_REFRESHERS = ("nthlayer-core", "nthlayer-bench", "nthlayer-generate")
 # A weekly schedule, which GitHub starts up to 8 hours late, plus margin.
 LOCK_MAX_AGE_HOURS = 8 * 24
 ISSUE_TITLE = "Consumer canary red or stale (canary-watch)"

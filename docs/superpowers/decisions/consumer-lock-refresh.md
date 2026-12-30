@@ -68,6 +68,11 @@ rules by default than 0.15, so an upgrade alone would turn CI red.
   the workflow once by hand (`gh workflow run`): it is red until its first
   completed run, which the schedule alone can leave for a week.
 - The other consumers need the same workflow and script.
+- `--no-build` alone finds no solution where a package has no wheel at all.
+  nthlayer-generate has three, etcd3, jsmin and csscompressor (opensrm-3c32g).
+  Its workflow lets each through with `--no-binary-package <name>`, and
+  `[[tool.uv.dependency-metadata]]` in its `pyproject.toml` says what each
+  depends on, so uv still runs no build code.
 
 ## Reversing it
 
