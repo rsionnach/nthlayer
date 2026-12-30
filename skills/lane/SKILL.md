@@ -91,6 +91,9 @@ reviews, in a batch about two and a half. In this order:
 3. leave it ready, and take other work. When it is the only ready bead left,
    stop and report it as waiting for a batch.
 
+A `repo:cross` P3 or P4 is split into one child per repo, each joining its own
+repo's batch, the shared repo's gated and released first.
+
 The exceptions are a bead that is urgent (a red `main`, a blocked release),
 that blocks other work, or that the user asks for by name. Say which in the PR
 body.

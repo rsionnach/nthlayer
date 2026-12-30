@@ -204,7 +204,9 @@ covered: the fix loop fixes it. Decision:
 a follow-up (the label, or a description that says another bead's gate or
 review raised it), a P3 or P4 find is fixed or dropped, never filed. Do not
 raise its priority to get round this: P2 means someone can hit it and get a
-wrong result, a lost record or a failure.
+wrong result, a lost record or a failure. In a batch, the member whose change
+the find is in decides; when that cannot be told and any member is a follow-up,
+the batch counts as one.
 
 Two things are always filed: part of a bead's own accepted scope that is split
 off, which is work owed and not a find, and a security defect that rule 1

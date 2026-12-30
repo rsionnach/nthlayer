@@ -472,21 +472,26 @@ changes behaviour a release should carry gets its own commit beside it, `fix:
 ... (<bead-id>)`, because release-please lists no `r5` commit. Log each commit
 as you make it (`$G commit`). After the last, run Step 6's tests and Step 7b's
 checks and log both (`$G tests`, and `$G tests --suite r5_provenance_checks
---hits 0`). A red suite is handled as in Step 6. No notes worth fixing: no
-commit, go to pass 1.
+--hits 0`). A red suite is handled as in Step 6. Before pass 1, `git rev-parse
+HEAD` in the gated checkout must be the last `commit_made`'s sha: one not logged
+is refused only at the verdict. No notes worth fixing: no commit, go to pass 1.
 
 **The tool's ESCALATE** (NEEDS WORK from excellence, FAIL from clarity, or a
 CRITICAL from either) must be settled before pass 1. Fix it in the fold-in, and
 the blocking lenses check the fix. If you dispute it or cannot fix it there, set
-`status: "awaiting_user_confirmation"`, surface the finding, and ask, keeping
-the lock. Once the user has ruled, act on it and set `status` back to
-`in_progress` (`r5-state.sh write`): `pass-start` refuses until then, because the
-parallel-block hook guards only a gate in progress.
+`status: "awaiting_user_confirmation"`, append `{ts, event:
+"design_question_raised", pass: <pass>, finding: ...}`, surface the finding, and
+ask, keeping the lock. Once the user has ruled, act on it, append `{ts, event:
+"design_question_answered", pass: <pass>, ruling: ...}` and set `status` back to
+`in_progress` (all through `r5-state.sh write`): `pass-start` refuses until then,
+because the parallel-block hook guards only a gate in progress. A question ruled
+on here does not stop the auto-close.
 
 In dry-run mode there is no fold-in: report the notes and go to pass 1.
 
-If an advisory dispatch itself fails, log it (`$G unavailable`), go on to the next
-advisory read, and settle the notes you did get. An advisory pass must never be
+If an advisory reviewer stalls or its dispatch fails, log it (`$G unavailable`)
+and send it once more, as for an exit 2. If that fails too, log it, go on to the
+next advisory read, and settle the notes you did get. An advisory pass must never be
 able to block a clean gate.
 
 ## Pass loop
@@ -707,7 +712,8 @@ the user** (this is one of the few in-flight interruptions allowed; the
 supervisor cannot guess design intent). Append `{ts, event:
 "design_question_raised", finding: ..., status: "blocked"}` and write
 state with `status: "awaiting_user_confirmation"` before asking. Set it back to
-`in_progress` once the user has ruled: `pass-start` refuses a paused gate.
+`in_progress` once the user has ruled, before the next launch: `pass-start` and
+`dispatched` refuse a paused gate, and the parallel-block hook does not guard one.
 
 After fixes: append `{ts, event: "fixes_applied", pass: pass_name,
 files_changed: [...], statuses: {<fingerprint>: <status>}}`. For every
@@ -988,7 +994,8 @@ the exception). Then:
 3. If `current_pass == null` and no `pass_started` is in the trail, finish the
    advisory stage before any blocking pass:
    - run each read that has neither an `advisory_results` record nor two
-     `reviewer_unavailable` events;
+     `reviewer_unavailable` events, unless a fold-in commit exists: both read the
+     head round 0 passed, so a read missed by then is skipped;
    - a dirty tree is a fold-in cut short: finish it, or undo it with the user's
      agreement. A commit past the trail's head is one not logged: log it;
    - the fold-in is done only when a `tests_passed` for the suite and one for
@@ -996,9 +1003,12 @@ the exception). Then:
      the saved reports note by note against the commits made so far, finish what
      is missing, then run and log both. With no fold-in commit at all, settle the
      notes from the start: doing it twice costs little, skipping it loses them;
-   - an ESCALATE still open goes back to the user before pass 1.
+   - an ESCALATE (a NEEDS WORK or FAIL verdict in `advisory_results`, or a
+     CRITICAL) that was neither fixed in the fold-in nor has a
+     `design_question_answered` goes back to the user before pass 1.
 4. If `current_pass == null`, a pass has started and `len(completed_passes) <
-   len(passes)`, start the next pass.
+   len(passes)`, start the next pass. After the last one, check item 5 before the
+   final step, whichever item you resumed from.
 5. If `len(completed_passes) == len(passes)` and no event for an advisory pass
    comes before the first `pass_started`, the gate began in the order used until
    2026-12-30: run any advisory read still missing now, on the final tree. Fold in

@@ -260,6 +260,47 @@ def test_a_green_round0_rerun_tests_the_commit_before_it(gate, verdict, code):
     assert run(root, "pass-start", "--pass", "correctness") == code
 
 
+@pytest.mark.parametrize("last", [
+    {"event": "tests_failed", "suite": "r5_provenance_checks"},
+    {"event": "tests_passed", "suite": "r5_provenance_checks", "hits": 2}])
+def test_a_red_run_is_not_the_commits_test_run(gate, last):
+    """What was logged last decides: a red run after a green one, or checks
+    that hit, leave the commit untested until a clean run follows."""
+    root, repo = gate
+    commit(repo, "a.py", "y = 2\n", f"r5(advisory): 1 note · {BEAD}")
+    assert run(root, "commit", "--checkout", str(repo)) == 0
+    earlier = [] if last["event"] == "tests_passed" else [{"event": "tests_passed"}]
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, *({"ts": "2026-12-22T11:00:00Z", **e}
+                                           for e in [*earlier, last])])
+    assert run(root, "pass-start", "--pass", "correctness") == 2
+    assert run(root, "tests") == 0
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+def test_a_red_run_with_no_commit_logged_does_not_refuse_a_pass(gate):
+    root, _ = gate
+    trail = state_of(root)["audit_trail"]
+    set_state(root, audit_trail=[*trail, {"ts": "2026-12-22T11:00:00Z", "event": "tests_failed"}])
+    assert run(root, "pass-start", "--pass", "correctness") == 0
+
+
+@pytest.mark.parametrize("name", ["correctness", "clarity"])
+def test_a_paused_gate_dispatches_no_reviewer(gate, tmp_path, capsys, name):
+    """A pause inside a pass is followed by a re-review, not by pass-start, and
+    an advisory read has no pass-start at all."""
+    root, _ = gate
+    if name == "correctness":
+        assert run(root, "pass-start", "--pass", name) == 0
+    set_state(root, status="awaiting_user_confirmation")
+    before = state_of(root)
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 2
+    assert "awaiting_user_confirmation" in capsys.readouterr().err
+    assert state_of(root) == before
+    set_state(root, status="in_progress")
+    assert run(root, "dispatched", "--pass", name, "--brief", brief(tmp_path)) == 0
+
+
 def test_a_paused_gate_starts_no_pass(gate, capsys):
     """While the status is not in_progress the parallel-block hook ignores the
     gate, so a pass started then could have two reviewers at once."""

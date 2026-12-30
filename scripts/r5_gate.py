@@ -18,7 +18,7 @@ from the trail, never from the caller.
     dispatched  --pass P --brief FILE
                                   reviewer_dispatched (iteration, brief_chars); log it
                                   right after the launch returns, never before. Refuses
-                                  while an input moved and round 0 is not green again
+                                  while the status is not in_progress, and while an input moved and round 0 is not green again
     findings    --pass P [--tokens N] [--mutations RUN SURVIVED]
                                   parse the newest report (prior = the open set the
                                   trail last recorded for P): findings_received; exit 2
@@ -249,23 +249,31 @@ def _not_twice_unavailable(g: Gate, pass_name: str, n: int) -> None:
 
 def _untested_commit(g: Gate) -> str | None:
     """The last logged commit, when neither a tests_passed nor the green round 0
-    re-run of a repin follows it. pass-done asks the same of a pass's own
-    commits; an advisory fold-in is in no pass."""
-    untested = None
+    re-run of a repin follows it, or a red run came after that. pass-done asks
+    the like of a pass's own commits; an advisory fold-in is in no pass."""
+    last = untested = None
     for e in g.trail:
         if e.get("event") == "commit_made":
-            untested = str(e.get("sha"))
-        elif e.get("event") == "tests_passed" or (
+            last = untested = str(e.get("sha"))
+        elif e.get("event") == "tests_failed":
+            untested = last
+        elif (e.get("event") == "tests_passed" and not e.get("hits")) or (
                 e.get("event") == r5_record.RERUN and e.get("verdict") == "ok"):
             untested = None
     return untested
 
 
-def cmd_pass_start(g: Gate, a) -> str:
-    _require_pass(g, a.pass_name)
-    if g.state.get("status") != "in_progress":  # r5-parallel-block.sh guards only that status
+def _refuse_while_paused(g: Gate) -> None:
+    """r5-parallel-block.sh keeps one reviewer in flight only while the status
+    is in_progress, so no review may start under any other."""
+    if g.state.get("status") != "in_progress":
         raise Refused(f"the gate's status is {g.state.get('status')!r}: settle what it waits "
                       "for, then set it back to in_progress")
+
+
+def cmd_pass_start(g: Gate, a) -> str:
+    _require_pass(g, a.pass_name)
+    _refuse_while_paused(g)
     untested = _untested_commit(g)
     if untested:
         raise Refused(f"no tests_passed after the last commit {untested[:12]}: run the suite "
@@ -279,6 +287,7 @@ def cmd_pass_start(g: Gate, a) -> str:
 
 
 def cmd_dispatched(g: Gate, a) -> str:
+    _refuse_while_paused(g)
     advisory = a.pass_name in (g.state.get("advisory_passes") or [])
     if not advisory and g.state.get("current_pass") != a.pass_name:
         raise Refused(f"pass {a.pass_name!r} is not the current pass "
