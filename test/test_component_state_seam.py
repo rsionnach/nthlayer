@@ -72,7 +72,8 @@ _SLO = "fraud-detect:reversal_rate"
 _THRESHOLD_BASE = "fraud-detect:segments:0a1b2c3d4e5f"
 _THRESHOLD_DIGEST = "1a2b3c4d"
 _THRESHOLD = f"{_THRESHOLD_BASE}~{_THRESHOLD_DIGEST}"
-_SNAPSHOT_ID = "csn-fraud-detect-production-0a1b2c3d4e5f6071"
+# What core adds to a record it returns: who sent it, here with no token.
+_FROM_CORE = {"recorded_by": "anonymous"}
 
 
 def _feed(after: int, *record_types: str) -> dict:
@@ -91,12 +92,12 @@ def _feed(after: int, *record_types: str) -> dict:
     }}
 
 
-def _snapshot() -> dict:
+def _snapshot(minute: int = 0) -> dict:
     """The correlation_snapshot assessment correlate posts (_build_snapshot in
-    correlate/worker.py), with a few of its data's keys. Core returns it so."""
+    correlate/worker.py), with a few of its data's keys."""
     return {
-        "id": _SNAPSHOT_ID,
-        "created_at": "2026-12-19T10:00:00+00:00",
+        "id": f"csn-fraud-detect-production-0a1b2c3d4e5f60{minute:02}",
+        "created_at": f"2026-12-19T10:{minute:02}:00+00:00",
         "kind": "correlation_snapshot",
         "service": "fraud-detect",
         "data": {"event_count": 1, "parent_ids": ["vrd-breach-1"],
@@ -106,12 +107,17 @@ def _snapshot() -> dict:
 
 def _respond_seed() -> dict:
     """RespondModule.get_state (respond/worker.py): the feed's position, the
-    breaches waiting for a snapshot (each the verdict measure sends), cooldowns
-    and active incidents, each incident through incident_context_to_dict."""
-    breach = slo_breach_verdict(
-        verdict_id="vrd-breach-2", service="fraud-detect", slo_name="reversal_rate",
-        slo_key=_SLO, severity="critical", judgment_type="reversal_rate", target=5.0,
-        current_value=7.5, evaluation_id="asm-slo-status-1")
+    breaches waiting for a snapshot (each the verdict measure sends, as core
+    returns it), cooldowns and active incidents, each incident through
+    incident_context_to_dict."""
+    breach = {
+        **slo_breach_verdict(
+            verdict_id="vrd-breach-2", service="fraud-detect", slo_name="reversal_rate",
+            slo_key=_SLO, severity="critical", judgment_type="reversal_rate", target=5.0,
+            current_value=7.5, evaluation_id="asm-slo-status-1"),
+        **_FROM_CORE,
+        "derived": {"reversed": False, "outcome_in_effect_id": None},  # Store._with_derived
+    }
     incident = IncidentContext(
         id="INC-2026-0001",
         state=IncidentState.INVESTIGATING,
@@ -162,13 +168,13 @@ def _measure_seed() -> dict:
 
 SEEDS = {
     # CorrelateSessionModule.get_state (correlate/worker.py): the feed's
-    # position, the snapshots core has not taken and SessionManager.to_state's
-    # open windows (correlate/session.py). A restored window holds no events,
-    # so event_count is 0 on both sides.
+    # position, the snapshots core has not taken, oldest first, and
+    # SessionManager.to_state's open windows (correlate/session.py). A restored
+    # window holds no events, so event_count is 0 on both sides.
     "correlate": {
         "feed": _feed(300, "verdict:quality_breach", "verdict:autonomy_change",
                       "assessment:slo_status", "assessment:drift_signal"),
-        "unsent": [_snapshot()],
+        "unsent": [_snapshot(0), _snapshot(1)],
         "windows": {"fraud-detect:production": {
             "opened_at": "2026-12-19T09:58:00+00:00",
             "last_event_at": "2026-12-19T10:00:00+00:00",
@@ -182,10 +188,11 @@ SEEDS = {
         "expiry_cursor": "2026-12-18T10:00:00+00:00",
     },
     # LearnRetrospectiveModule.get_state (learn/worker.py): the feed's position
-    # and the snapshots still waiting out their quiet period, by snapshot id.
+    # and the snapshots still waiting out their quiet period, by snapshot id,
+    # each as core returns it.
     "learn.retrospective": {
         "feed": _feed(200, "assessment:correlation_snapshot"),
-        "pending": {_SNAPSHOT_ID: _snapshot()},
+        "pending": {_snapshot()["id"]: {**_snapshot(), **_FROM_CORE}},
     },
     "measure": _measure_seed(),
     "respond": _respond_seed(),
