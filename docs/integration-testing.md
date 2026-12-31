@@ -601,7 +601,7 @@ two blockers it named, opensrm-saun.1.2 and saun.1.3, are closed).
   component pinned by `refs` gets its own line: the harness stays at the
   workflow's ref, so an older release can fail on something it predates
   (workers 4.3.0 rejects the harness's `--retrospective-quiet-minutes`).
-- Installs: `uv` via `astral-sh/setup-uv@v7`; `jq` via apt.
+- Installs: `uv` via `astral-sh/setup-uv`; `jq` via apt.
   fake-service's deps (nthlayer-common's otel extra, prometheus-client)
   come from `uv run` against the nthlayer-common checkout.
 - On failure: prints `core.log` (last 100 lines) and `workers.log`

@@ -1,7 +1,7 @@
 # Dependabot — dependency-bump automation. GitHub-native; no Mend.io
-# account required. Auto-merge rules live in
-# .github/workflows/dependabot-automerge.yml; nthlayer-* updates (the only
-# ones the uv entry below can raise) always need review.
+# account required. An action from outside GitHub is pinned to a commit, with
+# its version in a comment, and Dependabot moves both. Nothing merges by
+# itself: a pin that moves unread is no better than a tag [opensrm-zfji3].
 version: 2
 
 updates:
