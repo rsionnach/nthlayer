@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       # The version is printed because the install is unpinned: if
       # nthlayer-common ever drops Python 3.11, uv would quietly resolve an
