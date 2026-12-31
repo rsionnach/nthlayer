@@ -390,12 +390,15 @@ async def test_a_night_killed_holding_the_decision_lease_is_finished_by_a_resume
                     assert (await self.release_named_lease(name, killed)).ok
             return answer
 
+    said = []
     async with session(run_dir, client=Resumed) as night:
+        night.say = said.append
         assert await night.run() == run_loop.ALL_RAN
         decisions = [d for r in night.write_report("x")["incidents"] for d in r["decisions"]]
     assert met == [killed] * 3
     assert [d["not_recorded"] for d in decisions] == [None] * 3
     assert decisions[n]["verb"] == decided
+    assert sum(decisions[n]["case_id"] in line for line in said) == 1  # that it waits
 
 
 @pytest.mark.parametrize(("phase", "method", "failures"), [

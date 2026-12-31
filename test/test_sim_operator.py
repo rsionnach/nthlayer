@@ -505,12 +505,12 @@ REFUSALS = {
                                        "approve: approval refused malformed"),
     ("unsafe", "acquire_named_lease"): ("reject: lease_unanswered", "reject: refused malformed"),
 }
-REFUSED = list(REFUSALS)
-assert len(REFUSED) == 7  # the five writes, and the lease for each decision
+REFUSAL_STEPS = list(REFUSALS)
+assert len(REFUSAL_STEPS) == 7  # the five writes, and the lease for each decision
 
 
 @pytest.mark.parametrize("answer", [DOWN, BAD])
-@pytest.mark.parametrize(("name", "method"), REFUSED)
+@pytest.mark.parametrize(("name", "method"), REFUSAL_STEPS)
 async def test_a_refused_write_says_which_write_and_core_s_words(
         night, monkeypatch, name, method, answer):
     row = ROWS[name]
@@ -673,7 +673,8 @@ async def test_what_a_person_decided_first_stands(night, name, person):
 # -- the Bench's decision lease (opensrm-ej77t) ------------------------------------
 
 async def _person_decides(night, decision, person):
-    """In the Bench, without its lease: these tests hold or watch that one."""
+    """As the Bench writes it, but not through ``approve_once``: its caller stands
+    in for ``acquire_named_lease``, which that would call again."""
     now = datetime.now(UTC)
     if person == "approves":
         target = await load_approve_target(night.client, decision.case_id)
@@ -742,7 +743,9 @@ async def test_a_lease_left_by_a_killed_night_is_waited_out(night, monkeypatch, 
         return answer
 
     monkeypatch.setattr(night.client, "acquire_named_lease", counted)
-    await apply_decision(night.client, decision)
+    said = []
+    await apply_decision(night.client, decision, say=said.append)
+    assert said == [f"someone else is deciding on {decision.case_id}; waiting for up to 6 minutes"]
     assert set(asked[:-1]) == {409} and asked[-1] == 200
     assert len(asked) <= 1 / simulated_operator.LOOK_AGAIN_SECONDS + 2  # a pause between looks
     assert (await night.case(decision))["state"] == "resolved"

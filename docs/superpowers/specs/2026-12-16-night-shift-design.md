@@ -218,7 +218,7 @@ It decides only what the answer key lets it decide. (The table as built, with th
 | action in neither key list | none | nothing; the case stays open for a person |
 | no action proposed | none | nothing; recorded in the report as declined, rightly or wrongly |
 
-Every write is one the Bench already makes, in the same shape and order. Prefer calling the Bench's own `approve` and `reject` functions (`nthlayer_bench/sre/remediation_approve.py`, `remediation_reject.py`) so the records cannot drift from the Bench's. If their signatures do not allow the attribution below, write the same shapes directly and add a test that compares them with the Bench's.
+Every write is one the Bench already makes, in the same shape and order. Prefer calling the Bench's own `approve` and `reject` functions (`nthlayer_bench/sre/remediation_approve.py`, `remediation_reject.py`) so the records cannot drift from the Bench's. If their signatures do not allow the attribution below, write the same shapes directly and add a test that compares them with the Bench's. (Changed in the build: `approve_once` and `reject_once`; see "Changed in the build (2026-12-31, opensrm-ej77t)" at the end.)
 
 The reason goes in as prose, because it shows in the Bench's case detail: "Rejected by the simulator: proposed scale_up, and the injected fault was a config change on pricing-rules." A reject's reason never names a change ID that the pipeline was not shown.
 

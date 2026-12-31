@@ -31,6 +31,7 @@ from nthlayer_bench.sre import decision_lease
 from nthlayer_bench.sre.brief import BriefError, CaseNotFoundError
 from nthlayer_bench.sre.remediation_approve import (
     ApproveOutcome,
+    ApproveResult,
     ApproveTarget,
     approval_id,
     approve_once,
@@ -46,6 +47,7 @@ from nthlayer_bench.sre.remediation_proposal import (
 )
 from nthlayer_bench.sre.remediation_reject import (
     RejectOutcome,
+    RejectResult,
     RejectTarget,
     build_reject_override,
     reject_once,
@@ -65,7 +67,7 @@ CONFIRMED = "confirmed"
 # nthlayer_workers.correlate.change_lookup.STATUS_OK and STATUS_FAILED.
 LOOKUP_OK = "ok"
 LOOKUP_FAILED = "failed"
-# Between two looks at a case someone else has the decision lease on.
+# Between two looks at a case someone else is deciding on.
 LOOK_AGAIN_SECONDS = 2
 _CHANGE_WORDS = {"deploy": "a deploy", "config": "a config change", "flag": "a flag change"}
 
@@ -273,7 +275,8 @@ def _utc_now() -> datetime:
 
 
 async def apply_decision(client: CoreAPIClient, decision: Decision, *,
-                         now: Callable[[], datetime] = _utc_now) -> None:
+                         now: Callable[[], datetime] = _utc_now,
+                         say: Callable[[str], None] = lambda line: None) -> None:
     """Record ``decision`` in core, or nothing for a ``LEAVE``.
 
     Raises :class:`DecisionNotRecorded` when core did not take all of it, and
@@ -281,9 +284,11 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     step is looked up before it is written, so a decision cut off halfway is
     finished by applying it again, provided respond has not run in between.
 
-    Waits while someone else has the case's decision lease, for as long as a
-    lease lasts: a person's Bench is done in a moment, and one that a killed
-    night left has run out by then.
+    When someone else has the case's decision lease, or the case is not as it
+    was read, it is looked at again until it can be decided, or shows that a
+    person has. That ends after as long as a lease lasts, with
+    :class:`DecisionNotRecorded`: a person's Bench is done in a moment, and a
+    lease that a killed night left has run out by then. ``say`` is told once.
     """
     if decision.verb is Verb.LEAVE:
         return
@@ -292,8 +297,11 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
         try:
             return await _look_and_write(client, decision, now())
         except _LookAgain:
-            # From the first refusal, when any lease in the way was already taken.
-            give_up_at = give_up_at or time.monotonic() + decision_lease.LEASE_SECONDS
+            if give_up_at is None:
+                # A lease in the way was taken before now, so it ends before this.
+                give_up_at = time.monotonic() + decision_lease.LEASE_SECONDS
+                say(f"someone else is deciding on {decision.case_id}; waiting for up to "
+                    f"{decision_lease.LEASE_SECONDS / 60:.0f} minutes")
             if time.monotonic() >= give_up_at:
                 raise
         await asyncio.sleep(LOOK_AGAIN_SECONDS)
@@ -322,12 +330,21 @@ def _another_decided(chain: list[dict]) -> bool:
     return any(who != REVIEWER for who in (*approvers, *(o.get("by") for o in overrides if o)))
 
 
-# Someone has the lease, or the case is not as it was read. An approval core
-# already holds is the client's own retry or a person's: they share an ID.
-_APPROVE_LOOK_AGAIN = frozenset({
-    ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_CHANGED, ApproveOutcome.ALREADY_APPROVED})
-_REJECT_LOOK_AGAIN = frozenset({
-    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_CHANGED, RejectOutcome.OVERRIDE_CONFLICT})
+# What the Bench answers when another look tells more.
+_LOOK_AGAIN = frozenset({
+    ApproveOutcome.CASE_BUSY, RejectOutcome.CASE_BUSY,  # someone has the lease
+    ApproveOutcome.CASE_CHANGED, RejectOutcome.CASE_CHANGED,
+    # Core holds an approval: a person's, or ours that the client sent twice.
+    # They share an ID, so only reading it tells.
+    ApproveOutcome.ALREADY_APPROVED,
+    RejectOutcome.OVERRIDE_CONFLICT,  # core holds another's override
+})
+
+
+def _not_recorded(decision: Decision, result: ApproveResult | RejectResult,
+                  what: str = "") -> DecisionNotRecorded:
+    kind = _LookAgain if result.outcome in _LOOK_AGAIN else DecisionNotRecorded
+    return kind(decision, f"{what}{result.outcome.value} {result.core_reason or ''}")
 
 
 async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],
@@ -347,9 +364,7 @@ async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain:
         verdict = build_approval_verdict(target, decision.reason, now=now, reviewer=REVIEWER)
         result = await approve_once(client, target, verdict)
         if result.outcome is not ApproveOutcome.APPROVED:
-            again = result.outcome in _APPROVE_LOOK_AGAIN
-            raise (_LookAgain if again else DecisionNotRecorded)(
-                decision, f"approval {result.outcome.value} {result.core_reason or ''}")
+            raise _not_recorded(decision, result, "approval ")
     elif not already_approved:  # settled some other way
         raise DecisionNotRecorded(decision, f"nothing to approve ({target.value})")
 
@@ -378,9 +393,7 @@ async def _reject(client: CoreAPIClient, decision: Decision, case: dict, chain: 
     override = build_reject_override(target, decision.reason, now=now, reviewer=REVIEWER)
     result = await reject_once(client, target, override)
     if result.outcome is not RejectOutcome.CLOSED:
-        again = result.outcome in _REJECT_LOOK_AGAIN
-        raise (_LookAgain if again else DecisionNotRecorded)(
-            decision, f"{result.outcome.value} {result.core_reason or ''}")
+        raise _not_recorded(decision, result)
 
 
 def _resolved_by(case: dict[str, Any], prefix: str) -> bool:

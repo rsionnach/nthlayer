@@ -300,7 +300,7 @@ class Night:
         left_to_person = set()
         for decision in decide_all(incident, result):
             try:
-                await apply_decision(self.client, decision)
+                await apply_decision(self.client, decision, say=self.say)
             except DecidedByAnother:  # in the Bench, while it was held: it stays theirs
                 left_to_person.add(decision.incident_id)
             except DecisionNotRecorded as exc:

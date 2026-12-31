@@ -48,8 +48,8 @@ A run can be stopped at any point, `kill -9` included, and resumed with the
 settings it began with. One incident can be lost to it: one stopped while its
 signals were being posted is reported as failed, not posted again. A run that
 began on the stub is refused without it, so a resume cannot start to cost money.
-A run killed in the middle of writing a decision can leave that case locked, as a
-Bench would: the resume then waits, up to 6 minutes, before it goes on.
+A run killed in the middle of writing a decision can leave that case locked, as
+a Bench would: the resume says so and waits, up to 6 minutes, before it goes on.
 
 `run` refuses to start with `RESPOND_APPROVED_ACTIONS` on, since respond would
 then run what the simulator approves.
