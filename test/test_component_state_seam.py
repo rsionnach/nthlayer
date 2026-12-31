@@ -111,7 +111,8 @@ def _snapshot(minute: int = 0) -> dict:
 def _respond_seed() -> dict:
     """RespondModule.get_state (respond/worker.py): the feed's position, the
     breaches waiting for a snapshot (each the verdict measure sends, as core
-    returns it), cooldowns and active incidents, each incident through
+    returns it), the triggers of pruned incidents (a key left out while there
+    are none), cooldowns and active incidents, each incident through
     incident_context_to_dict."""
     breach = {
         **slo_breach_verdict(
@@ -137,6 +138,7 @@ def _respond_seed() -> dict:
     return {
         "feed": _feed(400, "verdict:quality_breach", "assessment:correlation_snapshot"),
         "breaches_waiting": {breach["id"]: breach},
+        "pruned_triggers": ["vrd-breach-0", "csn-fraud-detect-0"],  # oldest first
         "cooldowns": {"restart_service": {"fraud-detect": 1766138400.0}},
         "incidents": {incident.id: incident_context_to_dict(incident)},
     }
