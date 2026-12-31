@@ -86,3 +86,10 @@ To reverse it, have `screens/case_detail.py` call `approve` and
 - nthlayer-core `POST /leases/{name}`; [workers-module-leases.md](workers-module-leases.md),
   the named lease's other user.
 - Beads: `opensrm-o6c5` (this), `opensrm-r544r` (core's `state=pending` filter).
+
+## Added 2026-12-31 (`opensrm-ej77t`)
+
+Night Shift's simulated operator (`sim/simulated_operator.py`) now decides
+through `approve_once` and `reject_once` too, so the Bench is no longer the only
+writer of decisions, and this one takes the lease. Reversing the decision above
+means moving it back to `approve` and `reject_and_close` as well.

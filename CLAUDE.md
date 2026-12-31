@@ -525,7 +525,8 @@ examples, generator-specific scripts.
   `fleet.py`, `recipes.py` (shapes and clarity in the eval's case schema),
   `schedule.py` (the cooldown rule) and `night_shift.py plan`
   (opensrm-ukja), `simulated_operator.py` (decides a proposal by the answer
-  key and writes through the Bench's own functions as `nthlayer-sim`) and
+  key and writes through the Bench's own functions, under its decision lease
+  (opensrm-ej77t), as `nthlayer-sim`) and
   `report.py` (the morning report) (opensrm-xjgb.1). `run_loop.py` runs a
   night's incidents and resumes one stopped at any point, `core_process.py`
   starts and stops the night's own core, `meter.py` counts tokens for the
