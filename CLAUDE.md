@@ -563,6 +563,9 @@ examples, generator-specific scripts.
     `test/test_action.py` (opensrm-crpf: action.yml's run step against a
     fake nthlayer replaying `test/fixtures/action/`, recorded from the
     pinned generate by `record.sh`);
+    `test/test_workflow_actions.py` (opensrm-zfji3: outside actions pinned to
+    commits, no workflow merging a pull request, and the privileged jobs with
+    their steps and permissions; a new one is added to its lists on purpose);
     `test/test_release_please_tags.py` (opensrm-j6ou);
     `test/test_meta_readme.py` (opensrm-1yk3: the meta-package README's
     stated majors and newest upgrade section match the ranges and manifest); and
@@ -874,7 +877,7 @@ repo (each has its own CLAUDE.md describing its conventions).
 
 ## CI / Release pipeline
 
-The nthlayer front-door repo uses `googleapis/release-please-action@v4`
+The nthlayer front-door repo uses `googleapis/release-please-action`
 for the meta-package. Config: `release-please-config.json` (package
 type `python`, component `meta`, package path `meta-package/`) +
 `.release-please-manifest.json` (version anchor at `meta-package/`).
@@ -906,16 +909,21 @@ lockfile) on a Monday-morning Europe/Dublin schedule, with
 compatible ranges, patch and minor releases reach installs without a
 PR; dependabot opens one only for a new major, grouped across
 `nthlayer-*` (opensrm-z1kq). A `github-actions` entry covers the
-workflows' action versions. Auto-merge policy in
-`.github/workflows/dependabot-automerge.yml`: sibling packages and any
-major bump require review, so the uv entry's PRs never auto-merge; its
-external-patch and dev patch/minor rules can only apply to other
-entries.
+workflows' action versions.
+
+**Outside actions are pinned** [opensrm-zfji3]. An action from outside GitHub
+is pinned to a commit, with its version in a comment, in every workflow;
+GitHub's own `actions/*` and `github/*` stay on a major tag. Dependabot
+proposes updates on Mondays and nothing merges them by itself. Before merging
+one, read the action's changes and check that its new commit is what the
+version's tag names (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`): no
+test can. A job that can write, publish or read a secret keeps no uv cache,
+because other jobs write it.
 
 `release-please.yml` mints a short-lived GitHub App token
 (`actions/create-github-app-token@v3`, App `nthlayer-release-bot`,
 secrets `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`) and passes it to
-`release-please-action@v4` as `token:`, so release PRs are authored by
+`release-please-action` as `token:`, so release PRs are authored by
 the App identity rather than `GITHUB_TOKEN`. This makes PR CI run
 ungated and lets the `meta-v*` release tag auto-fire `release.yml` — it
 retires the former manual `GITHUB_TOKEN` cascade-block workaround

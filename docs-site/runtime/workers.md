@@ -11,6 +11,9 @@ sources:
     - nthlayer-workers/src/nthlayer_workers/change_feed.py::PATIENCE_SECONDS
     - nthlayer-workers/src/nthlayer_workers/leases.py::ModuleLease
     - nthlayer-workers/src/nthlayer_workers/runner.py::ModuleRunner
+    - nthlayer-workers/src/nthlayer_workers/respond/worker.py::PRUNED_TRIGGERS_KEPT
+    - nthlayer-workers/src/nthlayer_workers/respond/config.py::RespondConfig
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::CorrelateContractModule
   env:
     - nthlayer-workers:RESPOND_APPROVED_ACTIONS
     - nthlayer-workers:NTHLAYER_WEBHOOK_ALLOWLIST
@@ -73,7 +76,7 @@ The five modules register as ten jobs: observe, correlate and learn each run sev
 | `measure` | `--measure-interval` (60s) | Manifests; judgment series from Prometheus | `judgment_slo_evaluation` and `judgment_threshold_evaluation` assessments; `quality_breach` and `autonomy_change` verdicts |
 | `correlate` | `--correlate-interval` (10s) | `quality_breach` and `autonomy_change` verdicts; `slo_status` and `drift_signal` assessments; recent changes | `correlation_snapshot` assessments, with a model-written summary |
 | `correlate.topology` | `--topology-drift-interval` (3600s) | Manifests; traces from Tempo | `topology_drift` assessments. Does nothing without `--tempo-endpoint` |
-| `correlate.contract` | `--contract-interval` (3600s) | Manifests; Prometheus | `contract_divergence` assessments |
+| `correlate.contract` | `--contract-interval` (3600s) | Manifests; `slo:error_budget_remaining:ratio` from Prometheus | `contract_divergence` assessments, for a promised availability that was not met. A latency promise is not judged yet (`contract_promise_not_judged` in the log) |
 | `respond` | `--respond-interval` (30s), and within about a second of a new snapshot or approval | `correlation_snapshot` assessments, falling back to `quality_breach` verdicts; approvals and overrides on its proposals | Cases for the operator queue; triage, investigation, communication and remediation verdicts; outcomes |
 | `learn.outcome` | `--outcome-interval` (60s) | Pending verdicts and their descendants | Outcome resolutions, `calibration_signal` assessments, expiries |
 | `learn.retrospective` | `--retrospective-interval` (30s) | `correlation_snapshot` assessments, their verdict chains and cases | One `retrospective` assessment per snapshot |
@@ -109,7 +112,7 @@ An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `
 
 ### Who can approve
 
-Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting. Bench cannot approve the same proposal twice, so reject it there and handle that incident by hand.
+Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting. Bench cannot approve the same proposal twice, so reject it there and handle that incident by hand, or post an approval under a new id as an operator.
 
 This holds only when core runs with a tokens file (`NTHLAYER_CORE_TOKENS_FILE`; see [core's authentication reference](https://github.com/rsionnach/nthlayer-core/blob/main/docs/deploying.md#authentication)). Without one, every caller is `anonymous` with every role, so anyone who can reach core can approve. Give workers a `writer` token, never `operator`, so it cannot approve its own proposal.
 
@@ -130,6 +133,14 @@ Anything else escalates. The incident goes to an operator with the reason, its c
 | `stub_binding`, `unknown_action`, `no_proposed_action`, `cooldown` | Respond refused before calling anything | No |
 
 Binding examples and the upgrade steps: workers' [7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md) and [8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md) upgrade notes.
+
+### When an incident fails
+
+An agent that cannot answer writes a `degraded` verdict, tagged `human-takeover-required`, and the incident waits for a person. From 9.1.1, respond also writes that verdict for each agent that never got to answer, because its step took longer than 90 seconds or respond itself failed. Bench then [names the agents that failed](bench.md#case-detail) and asks for a person, where it used to wait for them for ever.
+
+If core does not take such a verdict, respond tries again on every run for 24 hours. Then it drops the incident from its memory and logs `respond_handover_abandoned`, and bench goes on waiting for that agent. An incident that failed before the upgrade is not marked either, so look in bench for a case still waiting for an agent long after it opened.
+
+Respond forgets every finished incident after 24 hours, but from 9.1.1 it remembers the breaches they were opened for (the newest 1000). So a late snapshot that names an old breach and a new one opens an incident for the new one only.
 
 ## Language model
 
@@ -220,7 +231,7 @@ Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_de
 
 ## nthlayer-learn
 
-The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`, default `verdicts.db`) directly, not through core. `recommendations` turns a retrospective's suggestions into manifest edits (`--apply-to`, optionally `--pr`), but only from a saved plan (`--from plan.yaml`): `--incident` raises `NotImplementedError` in 9.1.0.
+The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`, default `verdicts.db`) directly, not through core. `recommendations` turns a retrospective's suggestions into manifest edits (`--apply-to`, optionally `--pr`), but only from a saved plan (`--from plan.yaml`): `--incident` raises `NotImplementedError` in 9.1.2.
 
 ## Limits
 
@@ -233,6 +244,7 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers `pyproject.toml` (console scripts `nthlayer-workers`, `nthlayer-learn`; the nthlayer-common range)
 - nthlayer-workers 9.1.0: `src/nthlayer_workers/cli.py` (`build_parser`: `serve` and `gate` flags; `SERVE_MODULES`: jobs and intervals; `_run_gate`: exit codes)
 - nthlayer-workers 9.1.0, change feed: `src/nthlayer_workers/change_feed.py` (`ChangeFeed`, its limits and log events), `respond/worker.py` (`wait_for_change`), `correlate/worker.py`, `learn/worker.py` (the types each reads), `runner.py` (one task per job; the token check at startup), `docs/upgrading-9.0.md` (9.1); decision `docs/superpowers/decisions/workers-change-feed-consumers.md`
+- nthlayer-workers 9.1.2, failed and pruned incidents and contract promises: `src/nthlayer_workers/respond/worker.py` (`_hand_over_failed_incidents`, `_prune_terminal_incidents`, `PRUNED_TRIGGERS_KEPT`), `respond/config.py` (`step_timeout_seconds`, `terminal_retention_seconds`), `correlate/worker.py` (`CorrelateContractModule`), `docs/upgrading-9.0.md` (9.1.1, 9.1.2)
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py` (kinds read; changes, summary and `correlation_snapshot`; `topology_drift`; `contract_divergence`); `correlate/traces/tempo.py`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
@@ -245,4 +257,4 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers 9.0.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
 - Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
 - nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
-- Output: published nthlayer-workers 9.1.0 `serve` against published nthlayer-core 5.7.0 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`), with no Prometheus to reach, run 2026-12-30; the refused token, the same day; `nthlayer-learn recommendations --incident` run against 5.7.1, and the same `raise` read in 9.1.0
+- Output: published nthlayer-workers 9.1.0 `serve` against published nthlayer-core 5.7.0 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`), with no Prometheus to reach, run 2026-12-30; the refused token, the same day; `nthlayer-learn recommendations --incident` run against 5.7.1, and the same `raise` read in 9.1.2

@@ -4,7 +4,8 @@
 missing file, or a url() in it naming a missing font, still builds clean (seen
 in the opensrm-9zcq gate). So: every extra_css entry in mkdocs.yml is a file
 under docs_dir, and every url() in a local stylesheet resolves, relative to
-the stylesheet as a browser resolves it, to a file under docs_dir.
+the stylesheet as a browser resolves it, to a file under docs_dir. The diagram
+pages Archify generates are also checked for its update notice.
 
     uv run --no-project --with pytest --with pyyaml pytest -q test/test_docs_site_assets.py
 """
@@ -51,6 +52,14 @@ def test_each_stylesheet_exists_and_its_urls_resolve(css):
         target = (sheet.parent / url).resolve()
         assert target.is_relative_to(DOCS.resolve()), f"{css}: {url} leaves {DOCS.name}/"
         assert target.is_file(), f"{css}: {url} does not exist"
+
+
+def test_no_published_diagram_advertises_a_new_archify():
+    """Archify puts a notice in the page when it knows of a newer release. The
+    command in docs/architecture-sources/README.md turns it off [opensrm-qbcjd]."""
+    pages = sorted((DOCS / "architecture").glob("*.html"))
+    assert len(pages) > 1, "no diagram pages found"
+    assert [page.name for page in pages if "archify-update-notice" in page.read_text()] == []
 
 
 def test_css_urls_reads_quoted_and_unquoted_targets():

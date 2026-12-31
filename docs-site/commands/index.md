@@ -2,7 +2,7 @@
 
 NthLayer's commands come from several packages. `nthlayer` (also installed as `nthlayer-generate`) is the CLI of nthlayer-generate, the compiler: it reads manifests and writes files, and needs no running services. The runtime has its own commands, one per package. Every flag of every command is in the [CLI reference](../reference/cli.md).
 
-Commands below are from nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
+Commands below are from nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
 
 ## nthlayer (nthlayer-generate)
 
@@ -76,6 +76,6 @@ These are in the parser and listed with their flags in the [CLI reference](../re
 
 ## Sources
 
-- Command lists and descriptions: the parsers of the published packages, as rendered in the [CLI reference](../reference/cli.md) (nthlayer-generate `src/nthlayer_generate/demo.py:428-895` at v7.2.3; nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`).
+- Command lists and descriptions: the parsers of the published packages, as rendered in the [CLI reference](../reference/cli.md) (nthlayer-generate `src/nthlayer_generate/demo.py:428-895` at v7.2.3; nthlayer-core `src/nthlayer_core/cli.py:8-19`; nthlayer-workers `src/nthlayer_workers/cli.py:26-89`, `src/nthlayer_workers/learn/cli.py:515-545`, `src/nthlayer_workers/observe/cli.py:601-737`; nthlayer-bench `src/nthlayer_bench/cli.py` (`main`); nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`).
 - Legacy-only and demo-only flags: the linked pages ([init](init.md), [migrate](migrate.md), [validate-spec](validate-spec.md), [identity](identity.md), [environments](environments.md)).
 - Commands without a page: nthlayer-generate `src/nthlayer_generate/demo.py:79-87`, `:103-175`, `:238-265` (demo data), `:301-348`, `:387-403` (`grafana`), `:353-373` (`prometheus-alerts`), `:1028-1065` (`generate-backstage`, `generate-docs`) at v7.2.3; runs of `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `prometheus-alerts`, `topology export` and `list-templates` with nthlayer-generate 7.2.3, run 2026-12-28.

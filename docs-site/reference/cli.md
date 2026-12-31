@@ -4,7 +4,7 @@ Every console script the published NthLayer packages install, with every subcomm
 
 `nthlayer` is nthlayer-generate's CLI only. The runtime has its own commands, one per package. `pip install nthlayer` (the meta-package) installs the four tiers' scripts but not the override adapter's; see [Installation](../getting-started/installation.md). nthlayer-common installs no script.
 
-The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2.
+The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0, nthlayer-override-adapter 0.4.2.
 
 | Package | Console script | Commands |
 |---|---|---|
@@ -13,7 +13,7 @@ The tables below were generated from each command's argparse parser in the publi
 | nthlayer-workers 9.1.0 | `nthlayer-workers` | `serve`, `gate` |
 | nthlayer-workers 9.1.0 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
 | nthlayer-workers 9.1.0 | `python -m nthlayer_workers.observe` | `collect`, `drift`, `verify`, `discover`, `dependencies`, `blast-radius`, `portfolio`, `scorecard`, `check-deploy`, `explain`, `verify-records` |
-| nthlayer-bench 1.12.1 | `nthlayer-bench` | (none) |
+| nthlayer-bench 1.18.0 | `nthlayer-bench` | (none) |
 | nthlayer-override-adapter 0.4.2 | `nthlayer-override-adapter` | `serve` |
 
 ## nthlayer-generate 7.2.3: `nthlayer`
@@ -1357,7 +1357,7 @@ usage: nthlayer-observe verify-records [-h] --decision-store DECISION_STORE
 | `--incident-id INCIDENT_ID` | Incident ID (for --chain evaluations) |  |
 | `--incident INCIDENT` | Incident ID to verify |  |
 
-## nthlayer-bench 1.12.1: `nthlayer-bench`
+## nthlayer-bench 1.18.0: `nthlayer-bench`
 
 Tier 3, the operator terminal UI. It has no subcommands.
 
@@ -1369,7 +1369,7 @@ Page: [Bench](../runtime/bench.md).
 
 ```
 usage: nthlayer-bench [-h] [-V] [--core-url CORE_URL] [--case-id CASE_ID] [--operator OPERATOR]
-                      [--plaintext-operator]
+                      [--plaintext-operator] [--keep-notes DAYS]
 ```
 
 | Argument | Description | Default |
@@ -1377,8 +1377,9 @@ usage: nthlayer-bench [-h] [-V] [--core-url CORE_URL] [--case-id CASE_ID] [--ope
 | `-V, --version` | show program's version number and exit |  |
 | `--core-url CORE_URL` | Core API URL (default: http://localhost:8000) | `http://localhost:8000` |
 | `--case-id CASE_ID` | Open the case-detail screen for this case on launch. |  |
-| `--operator OPERATOR` | Your name, recorded as the author of your notes and the reviewer of your rejects (default: $NTHLAYER_OPERATOR, else 'operator'). Core records a SHA-256 hash of your name, not the name (the role label is not hashed). |  |
-| `--plaintext-operator` | Record your name (from --operator or $NTHLAYER_OPERATOR) in core as plain text instead of a hash. |  |
+| `--operator OPERATOR` | Your name, recorded as the author of your notes and the reviewer of your decisions (default: $NTHLAYER_OPERATOR, else 'operator', which may write notes but not approve or reject). Core records a SHA-256 hash of your name, not the name. Not used when core authenticates you by the token in $NTHLAYER_CORE_TOKEN: it records the token's principal. |  |
+| `--plaintext-operator` | Record your name (from --operator or $NTHLAYER_OPERATOR) in core as plain text instead of a hash. Not used either when core authenticates you by a token. |  |
+| `--keep-notes DAYS` | How long a note that core did not take is kept on this machine, 1 to 3650 days (default: 7). One core could not take is sent when your Bench next reaches the same core; one it refused is given back to you with its case. An older one is deleted when the Bench starts. | `7` |
 
 ## nthlayer-override-adapter 0.4.2: `nthlayer-override-adapter`
 
@@ -1406,9 +1407,9 @@ usage: nthlayer-override-adapter serve [-h] [--config CONFIG] [--host HOST] [--p
 
 ## Sources
 
-- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
-- Console scripts: each package's installed entry points; in source, nthlayer-generate `pyproject.toml:128-130`, nthlayer-core `pyproject.toml:48-49`, nthlayer-workers `pyproject.toml:92-94`, nthlayer-bench `pyproject.toml:36-37`, nthlayer-override-adapter `pyproject.toml:37-38`. Meta-package contents: [Installation](../getting-started/installation.md).
-- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py` (`build_parser`); nthlayer-workers `src/nthlayer_workers/cli.py` (`build_parser`), `src/nthlayer_workers/learn/cli.py`, `src/nthlayer_workers/observe/cli.py`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py:45-61`; nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
+- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
+- Console scripts: each package's installed entry points; in source, nthlayer-generate `pyproject.toml:128-130`, nthlayer-core `pyproject.toml:48-49`, nthlayer-workers `pyproject.toml:92-94`, nthlayer-bench `pyproject.toml` (`[project.scripts]`), nthlayer-override-adapter `pyproject.toml:37-38`. Meta-package contents: [Installation](../getting-started/installation.md).
+- Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py` (`build_parser`); nthlayer-workers `src/nthlayer_workers/cli.py` (`build_parser`), `src/nthlayer_workers/learn/cli.py`, `src/nthlayer_workers/observe/cli.py`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py` (`main`); nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
 - `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`: nthlayer-generate `src/nthlayer_generate/demo.py:79-86` (sample data), `:103-175`, `:238-265` (v7.2.3); run with nthlayer-generate 7.2.3 outside a source tree.
 - `grafana`: nthlayer-generate `src/nthlayer_generate/demo.py:301-348`, `:387-403` (v7.2.3).
 - `prometheus-alerts`: nthlayer-generate `src/nthlayer_generate/demo.py:353-373` (v7.2.3); `nthlayer prometheus-alerts --technology postgres --limit 2` with nthlayer-generate 7.2.3.

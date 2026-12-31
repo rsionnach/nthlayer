@@ -151,11 +151,14 @@ handles dep bumps:
   `ecosystem-bump` + `needs-review`. **Never auto-merged** — semver
   discipline across siblings isn't tight enough to trust patch bumps
   unattended.
-- External patch updates: auto-merge on green CI.
-- Dev deps (pytest, ruff): auto-merge on patch + minor.
-- Major bumps: always require review.
-
-Workflow lives in each repo at `.github/workflows/dependabot-automerge.yml`.
+- GitHub Actions: this repo, nthlayer-core and nthlayer-generate pin actions
+  from outside GitHub to commits and merge no update by themselves, because a
+  pin that moves unread is no better than a tag. Before merging one, read the
+  action's changes and check that its commit is what the version's tag names
+  (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`).
+- A repo that still has `.github/workflows/dependabot-automerge.yml` merges
+  external patch updates, and patch and minor updates of dev dependencies, on
+  green CI. Major bumps always wait for review.
 
 When a sibling release lands on PyPI:
 
