@@ -200,7 +200,7 @@ Both act on the same thing: the newest verdict respond produced on an open case,
 
 ### Reject (`x`)
 
-The dialog reads `The proposal is overridden and the case is closed. Nothing is executed.` On `enter`, bench makes two calls to core:
+The dialog reads `The proposal is overridden and the case is closed. Nothing is executed.` On `enter`, bench checks that it is [the only one deciding](#one-decision-on-a-case-at-a-time), then writes to core twice:
 
 1. `POST /verdicts/{remediation id}/override` with `corrected_action: "reject"`, `original_action` the proposed action, `reviewer` you (as [recorded](#who-core-says-you-are)), `reason` your text, `source_system: "nthlayer-bench"` and the proposal's confidence. Core writes the child `override-<remediation id>` (see [Outcomes and overrides](../concepts/outcomes.md)).
 2. `PUT /cases/{case id}/resolve` naming that child as `resolution_id`.
@@ -236,7 +236,7 @@ If core does not confirm the override, or the resolve fails after it, the toast 
 
 ### Approve (`a`)
 
-On `enter`, bench posts one verdict with `POST /verdicts`: id `approval-<remediation id>`, type `approval`, `parent_ids` the remediation verdict, `judgment.action: "approve"`, producer `nthlayer-bench`, and you as `metadata.custom.reviewer`. It is not an override, because core counts every override as a reversal. The case stays open.
+On `enter`, after the same check, bench posts one verdict with `POST /verdicts`: id `approval-<remediation id>`, type `approval`, `parent_ids` the remediation verdict, `judgment.action: "approve"`, producer `nthlayer-bench`, and you as `metadata.custom.reviewer`. It is not an override, because core counts every override as a reversal. The case stays open.
 
 ```
 TOAST [information] : Proposal approved. Nothing runs from the Bench. Respond runs it only if its approved-actions switch is on; otherwise the proposal keeps waiting and can still be rejected.
@@ -263,7 +263,7 @@ With a `writer` token instead, `a` sends nothing:
 TOAST [warning] : Core knows you as ci-bot, whose roles do not allow you to approve: it takes the operator role. Nothing was sent.
 ```
 
-What happens next is respond's. It runs the action only when `RESPOND_APPROVED_ACTIONS` is on (off by default, and not for production yet). It resolves the case only when the action ran and its verify check passed; otherwise it escalates, and the case stays in the queue for you with the reason in respond's newest verdict. A reject that lands before the run starts still wins. See [What counts as success](workers.md#what-counts-as-success). Because the id is fixed per proposal, a second approval (a retry, or another operator) gets 409 from core and writes nothing.
+What happens next is respond's. It runs the action only when `RESPOND_APPROVED_ACTIONS` is on (off by default, and not for production yet). It resolves the case only when the action ran and its verify check passed; otherwise it escalates, and the case stays in the queue for you with the reason in respond's newest verdict. A reject that lands before the run starts still wins. See [What counts as success](workers.md#what-counts-as-success). A second approval, by a retry or another operator, writes nothing: bench sees the first one when it checks the case, and core would answer 409, because the id is fixed per proposal.
 
 ### One decision on a case at a time
 
@@ -273,6 +273,7 @@ Before it writes either decision, bench takes a short lease on the case in core 
 |---|---|
 | `Someone else is deciding on this case right now, so yours was not sent.` | Another bench holds the lease. Press the key again. |
 | `The case changed while you were deciding, so nothing was sent.` | Someone decided, or respond made another proposal, after you opened the dialog. The toast goes on to say which. |
+| `The proposal was already approved; nothing new was written.` | You approved what someone approved after you opened the dialog. |
 | `Could not check the case before deciding, so nothing was sent.` | Core did not answer in time. Press the key again. |
 
 You can still reject a proposal that someone has approved: press `x` again. The lease is released as soon as the decision is written. It is not held while a dialog is open. Core before 5.3.0 has no such leases; bench then only reads the case again.
