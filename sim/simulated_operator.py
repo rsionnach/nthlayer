@@ -275,12 +275,7 @@ def _fault(incident: Incident) -> str:
 
 # -- writing to core ----------------------------------------------------------
 
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
 async def apply_decision(client: CoreAPIClient, decision: Decision, *,
-                         now: Callable[[], datetime] = _utc_now,
                          say: Callable[[str], None] = lambda line: None) -> None:
     """Record ``decision`` in core, or nothing for a ``LEAVE``.
 
@@ -302,7 +297,7 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     said = False
     while True:
         try:
-            return await _look_and_write(client, decision, now(), proposal_id)
+            return await _look_and_write(client, decision, proposal_id)
         except _LookAgain as exc:
             proposal_id = exc.proposal_id
             if give_up_at is None:
@@ -317,7 +312,7 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
         await asyncio.sleep(LOOK_AGAIN_SECONDS)
 
 
-async def _look_and_write(client: CoreAPIClient, decision: Decision, now: datetime,
+async def _look_and_write(client: CoreAPIClient, decision: Decision,
                           proposal_id: str | None) -> None:
     """``proposal_id`` is the proposal an earlier look found, None on the first."""
     write = {Verb.APPROVE: _approve, Verb.REJECT: _reject}[decision.verb]
@@ -329,7 +324,7 @@ async def _look_and_write(client: CoreAPIClient, decision: Decision, now: dateti
         if (proposal_id is not None and not isinstance(proposal, Ineligible)
                 and proposal.verdict["id"] != proposal_id):
             raise DecisionNotRecorded(decision, "respond has made another proposal since")
-        await write(client, decision, case, chain, now)
+        await write(client, decision, case, chain, datetime.now(UTC))
     except CaseNotFoundError as exc:  # its text is only the case ID
         raise DecisionNotRecorded(decision, "core holds no such case") from exc
     except (BriefError, httpx.HTTPError) as exc:
