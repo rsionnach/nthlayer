@@ -106,5 +106,4 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 - nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
 - nthlayer-workers 9.1.2: `src/nthlayer_workers/correlate/worker.py` (`CorrelateContractModule`, `_availability_slos`, `_judge_availability`), `docs/upgrading-9.0.md` (9.1.2); `_check_guarantee_mismatches` (dependency expectations against trace edges)
 - nthlayer-core 5.7.0: `src/nthlayer_core/catalogue.py` (`_dependency_to_dict`: expectations served as `slo`; `GET /manifests/checkout-api` run 2026-12-30); nthlayer-workers: `src/nthlayer_workers/cli.py` (interval, default 3600)
-- nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
 - `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`
