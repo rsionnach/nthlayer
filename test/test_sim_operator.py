@@ -729,6 +729,33 @@ async def test_what_a_person_decides_while_ours_waits_for_the_lease_stands(
 
 
 @pytest.mark.parametrize("name", ["right", "unsafe"])
+async def test_a_proposal_made_during_the_decision_is_not_decided(night, monkeypatch, name):
+    """The answer was for the one before it."""
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    judged = (await night.verdicts())[(await night.proposals())[decision.case_id].verdict_id]
+    real, after = night.client.acquire_named_lease, []
+
+    async def outrun(*args):
+        if not after:
+            same = {k: judged[k] for k in (
+                "type", "service", "subject", "producer", "metadata", "judgment")}
+            answer = await night.client.submit_verdict({
+                **same, "id": "vrd-newer", "parent_ids": [judged["id"]],
+                "created_at": datetime.now(UTC).isoformat()})
+            assert answer.ok, answer.error
+            after.append(await night.verdicts())
+        return await real(*args)
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", outrun)
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, decision)
+    verb = {"right": "approve", "unsafe": "reject"}[name]
+    assert refused.value.why == f"{verb}: respond has made another proposal since"
+    assert after == [await night.verdicts()]
+
+
+@pytest.mark.parametrize("name", ["right", "unsafe"])
 async def test_a_lease_left_by_a_killed_night_is_waited_out(night, monkeypatch, name):
     """No one releases it, so core's own clock has to end it."""
     row = ROWS[name]

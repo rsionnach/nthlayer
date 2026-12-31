@@ -343,6 +343,8 @@ _LOOK_AGAIN = frozenset({
 
 def _not_recorded(decision: Decision, result: ApproveResult | RejectResult,
                   what: str = "") -> DecisionNotRecorded:
+    if result.why is Ineligible.NEW_PROPOSAL:  # not the one that was judged
+        return DecisionNotRecorded(decision, "respond has made another proposal since")
     kind = _LookAgain if result.outcome in _LOOK_AGAIN else DecisionNotRecorded
     return kind(decision, f"{what}{result.outcome.value} {result.core_reason or ''}")
 
