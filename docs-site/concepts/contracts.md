@@ -1,3 +1,11 @@
+---
+sources:
+  symbol:
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::CorrelateContractModule
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_availability_slos
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_judge_availability
+---
+
 # Contracts and dependencies
 
 OpenSRM v2 keeps the idea of contracts and assumptions, split into two blocks that mirror each other:
@@ -67,12 +75,14 @@ All registry findings are warnings, not errors. A file in the directory that doe
 
 ## At run time: correlate's contract module
 
-`nthlayer-workers serve` (nthlayer-workers) runs `correlate.contract` every hour by default (`--contract-interval`, seconds). For each manifest core serves that has contracts, it compares the promise with what Prometheus shows over 30 days, and when a promise is missed it submits a `contract_divergence` assessment to core.
+`nthlayer-workers serve` (nthlayer-workers) runs `correlate.contract` every hour by default (`--contract-interval`, seconds). For each manifest core serves that has contracts, it compares the promised availability with what Prometheus shows, and when the promise is missed it submits a `contract_divergence` assessment to core.
 
-What it compares with what, from the code:
+As of nthlayer-workers 9.1.2:
 
-- `promise.availability` against the indicator query of the service's SLO named exactly `availability`. checkout-api's SLO is named `checkout-availability`, so its availability promise is not checked.
-- `promise.latency_p99` against the indicator query of the service's latency SLO, read as seconds. A latency SLO written as a good/total ratio, like `checkout-latency-p99`, has a ratio as its indicator query, not a latency, so this comparison does not measure p99 for it.
+- `promise.availability` is compared with the good ratio of each of the service's availability SLOs, whatever their names, over that SLO's own window. The ratio comes from the error budget rules that nthlayer-generate writes, so with those rules not loaded in Prometheus nothing is reported. If several SLOs miss the promise, the lowest is reported. A judgment SLO is not an availability SLO here.
+- `promise.latency_p99` is not judged yet, because core does not serve the bound of a latency SLO.
+
+A promise that could not be compared is logged as `contract_promise_not_judged`, with the reason. Divergences stored by a version before 9.1.2 are not reliable: they were read from the wrong numbers ([upgrade notes](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md)).
 
 Throughput promises are not checked. Correlate's topology module checks the other side: with `--tempo-endpoint` set, it compares each dependency's `expected_availability` and `expected_latency_p99` with the traces between the two services, and reports a miss in its `topology_drift` assessment.
 
@@ -94,7 +104,7 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1299-1371` in 6.6.0 (dependencies; `critical` is always false)
 - nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-183` (`ContractRegistry`, warnings only), `:228-263` (expectation vs promise), `:266-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:636` (`--registry-dir`)
 - nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
-- nthlayer-workers: `src/nthlayer_workers/correlate/worker.py:527-660` (`correlate.contract`), `_check_guarantee_mismatches` (dependency expectations against trace edges)
+- nthlayer-workers 9.1.2: `src/nthlayer_workers/correlate/worker.py` (`CorrelateContractModule`, `_availability_slos`, `_judge_availability`), `docs/upgrading-9.0.md` (9.1.2); `_check_guarantee_mismatches` (dependency expectations against trace edges)
 - nthlayer-core 5.7.0: `src/nthlayer_core/catalogue.py` (`_dependency_to_dict`: expectations served as `slo`; `GET /manifests/checkout-api` run 2026-12-30); nthlayer-workers: `src/nthlayer_workers/cli.py` (interval, default 3600)
 - nthlayer-common: `src/nthlayer_common/manifest/openslo/parser.py:197-201,240` (ratio indicator query; latency type)
 - `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`

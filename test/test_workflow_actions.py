@@ -112,12 +112,17 @@ def test_no_workflow_merges_a_pull_request():
         assert found == [], name
 
 
+def _permissions(workflow: dict, job: dict):
+    """A job's own `permissions` replace its workflow's, never add to them."""
+    return job.get("permissions", workflow.get("permissions"))
+
+
 def _is_privileged(workflow: dict, job: dict) -> bool:
     """It may write to the repo, ask for the identity PyPI trusts, or read a
     secret. In doubt it is: with no `permissions` a repo setting decides, and
     any mention of secrets counts, since GitHub reads the name in any case and
     anywhere in an expression."""
-    permissions = job.get("permissions", workflow.get("permissions"))
+    permissions = _permissions(workflow, job)
     granted = permissions.values() if isinstance(permissions, dict) else [permissions]
     return (
         any(level not in ("read", "read-all", "none") for level in granted)
@@ -177,9 +182,8 @@ def test_the_privileged_jobs_and_their_steps_are_these():
 
 def test_the_privileged_jobs_are_granted_no_more_than_this():
     """What GITHUB_TOKEN may do in each, from the job or else its workflow."""
-    workflows = {name: yaml.safe_load(text) for name, text in _workflows().items()}
     granted = {
-        (name, job_id): job.get("permissions", workflows[name].get("permissions"))
+        (name, job_id): _permissions(yaml.safe_load(_workflows()[name]), job)
         for (name, job_id), job in _privileged_jobs().items()
     }
     pages = {"contents": "read", "pages": "write", "id-token": "write"}

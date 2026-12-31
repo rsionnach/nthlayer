@@ -2,7 +2,7 @@
 
 NthLayer's commands come from several packages. `nthlayer` (also installed as `nthlayer-generate`) is the CLI of nthlayer-generate, the compiler: it reads manifests and writes files, and needs no running services. The runtime has its own commands, one per package. Every flag of every command is in the [CLI reference](../reference/cli.md).
 
-Commands below are from nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.12.1 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
+Commands below are from nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0 and nthlayer-override-adapter 0.4.2. **Legacy only** marks a command that works only on the pre-v1 flat format (top-level `service:` and `resources:`); **demo only** marks one that has no real data source.
 
 ## nthlayer (nthlayer-generate)
 

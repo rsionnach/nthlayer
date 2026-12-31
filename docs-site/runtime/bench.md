@@ -52,7 +52,7 @@ uvx --from nthlayer-bench==1.18.0 nthlayer-bench --core-url http://127.0.0.1:184
 | `--plaintext-operator` | off | Record your name in core as given. Without it, core gets the SHA-256 hex of the name. The role label `operator` is never hashed. Not used when core knows you by a token. |
 | `--keep-notes DAYS` | `7` | How long a note core did not take is kept on this machine, 1 to 3650 days. See [Notes core did not take](#notes-core-did-not-take). |
 | `NTHLAYER_CORE_TOKEN` | unset | The token Bench sends to a core that runs with a tokens file. Read when Bench starts. |
-| `XDG_STATE_HOME` | `~/.local/state` | Where those notes are kept, under `nthlayer-bench/`. |
+| `XDG_STATE_HOME` | `~/.local/state` | Where notes core did not take are kept, under `nthlayer-bench/`. |
 | `-V`, `--version` | | Print the version. |
 
 The header of every screen shows the connection to core, then the operator:
@@ -103,7 +103,7 @@ The panel you are looking at reads core every 5 seconds (the track record every 
 | Reject or approve dialog | `x` or `a` | type an optional reason, `enter` to confirm, `escape` to cancel (nothing is written) |
 | Post-incident review | `r` from case detail | `escape` or `q` back |
 
-The screen text below was captured from published bench 1.18.0 against published core 5.7.2 and workers 9.1.2, driven headlessly with Textual's test driver. The breaches were posted to core by hand and respond's agents gave canned answers (`NTHLAYER_LLM_STUB`), hence the word "Stub". Long case ids are shortened here.
+The screen text below was captured from published bench 1.18.0 against published core 5.7.2 and workers 9.1.2, driven headlessly with Textual's test driver. The breaches were posted to core by hand and respond's agents gave canned answers (`NTHLAYER_LLM_STUB`), hence the word "Stub" and the target `fraud-detect` whatever the case. Long case ids are shortened in the queue.
 
 ### Case queue
 
@@ -117,6 +117,8 @@ P0: 3
   case-INC-FRAUD-DETECT-0e91...  fraud-detect  [pending]  age=1m — Stub correlation summa
   case-INC-CHECKOUT-API-CANARY-c742...  checkout-api-canary  [pending]  age=0m — Correlat
 ```
+
+The `P` here is the case's priority, which core sets when the case opens, from the environment. A case's brief starts with a `P` of its own: the severity respond's triage gave it.
 
 The list refreshes in place: the cursor stays on its case when others arrive or close.
 
@@ -326,5 +328,5 @@ Read in nthlayer-bench 1.18.0, under `src/nthlayer_bench/`, unless another versi
 - nthlayer-core: `src/nthlayer_core/server.py` (`POST /verdicts/{id}/override` and the override child)
 - nthlayer-workers: `src/nthlayer_workers/respond/approval.py` (`read_decision`), `src/nthlayer_workers/respond/worker.py` (`RESPOND_APPROVED_ACTIONS`, `_run_approved`), `src/nthlayer_workers/correlate/context.py` (the context items)
 - Screens, the reject and approve toasts and what core stored for them, a failed agent and a note kept over a restart: published nthlayer-bench 1.18.0, nthlayer-core 5.7.2 and nthlayer-workers 9.1.2, driven headlessly, run 2026-12-31. The failed agent is a second workers process whose model could not be reached
-- Who core says you are, and the refusals: published nthlayer-bench 1.16.0 against published nthlayer-core 5.7.0, with and without a tokens file, driven headlessly, run 2026-12-29
+- Who core says you are, and the refusals: published nthlayer-bench 1.16.0 against published nthlayer-core 5.7.0, with and without a tokens file, driven headlessly, run 2026-12-29; bench 1.18.0 has the same text
 - Beads: opensrm-hz6y, opensrm-b0pd0, opensrm-zmc8m

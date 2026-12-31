@@ -110,14 +110,6 @@ An approved action runs only if `RESPOND_APPROVED_ACTIONS` is on (`1`, `true`, `
 !!! warning "Not for production yet"
     Leave `RESPOND_APPROVED_ACTIONS` off in production. The rules below are in place as of nthlayer-workers 8.0.0, but the authentication work they rest on is not finished across the runtime (opensrm-1knc). There is also nothing to run yet: all five packaged actions (`rollback`, `scale_up`, `disable_feature_flag`, `reduce_autonomy`, `pause_pipeline`) are stubs, so approving one with the switch on escalates the incident (`stub_binding`).
 
-### When an incident fails
-
-An agent that cannot answer writes a `degraded` verdict, tagged `human-takeover-required`, and the incident waits for a person. From 9.1.1, so does each agent that never got to answer: when a step takes longer than 90 seconds, or respond itself fails, respond writes the missing verdicts for it. Bench then [names the agents that failed](bench.md#case-detail) and asks for a person, where it used to wait for them for ever.
-
-If core does not take such a verdict, respond tries again on every run for 24 hours. Then it drops the incident from its memory and logs `respond_handover_abandoned`, and bench goes on waiting for that agent. An incident that failed before the upgrade is not marked either, so look in bench for a case still waiting for an agent long after it opened.
-
-Respond forgets every finished incident after 24 hours, but from 9.1.1 it remembers the breaches they were opened for (the newest 1000). So a late snapshot that names an old breach and a new one opens an incident for the new one only.
-
 ### Who can approve
 
 Only an authenticated operator. Core (5.1.0 or later) stores an `approval` only from a principal with the `operator` role and answers 403 to any other. It stamps each record with `recorded_by`, the principal that sent it, replacing any value in the body. Respond counts an approval only when it carries that stamp, and records the stamped name as the approver. An approval stored without one does not count: respond logs `respond_approval_unstamped` and keeps waiting. Bench cannot approve the same proposal twice, so reject it there and handle that incident by hand, or post an approval under a new id as an operator.
@@ -141,6 +133,14 @@ Anything else escalates. The incident goes to an operator with the reason, its c
 | `stub_binding`, `unknown_action`, `no_proposed_action`, `cooldown` | Respond refused before calling anything | No |
 
 Binding examples and the upgrade steps: workers' [7.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-7.0.md) and [8.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-8.0.md) upgrade notes.
+
+### When an incident fails
+
+An agent that cannot answer writes a `degraded` verdict, tagged `human-takeover-required`, and the incident waits for a person. From 9.1.1, respond also writes that verdict for each agent that never got to answer, because its step took longer than 90 seconds or respond itself failed. Bench then [names the agents that failed](bench.md#case-detail) and asks for a person, where it used to wait for them for ever.
+
+If core does not take such a verdict, respond tries again on every run for 24 hours. Then it drops the incident from its memory and logs `respond_handover_abandoned`, and bench goes on waiting for that agent. An incident that failed before the upgrade is not marked either, so look in bench for a case still waiting for an agent long after it opened.
+
+Respond forgets every finished incident after 24 hours, but from 9.1.1 it remembers the breaches they were opened for (the newest 1000). So a late snapshot that names an old breach and a new one opens an incident for the new one only.
 
 ## Language model
 
