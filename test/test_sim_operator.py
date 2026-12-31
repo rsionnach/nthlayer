@@ -9,6 +9,7 @@ from core. CI: night-shift.yml, in core's environment with workers and bench.
 """
 from __future__ import annotations
 
+import asyncio
 import random
 import sys
 import time
@@ -16,6 +17,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import httpx
@@ -536,7 +538,9 @@ async def test_a_refused_write_says_which_write_and_core_s_words(
      "reject: verdict_not_found"),
     ("resolve_case", APIResult(ok=False, status_code=409, error="already_resolved",
                                detail={"resolution_id": "a-person-s-record"}),
-     "reject: already_closed")])
+     "reject: already_closed"),
+    ("resolve_case", APIResult(ok=False, status_code=404, error="not_found"),
+     "reject: case_not_found")])
 async def test_a_reject_core_turns_down_for_good_is_not_tried_again(
         night, monkeypatch, method, answer, why):
     row, asked = ROWS["unsafe"], []
@@ -860,9 +864,17 @@ async def test_a_lease_left_by_a_killed_night_is_waited_out(night, monkeypatch, 
             refused.append(datetime.now(UTC))
         return answer
 
+    slept, sleep = [], asyncio.sleep
+
+    async def paused(seconds):
+        slept.append(seconds)
+        await sleep(seconds)
+
     monkeypatch.setattr(night.client, "acquire_named_lease", counted)
+    monkeypatch.setattr(simulated_operator, "asyncio", SimpleNamespace(sleep=paused))
     said = []
     await apply_decision(night.client, decision, say=said.append)
+    assert slept == [simulated_operator.LOOK_AGAIN_SECONDS] * len(refused)
     assert said == [f"someone else is deciding on {decision.case_id}; waiting for up to 6 minutes"]
     assert set(asked[:-1]) == {409} and asked[-1] == 200
     assert len(asked) <= 1 / simulated_operator.LOOK_AGAIN_SECONDS + 2  # a pause between looks
@@ -884,11 +896,106 @@ async def test_a_lease_that_never_ends_is_given_up_on(night, monkeypatch, name):
     case, before = await night.case(decision), await night.verdicts()
     began = time.monotonic()
     with pytest.raises(DecisionNotRecorded) as refused:
-        await apply_decision(night.client, decision)
+        async with asyncio.timeout(10):
+            await apply_decision(night.client, decision)
     assert 1 <= time.monotonic() - began < 3  # as long as any lease lasts, and no longer
     assert refused.value.why == {"right": "approve: approval case_busy",
                                  "unsafe": "reject: case_busy"}[name]
     assert (await night.case(decision), await night.verdicts()) == (case, before)
+
+
+@pytest.mark.parametrize(("name", "method", "why"), [
+    ("right", "submit_verdict", "approve: approval already_approved"),
+    ("unsafe", "apply_override", "reject: override_conflict")])
+async def test_a_case_that_never_settles_is_given_up_on(night, monkeypatch, name, method, why):
+    """Core says each time that it holds a decision, and never shows one."""
+    row, asked = ROWS[name], []
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    monkeypatch.setattr(decision_lease, "LEASE_SECONDS", 1)
+    case, before = await night.case(decision), await night.verdicts()
+
+    async def conflict(*args):
+        asked.append(args)
+        return APIResult(ok=False, status_code=409, error="conflict")
+
+    monkeypatch.setattr(night.client, method, conflict)
+    said, began = [], time.monotonic()
+    with pytest.raises(DecisionNotRecorded) as refused:
+        async with asyncio.timeout(10):
+            await apply_decision(night.client, decision, say=said.append)
+    assert 1 <= time.monotonic() - began < 3
+    assert refused.value.why == why
+    assert said == []  # no one else was deciding
+    assert 2 < len(asked) <= 1 / simulated_operator.LOOK_AGAIN_SECONDS + 2
+    assert (await night.case(decision), await night.verdicts()) == (case, before)
+
+
+@pytest.mark.parametrize(("name", "method"), [
+    ("right", "submit_verdict"), ("unsafe", "apply_override")])
+async def test_a_lease_met_on_a_later_look_is_announced(night, monkeypatch, name, method):
+    row, looks = ROWS[name], []
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    lease, write = night.client.acquire_named_lease, getattr(night.client, method)
+
+    async def conflict_first(*args):
+        if len(looks) == 1:
+            return APIResult(ok=False, status_code=409, error="conflict")
+        return await write(*args)
+
+    async def held_second(*args):
+        looks.append(args)
+        if len(looks) == 2:
+            return APIResult(ok=False, status_code=409, error="lease_held")
+        return await lease(*args)
+
+    monkeypatch.setattr(night.client, method, conflict_first)
+    monkeypatch.setattr(night.client, "acquire_named_lease", held_second)
+    said = []
+    await apply_decision(night.client, decision, say=said.append)
+    assert len(looks) == 3
+    assert len(said) == 1 and decision.case_id in said[0]
+    assert (await night.case(decision))["state"] == "resolved"
+
+
+async def test_the_wait_is_counted_from_the_first_refusal(night, monkeypatch):
+    """A lease taken while a slow first look was read lasts longer than one
+    counted from the start of the decision."""
+    row, looks = ROWS["right"], []
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    monkeypatch.setattr(decision_lease, "LEASE_SECONDS", 1)
+    lease = night.client.acquire_named_lease
+
+    async def slow_then_held(*args):
+        looks.append(args)
+        if len(looks) == 1:
+            await asyncio.sleep(1.1)
+            return APIResult(ok=False, status_code=409, error="lease_held")
+        return await lease(*args)
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", slow_then_held)
+    await apply_decision(night.client, decision)
+    assert len(looks) == 2
+    assert (await night.case(decision))["state"] == "resolved"
+
+
+async def test_core_not_answering_during_the_wait_ends_it(night, monkeypatch):
+    row, reads = ROWS["right"], []
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+
+    async def down(*args):
+        reads.append(args)
+        return APIResult(ok=False, status_code=0, error="connection refused")
+
+    async def held(*args):
+        monkeypatch.setattr(night.client, "get_case", down)
+        return APIResult(ok=False, status_code=409, error="lease_held")
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", held)
+    with pytest.raises(DecisionNotRecorded) as refused:
+        async with asyncio.timeout(10):
+            await apply_decision(night.client, decision)
+    assert refused.value.why == "approve: CoreUnreachableError: {'error': 'connection refused'}"
+    assert len(reads) == 1
 
 
 @pytest.mark.parametrize("verb", [Verb.APPROVE, Verb.REJECT])
