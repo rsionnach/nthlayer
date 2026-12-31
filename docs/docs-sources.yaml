@@ -7,6 +7,7 @@ docs/architecture-sources/system-map.architecture.json:
       - nthlayer-override-adapter/src/nthlayer_override_adapter/emission.py
       - nthlayer-core/src/nthlayer_core/store.py
       - nthlayer-workers/src/nthlayer_workers/leases.py
+      - nthlayer-workers/src/nthlayer_workers/change_feed.py
     symbol:
       - nthlayer-generate/src/nthlayer_generate/orchestration/handlers.py::SloHandler
       - nthlayer-core/src/nthlayer_core/server.py::app
@@ -30,6 +31,7 @@ docs/architecture-sources/inside-workers.architecture.json:
     path:
       - nthlayer-workers/src/nthlayer_workers/runner.py
       - nthlayer-workers/src/nthlayer_workers/leases.py
+      - nthlayer-workers/src/nthlayer_workers/change_feed.py
       - nthlayer-workers/src/nthlayer_workers/observe/worker.py
       - nthlayer-workers/src/nthlayer_workers/measure/worker.py
       - nthlayer-workers/src/nthlayer_workers/correlate/worker.py
@@ -55,6 +57,7 @@ docs/architecture-sources/breach-to-incident.sequence.json:
       - nthlayer-core/src/nthlayer_core/server.py
       - nthlayer-workers/src/nthlayer_workers/correlate/worker.py
       - nthlayer-workers/src/nthlayer_workers/correlate/session.py
+      - nthlayer-workers/src/nthlayer_workers/change_feed.py
       - nthlayer-workers/src/nthlayer_workers/respond/worker.py
       - nthlayer-bench/src/nthlayer_bench/screens/case_detail.py
       - nthlayer-bench/src/nthlayer_bench/sre/remediation_approve.py

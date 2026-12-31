@@ -19,7 +19,7 @@
    "icon": "sync",
    "label": "ModuleRunner",
    "sublabel": "a lease per module",
-   "explanation": "One Python process; several can share one core. A module runs only while its process holds the lease workers:<module> in core, so each module runs in one process at a time and the others stand by. With the lease, the module's saved state is restored from core, it runs on its interval alongside the others, and its state is saved back after each cycle (component-state). A heartbeat goes to core when a module's status changes and at least every 10 seconds. On SIGTERM the runner lets cycles in flight finish, saves, gives up its leases and exits. Source: nthlayer-workers runner.py, leases.py, cli.py serve."
+   "explanation": "One Python process; several can share one core. A module runs only while its process holds the lease workers:<module> in core, so each module runs in one process at a time and the others stand by. With the lease, the module's saved state is restored from core, it runs on its interval alongside the others, and its state is saved back after each cycle (component-state). respond also runs as soon as core's change feed has a snapshot or an approval for it. A heartbeat goes to core when a module's status changes and at least every 10 seconds. On SIGTERM the runner lets cycles in flight finish, saves, gives up its leases and exits. Source: nthlayer-workers runner.py, leases.py, change_feed.py, cli.py serve."
   },
   {
    "id": "observe",
@@ -40,21 +40,21 @@
    "type": "backend",
    "label": "correlate",
    "sublabel": "10s · topology + contract 1h",
-   "explanation": "Three modules. session groups breaches and events into windows and writes a correlation_snapshot when one closes; topology compares declared and observed dependencies (topology_drift); contract compares declared and measured contracts (contract_divergence). Source: correlate/worker.py, cli.py."
+   "explanation": "Three modules. session reads new breaches and events from core's change feed, groups them into windows and writes a correlation_snapshot when one closes. The feed does not wake it: its 10 seconds are what groups breaches that land together. topology compares declared and observed dependencies (topology_drift); contract compares promised and measured availability (contract_divergence). Source: correlate/worker.py, change_feed.py, cli.py."
   },
   {
    "id": "respond",
    "type": "backend",
    "label": "respond",
-   "sublabel": "every 30s",
-   "explanation": "Opens an incident and a case per snapshot, then runs four LLM agents (triage, investigation, communication, remediation) that write their findings as verdicts. Remediation only proposes: every proposal waits for a person, and approved actions run only with RESPOND_APPROVED_ACTIONS on (default off). Source: respond/worker.py, respond/coordinator.py."
+   "sublabel": "on a change, or 30s",
+   "explanation": "Follows core's change feed: a new snapshot or approval starts it within about a second, and its 30 second interval covers what depends on time. Opens an incident and a case per snapshot, then runs four LLM agents (triage, investigation, communication, remediation) that write their findings as verdicts. Remediation only proposes: every proposal waits for a person, and approved actions run only with RESPOND_APPROVED_ACTIONS on (default off). Source: respond/worker.py wait_for_change, respond/coordinator.py."
   },
   {
    "id": "learn",
    "type": "backend",
    "label": "learn",
    "sublabel": "outcomes 60s · retros 30s",
-   "explanation": "Two modules. outcome resolves pending verdicts from their lineage (confirmed, overridden) or expires them after 7 days, and emits calibration_signal assessments; retrospective writes a retrospective for each incident snapshot. Source: learn/worker.py, cli.py --outcome-interval, --retrospective-interval."
+   "explanation": "Two modules. outcome resolves pending verdicts from their lineage (confirmed, overridden) or expires them after 7 days, and emits calibration_signal assessments; retrospective reads new snapshots from core's change feed and writes a retrospective for each, once its incident has gone quiet. Source: learn/worker.py, cli.py --outcome-interval, --retrospective-interval."
   },
   {
    "id": "core",
@@ -149,6 +149,13 @@
    "variant": "emphasis"
   },
   {
+   "id": "wake",
+   "from": "core",
+   "to": "respond",
+   "label": "wakes: snapshot, approval",
+   "variant": "dashed"
+  },
+  {
    "id": "lw",
    "from": "learn",
    "to": "core",
@@ -173,7 +180,7 @@
    "dot": "cyan",
    "title": "Modules never call each other",
    "items": [
-    "measure's breach verdict is what correlate polls; correlate's snapshot is what respond polls; respond's verdicts are what learn resolves.",
+    "measure's breach verdict is what correlate reads from core's change feed; correlate's snapshot is what wakes respond; respond's verdicts are what learn resolves.",
     "Every hand-off is a record in core."
    ]
   },

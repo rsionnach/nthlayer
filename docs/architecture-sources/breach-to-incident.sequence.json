@@ -36,14 +36,14 @@
    "type": "backend",
    "label": "correlate",
    "sublabel": "worker, every 10s",
-   "explanation": "Groups events per service into session windows. A quality_breach marks the window as triggered; when the window closes it writes one correlation_snapshot assessment for the whole situation. Source: correlate/worker.py, correlate/session.py."
+   "explanation": "Reads new events from core's change feed every 10 seconds and groups them per service into session windows. A quality_breach marks the window as triggered; when the window closes it writes one correlation_snapshot assessment for the whole situation. Source: correlate/worker.py, correlate/session.py, change_feed.py."
   },
   {
    "id": "respond",
    "type": "backend",
    "label": "respond",
-   "sublabel": "worker, every 30s",
-   "explanation": "Opens an incident per snapshot (or per orphan breach as a fallback), opens a case in core straight away, then runs four agents: triage; investigation with communication; remediation; a final communication. In worker mode every remediation proposal waits for a person. Source: respond/worker.py, respond/coordinator.py PIPELINE."
+   "sublabel": "worker, woken by core",
+   "explanation": "Follows core's change feed, which wakes it within about a second of a new snapshot or approval; it also runs every 30 seconds for what depends on time. Opens an incident per snapshot (or per orphan breach as a fallback), opens a case in core straight away, then runs four agents: triage; investigation with communication; remediation; a final communication. In worker mode every remediation proposal waits for a person. Source: respond/worker.py wait_for_change, respond/coordinator.py PIPELINE."
   },
   {
    "id": "llm",
@@ -117,14 +117,14 @@
    "from": "correlate",
    "to": "core",
    "y": 300,
-   "label": "GET new breach verdicts"
+   "label": "GET /events (change feed)"
   },
   {
    "id": "m5",
    "from": "core",
    "to": "correlate",
    "y": 328,
-   "label": "breaches since cursor",
+   "label": "breaches since its last read",
    "variant": "return"
   },
   {
@@ -149,14 +149,14 @@
    "from": "respond",
    "to": "core",
    "y": 450,
-   "label": "GET correlation snapshots"
+   "label": "GET /events, waiting"
   },
   {
    "id": "m9",
    "from": "core",
    "to": "respond",
    "y": 478,
-   "label": "new snapshot",
+   "label": "new snapshot wakes it",
    "variant": "return"
   },
   {
@@ -228,7 +228,7 @@
    "from": "respond",
    "to": "core",
    "y": 810,
-   "label": "GET proposal's children"
+   "label": "woken: GET proposal's children"
   },
   {
    "id": "m19",
@@ -261,7 +261,7 @@
    "dot": "cyan",
    "title": "If correlate is behind",
    "items": [
-    "Respond also opens an incident from a quality_breach that no snapshot has picked up within its fallback threshold, so one slow worker does not lose a breach."
+    "Respond also opens an incident from a quality_breach that no snapshot has picked up within its fallback threshold, so a slow or stopped correlate does not lose a breach."
    ]
   }
  ]

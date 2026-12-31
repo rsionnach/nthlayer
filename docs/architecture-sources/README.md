@@ -17,6 +17,7 @@ directory:
 
 ```bash
 A=~/.claude/skills/archify/bin
+export ARCHIFY_UPDATE_NOTICE_DISABLED=1   # or a newer Archify is advertised on the page
 node $A/archify.mjs finalize <type> <name>.<type>.json /tmp/arch/<name>.html --quality showcase --json
 cp /tmp/arch/<name>.html ../../docs-site/architecture/
 # system map only: refresh the static image the hub embeds
