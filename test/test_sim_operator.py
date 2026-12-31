@@ -602,7 +602,9 @@ async def test_an_approval_core_says_it_already_holds_is_not_a_failure(night, mo
         return APIResult(ok=False, status_code=409, error="duplicate")
 
     monkeypatch.setattr(night.client, "submit_verdict", duplicate)
-    await apply_decision(night.client, decision)
+    said = []
+    await apply_decision(night.client, decision, say=said.append)
+    assert said == []  # no one else was deciding
     assert (await night.case(decision))["state"] == "resolved"
 
 
@@ -729,8 +731,28 @@ async def test_what_a_person_decides_while_ours_waits_for_the_lease_stands(
 
 
 @pytest.mark.parametrize("name", ["right", "unsafe"])
-async def test_a_proposal_made_during_the_decision_is_not_decided(night, monkeypatch, name):
-    """The answer was for the one before it."""
+async def test_a_case_closed_with_no_decision_while_ours_waits_is_not_decided(
+        night, monkeypatch, name):
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real, before = night.client.acquire_named_lease, await night.verdicts()
+
+    async def closed(*args):
+        await night.client.resolve_case(decision.case_id, "a-person-s-record")
+        return await real(*args)
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", closed)
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, decision)
+    verb = {"right": "approve", "unsafe": "reject"}[name]
+    assert refused.value.why == f"{verb}: nothing to {verb} (case_not_open)"
+    assert await night.verdicts() == before
+
+
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("name", ["right", "unsafe"])
+async def test_a_proposal_made_during_the_decision_is_not_decided(night, monkeypatch, name, busy):
+    """The answer was for the one before it, whether someone had the lease or not."""
     row = ROWS[name]
     (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
     judged = (await night.verdicts())[(await night.proposals())[decision.case_id].verdict_id]
@@ -745,6 +767,8 @@ async def test_a_proposal_made_during_the_decision_is_not_decided(night, monkeyp
                 "created_at": datetime.now(UTC).isoformat()})
             assert answer.ok, answer.error
             after.append(await night.verdicts())
+            if busy:
+                return APIResult(ok=False, status_code=409, error="lease_held")
         return await real(*args)
 
     monkeypatch.setattr(night.client, "acquire_named_lease", outrun)

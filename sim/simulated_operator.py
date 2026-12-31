@@ -151,6 +151,11 @@ class _LookAgain(DecisionNotRecorded):
     """Someone else is deciding on the case, or may have decided it since it
     was read: another look at it tells."""
 
+    def __init__(self, decision: Decision, why: str, *, proposal_id: str, busy: bool) -> None:
+        super().__init__(decision, why)
+        self.proposal_id = proposal_id  # the one the decision was about
+        self.busy = busy
+
 
 def decide_all(incident: Incident, result) -> list[Decision]:
     """A decision per incident respond opened for ``result`` (an
@@ -288,31 +293,42 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     was read, it is looked at again until it can be decided, or shows that a
     person has. That ends after as long as a lease lasts, with
     :class:`DecisionNotRecorded`: a person's Bench is done in a moment, and a
-    lease that a killed night left has run out by then. ``say`` is told once.
+    lease that a killed night left has run out by then. ``say`` is told once
+    that someone has the lease.
     """
     if decision.verb is Verb.LEAVE:
         return
-    give_up_at = None
+    proposal_id = give_up_at = None
+    said = False
     while True:
         try:
-            return await _look_and_write(client, decision, now())
-        except _LookAgain:
+            return await _look_and_write(client, decision, now(), proposal_id)
+        except _LookAgain as exc:
+            proposal_id = exc.proposal_id
             if give_up_at is None:
                 # A lease in the way was taken before now, so it ends before this.
                 give_up_at = time.monotonic() + decision_lease.LEASE_SECONDS
-                say(f"someone else is deciding on {decision.case_id}; waiting for up to "
-                    f"{decision_lease.LEASE_SECONDS / 60:.0f} minutes")
             if time.monotonic() >= give_up_at:
                 raise
+            if exc.busy and not said:
+                said = True
+                say(f"someone else is deciding on {decision.case_id}; waiting for up to "
+                    f"{decision_lease.LEASE_SECONDS / 60:.0f} minutes")
         await asyncio.sleep(LOOK_AGAIN_SECONDS)
 
 
-async def _look_and_write(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
+async def _look_and_write(client: CoreAPIClient, decision: Decision, now: datetime,
+                          proposal_id: str | None) -> None:
+    """``proposal_id`` is the proposal an earlier look found, None on the first."""
     write = {Verb.APPROVE: _approve, Verb.REJECT: _reject}[decision.verb]
     try:
         case, chain = await load_case_chain(client, decision.case_id)
         if _another_decided(chain):
             raise DecidedByAnother(decision)
+        proposal = respond_proposal(case, chain)
+        if (proposal_id is not None and not isinstance(proposal, Ineligible)
+                and proposal.verdict["id"] != proposal_id):
+            raise DecisionNotRecorded(decision, "respond has made another proposal since")
         await write(client, decision, case, chain, now)
     except CaseNotFoundError as exc:  # its text is only the case ID
         raise DecisionNotRecorded(decision, "core holds no such case") from exc
@@ -341,12 +357,15 @@ _LOOK_AGAIN = frozenset({
 })
 
 
-def _not_recorded(decision: Decision, result: ApproveResult | RejectResult,
+_BUSY = (ApproveOutcome.CASE_BUSY, RejectOutcome.CASE_BUSY)
+
+
+def _not_recorded(decision: Decision, result: ApproveResult | RejectResult, proposal_id: str,
                   what: str = "") -> DecisionNotRecorded:
-    if result.why is Ineligible.NEW_PROPOSAL:  # not the one that was judged
-        return DecisionNotRecorded(decision, "respond has made another proposal since")
-    kind = _LookAgain if result.outcome in _LOOK_AGAIN else DecisionNotRecorded
-    return kind(decision, f"{what}{result.outcome.value} {result.core_reason or ''}")
+    why = f"{what}{result.outcome.value} {result.core_reason or ''}"
+    if result.outcome in _LOOK_AGAIN:
+        return _LookAgain(decision, why, proposal_id=proposal_id, busy=result.outcome in _BUSY)
+    return DecisionNotRecorded(decision, why)
 
 
 async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],
@@ -366,7 +385,7 @@ async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain:
         verdict = build_approval_verdict(target, decision.reason, now=now, reviewer=REVIEWER)
         result = await approve_once(client, target, verdict)
         if result.outcome is not ApproveOutcome.APPROVED:
-            raise _not_recorded(decision, result, "approval ")
+            raise _not_recorded(decision, result, target.remediation_id, "approval ")
     elif not already_approved:  # settled some other way
         raise DecisionNotRecorded(decision, f"nothing to approve ({target.value})")
 
@@ -395,7 +414,7 @@ async def _reject(client: CoreAPIClient, decision: Decision, case: dict, chain: 
     override = build_reject_override(target, decision.reason, now=now, reviewer=REVIEWER)
     result = await reject_once(client, target, override)
     if result.outcome is not RejectOutcome.CLOSED:
-        raise _not_recorded(decision, result)
+        raise _not_recorded(decision, result, target.remediation_id)
 
 
 def _resolved_by(case: dict[str, Any], prefix: str) -> bool:
