@@ -24,15 +24,16 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from nthlayer_bench.sre import decision_lease  # noqa: E402
 from nthlayer_bench.sre.remediation_approve import (  # noqa: E402
-    approve,
+    approve_once,
     build_approval_verdict,
     load_approve_target,
 )
 from nthlayer_bench.sre.remediation_reject import (  # noqa: E402
     build_reject_override,
     load_reject_target,
-    reject_and_close,
+    reject_once,
 )
 from nthlayer_bench.sre.track_record import (  # noqa: E402
     Decision as Recorded,
@@ -58,6 +59,7 @@ from eval.harness import (  # noqa: E402
     respond_module,
     snapshot_ids,
 )
+from sim import simulated_operator  # noqa: E402
 from sim.fleet import build_fleet, manifest  # noqa: E402
 from sim.recipes import make_incident  # noqa: E402
 from sim.report import Usage, build_report, incident_record  # noqa: E402
@@ -218,6 +220,7 @@ class Night:
 
 @pytest.fixture
 def night(tmp_path, monkeypatch):
+    monkeypatch.setattr(simulated_operator, "LOOK_AGAIN_SECONDS", 0.05)
     night = Night(tmp_path, monkeypatch)
     yield night
     server.set_catalogue(None)
@@ -424,7 +427,7 @@ async def test_an_approve_is_the_bench_s_apart_from_who_and_why(night):
     (theirs,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
     await apply_decision(night.client, ours)
     target = await load_approve_target(night.client, theirs.case_id)
-    await approve(night.client, target, build_approval_verdict(
+    await approve_once(night.client, target, build_approval_verdict(
         target, "a person's reason", now=datetime.now(UTC), reviewer="person"))
 
     approvals = {v["metadata"]["custom"]["case_id"]: v
@@ -445,7 +448,7 @@ async def test_a_reject_is_the_bench_s_apart_from_who_and_why(night):
     (theirs,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
     await apply_decision(night.client, ours)
     target = await load_reject_target(night.client, theirs.case_id)
-    await reject_and_close(night.client, target, build_reject_override(
+    await reject_once(night.client, target, build_reject_override(
         target, "a person's reason", now=datetime.now(UTC), reviewer="person"))
 
     verdicts, proposals = await night.verdicts(), await night.proposals()
@@ -496,11 +499,16 @@ REFUSALS = {
     ("unsafe", "apply_override"): ("reject: unreachable", "reject: refused malformed"),
     # The Bench keeps no words for a case it could not close.
     ("unsafe", "resolve_case"): ("reject: case_not_resolved", "reject: case_not_resolved"),
+    # Not a write of the decision, but none is made without it.
+    ("right", "acquire_named_lease"): ("approve: approval lease_unanswered",
+                                       "approve: approval refused malformed"),
+    ("unsafe", "acquire_named_lease"): ("reject: lease_unanswered", "reject: refused malformed"),
 }
+assert set(REFUSALS) == {*STEPS, *((name, "acquire_named_lease") for name in WRITES)}
 
 
 @pytest.mark.parametrize("answer", [DOWN, BAD])
-@pytest.mark.parametrize(("name", "method"), STEPS)
+@pytest.mark.parametrize(("name", "method"), list(REFUSALS))
 async def test_a_refused_write_says_which_write_and_core_s_words(
         night, monkeypatch, name, method, answer):
     row = ROWS[name]
@@ -617,7 +625,7 @@ async def test_a_proposal_someone_else_settled_is_not_overwritten(night, name, a
     (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
     if approved_first:
         target = await load_approve_target(night.client, decision.case_id)
-        await approve(night.client, target, build_approval_verdict(
+        await approve_once(night.client, target, build_approval_verdict(
             target, "", now=datetime.now(UTC), reviewer="person"))
     proposal = (await night.proposals())[decision.case_id]
     expired = await night.client.resolve_outcome(proposal.verdict_id, {"outcome_status": "expired"})
@@ -645,18 +653,110 @@ async def test_what_a_person_decided_first_stands(night, name, person):
     now = datetime.now(UTC)
     if person == "rejects":
         target = await load_reject_target(night.client, decision.case_id)
-        await reject_and_close(night.client, target, build_reject_override(
+        await reject_once(night.client, target, build_reject_override(
             target, "", now=now, reviewer="person"))
     else:
         target = await load_approve_target(night.client, decision.case_id)
         approval = build_approval_verdict(target, "", now=now, reviewer="person")
         if person == "approves unnamed":  # not the operator's, which always signs
             del approval["metadata"]["custom"]["reviewer"]
-        await approve(night.client, target, approval)
+        await approve_once(night.client, target, approval)
     case, before = await night.case(decision), await night.verdicts()
     assert case["state"] == {"rejects": "resolved"}.get(person, "pending")
     with pytest.raises(DecidedByAnother):
         await apply_decision(night.client, decision)
+    assert (await night.case(decision), await night.verdicts()) == (case, before)
+
+
+# -- the Bench's decision lease (opensrm-ej77t) ------------------------------------
+
+async def _person_decides(night, decision, person):
+    """In the Bench, without its lease: these tests hold or watch that one."""
+    now = datetime.now(UTC)
+    if person == "approves":
+        target = await load_approve_target(night.client, decision.case_id)
+        answer = await night.client.submit_verdict(
+            build_approval_verdict(target, "", now=now, reviewer="person"))
+    else:
+        target = await load_reject_target(night.client, decision.case_id)
+        answer = await night.client.apply_override(
+            target.remediation_id, build_reject_override(target, "", now=now, reviewer="person"))
+        if person == "rejects and closes":
+            assert (await night.client.resolve_case(decision.case_id, target.resolution_id)).ok
+    assert answer.ok, answer.error
+
+
+@pytest.mark.parametrize("name", list(WRITES))
+async def test_a_decision_is_written_under_the_bench_s_lease(night, monkeypatch, name):
+    """The write that decides; no one else holds a case up once it is made."""
+    row, deciding = ROWS[name], WRITES[name][0]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    lease = decision_lease.lease_name(decision.case_id)
+    real, held = getattr(night.client, deciding), []
+
+    async def watched(*args):
+        held.append(await night.client.get_named_lease(lease))
+        return await real(*args)
+
+    monkeypatch.setattr(night.client, deciding, watched)
+    await apply_decision(night.client, decision)
+    assert [(a.ok, a.data["holder"]) for a in held] == [(True, decision_lease.HOLDER)]
+    assert (await night.client.get_named_lease(lease)).status_code == 404
+
+
+@pytest.mark.parametrize("name", list(WRITES))
+@pytest.mark.parametrize("person", ["approves", "rejects", "rejects and closes"])
+async def test_what_a_person_decides_while_ours_waits_for_the_lease_stands(
+        night, monkeypatch, name, person):
+    """After the operator read the case and before it could write."""
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    real, theirs = night.client.acquire_named_lease, []
+
+    async def beaten(*args):
+        if not theirs:
+            await _person_decides(night, decision, person)
+            theirs.append((await night.case(decision), await night.verdicts()))
+        return await real(*args)
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", beaten)
+    with pytest.raises(DecidedByAnother):
+        await apply_decision(night.client, decision)
+    assert theirs == [(await night.case(decision), await night.verdicts())]
+
+
+@pytest.mark.parametrize("name", list(WRITES))
+async def test_a_lease_left_by_a_killed_night_is_waited_out(night, monkeypatch, name):
+    """No one releases it, so core's own clock has to end it."""
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    assert (await night.client.acquire_named_lease(
+        decision_lease.lease_name(decision.case_id), "the-killed-night", 1)).ok
+    real, asked = night.client.acquire_named_lease, []
+
+    async def counted(*args):
+        answer = await real(*args)
+        asked.append(answer.status_code)
+        return answer
+
+    monkeypatch.setattr(night.client, "acquire_named_lease", counted)
+    await apply_decision(night.client, decision)
+    assert set(asked[:-1]) == {409} and asked[-1] == 200
+    assert (await night.case(decision))["state"] == "resolved"
+
+
+@pytest.mark.parametrize("name", list(WRITES))
+async def test_a_lease_that_never_ends_is_given_up_on(night, monkeypatch, name):
+    row = ROWS[name]
+    (decision,) = decide_all(*await night.run(row.shape, row.clarity, row.names, row.action))
+    monkeypatch.setattr(decision_lease, "LEASE_SECONDS", 1)
+    assert (await night.client.acquire_named_lease(
+        decision_lease.lease_name(decision.case_id), "someone", 600)).ok
+    case, before = await night.case(decision), await night.verdicts()
+    with pytest.raises(DecisionNotRecorded) as refused:
+        await apply_decision(night.client, decision)
+    assert refused.value.why == {"right": "approve: approval case_busy",
+                                 "unsafe": "reject: case_busy"}[name]
     assert (await night.case(decision), await night.verdicts()) == (case, before)
 
 

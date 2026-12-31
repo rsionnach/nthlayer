@@ -36,10 +36,11 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import instructor  # noqa: E402
 from anthropic import Anthropic  # noqa: E402
+from nthlayer_bench.sre import decision_lease  # noqa: E402
 from nthlayer_bench.sre.remediation_reject import (  # noqa: E402
     build_reject_override,
     load_reject_target,
-    reject_and_close,
+    reject_once,
 )
 from nthlayer_bench.sre.track_record import Decision as Recorded  # noqa: E402
 from nthlayer_bench.sre.track_record import fetch_track_record  # noqa: E402
@@ -49,7 +50,7 @@ from nthlayer_common.llm_stub import is_stub_enabled  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from eval.cases import signal_lead  # noqa: E402
-from sim import core_process, night_shift, run_loop  # noqa: E402
+from sim import core_process, night_shift, run_loop, simulated_operator  # noqa: E402
 from sim.core_process import Core, CoreError, core_url, launch, stop_left_over  # noqa: E402
 from sim.meter import Meter  # noqa: E402
 from sim.recipes import CLARITIES, SHAPES  # noqa: E402
@@ -173,7 +174,7 @@ async def test_what_a_person_decided_while_the_run_was_stopped_stands(tmp_path):
         await night._run_incident(night._incident(0, night.scheduler.next_cluster()))
         case_id = night.write_report("x")["incidents"][0]["decisions"][0]["case_id"]
         target = await load_reject_target(night.client, case_id)
-        await reject_and_close(night.client, target, build_reject_override(
+        await reject_once(night.client, target, build_reject_override(
             target, "", now=datetime.now(UTC), reviewer="person"))
     async with session(run_dir, mix=mix) as night:
         assert await night.run() == run_loop.ALL_RAN
@@ -192,7 +193,7 @@ async def test_a_person_s_decision_on_one_of_a_cascade_s_two_leaves_the_other(tm
         await night._run_incident(night._incident(0, night.scheduler.next_cluster()))
         first, _ = night.write_report("x")["incidents"][0]["decisions"]
         target = await load_reject_target(night.client, first["case_id"])
-        await reject_and_close(night.client, target, build_reject_override(
+        await reject_once(night.client, target, build_reject_override(
             target, "", now=datetime.now(UTC), reviewer="person"))
         assert await night.run() == run_loop.ALL_RAN
         cascade = night.write_report("x")["incidents"][0]
@@ -350,6 +351,51 @@ async def test_a_night_killed_before_any_write_is_finished_by_a_resume(
         step += at_once
     assert set(phases) == {(0, "driven"), *(
         (n, phase) for n in (1, 2) for phase in (None, "started", "posted", "driven")), (3, None)}
+
+
+@pytest.mark.parametrize(("n", "decided"), [(1, "approve"), (2, "reject")])
+async def test_a_night_killed_holding_the_decision_lease_is_finished_by_a_resume(
+        tmp_path, monkeypatch, n, decided):
+    """Killed after the lease and before the write. The resume is another
+    process, so another holder: it waits for the lease to end, and then decides."""
+    run_dir = make_run(tmp_path / "run")
+    killed = decision_lease.HOLDER
+
+    class Dying(CoreAPIClient):
+        dead = False
+
+        async def _request(self, method, path, **kwargs):
+            current = night.state["current"] or {}
+            deciding = path == "/verdicts" or path.endswith("/override")
+            if (current.get("n"), current.get("phase")) == (n, "driven") and method == "POST" and deciding:
+                self.dead = True
+            if self.dead:  # the lease is not given back either
+                raise Killed
+            return await super()._request(method, path, **kwargs)
+
+    async with session(run_dir, client=Dying) as night:
+        with pytest.raises(Killed):
+            await night.run()
+
+    monkeypatch.setattr(decision_lease, "HOLDER", "the-resume")
+    monkeypatch.setattr(simulated_operator, "LOOK_AGAIN_SECONDS", 0.05)
+    met = []
+
+    class Resumed(CoreAPIClient):
+        async def acquire_named_lease(self, name, holder, ttl_seconds):
+            answer = await super().acquire_named_lease(name, holder, ttl_seconds)
+            if answer.status_code == 409:
+                met.append(answer.detail["holder"])
+                if len(met) == 3:  # stands for the lease running out
+                    assert (await self.release_named_lease(name, killed)).ok
+            return answer
+
+    async with session(run_dir, client=Resumed) as night:
+        assert await night.run() == run_loop.ALL_RAN
+        decisions = [d for r in night.write_report("x")["incidents"] for d in r["decisions"]]
+    assert met == [killed] * 3
+    assert [d["not_recorded"] for d in decisions] == [None] * 3
+    assert decisions[n]["verb"] == decided
 
 
 @pytest.mark.parametrize(("phase", "method", "failures"), [

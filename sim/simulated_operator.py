@@ -5,7 +5,9 @@ Spec: docs/superpowers/specs/2026-12-16-night-shift-design.md, "The simulated
 operator". ``decide`` is the pure half: it knows what was injected and decides
 only what the answer key lets it decide, leaving the rest for a person.
 ``apply_decision`` writes an approve or a reject through the Bench's own
-functions, so the records are the Bench's, with ``REVIEWER`` as who decided.
+functions, so the records are the Bench's, with ``REVIEWER`` as who decided,
+and under the Bench's decision lease, so a person with the case open and the
+operator never both decide it (opensrm-ej77t).
 
 ``decide`` judges the proposed action's name and the named change. It does not
 judge the action's target, which is the model's free text.
@@ -16,19 +18,22 @@ the standard library's ``operator``.
 """
 from __future__ import annotations
 
+import asyncio
 import enum
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+from nthlayer_bench.sre import decision_lease
 from nthlayer_bench.sre.brief import BriefError, CaseNotFoundError
 from nthlayer_bench.sre.remediation_approve import (
     ApproveOutcome,
     ApproveTarget,
     approval_id,
-    approve,
+    approve_once,
     approve_target,
     build_approval_verdict,
 )
@@ -43,7 +48,7 @@ from nthlayer_bench.sre.remediation_reject import (
     RejectOutcome,
     RejectTarget,
     build_reject_override,
-    reject_and_close,
+    reject_once,
     reject_target,
 )
 from nthlayer_bench.sre.thresholds import safe_dict
@@ -60,6 +65,8 @@ CONFIRMED = "confirmed"
 # nthlayer_workers.correlate.change_lookup.STATUS_OK and STATUS_FAILED.
 LOOKUP_OK = "ok"
 LOOKUP_FAILED = "failed"
+# Between two looks at a case someone else has the decision lease on.
+LOOK_AGAIN_SECONDS = 2
 _CHANGE_WORDS = {"deploy": "a deploy", "config": "a config change", "flag": "a flag change"}
 
 
@@ -136,6 +143,11 @@ class DecidedByAnother(DecisionNotRecorded):
 
     def __init__(self, decision: Decision) -> None:
         super().__init__(decision, "someone else decided it first")
+
+
+class _LookAgain(DecisionNotRecorded):
+    """Someone else is deciding on the case, or may have decided it since it
+    was read: another look at it tells."""
 
 
 def decide_all(incident: Incident, result) -> list[Decision]:
@@ -268,15 +280,32 @@ async def apply_decision(client: CoreAPIClient, decision: Decision, *,
     :class:`DecidedByAnother`, writing nothing, when a person decided it. Each
     step is looked up before it is written, so a decision cut off halfway is
     finished by applying it again, provided respond has not run in between.
+
+    Waits while someone else has the case's decision lease, for as long as a
+    lease lasts: a person's Bench is done in a moment, and one that a killed
+    night left has run out by then.
     """
-    write = {Verb.APPROVE: _approve, Verb.REJECT: _reject}.get(decision.verb)
-    if write is None:
+    if decision.verb is Verb.LEAVE:
         return
+    give_up_at = None
+    while True:
+        try:
+            return await _look_and_write(client, decision, now())
+        except _LookAgain:
+            # From the first refusal, when any lease in the way was already taken.
+            give_up_at = give_up_at or time.monotonic() + decision_lease.LEASE_SECONDS
+            if time.monotonic() >= give_up_at:
+                raise
+        await asyncio.sleep(LOOK_AGAIN_SECONDS)
+
+
+async def _look_and_write(client: CoreAPIClient, decision: Decision, now: datetime) -> None:
+    write = {Verb.APPROVE: _approve, Verb.REJECT: _reject}[decision.verb]
     try:
         case, chain = await load_case_chain(client, decision.case_id)
         if _another_decided(chain):
             raise DecidedByAnother(decision)
-        await write(client, decision, case, chain, now())
+        await write(client, decision, case, chain, now)
     except CaseNotFoundError as exc:  # its text is only the case ID
         raise DecisionNotRecorded(decision, "core holds no such case") from exc
     except (BriefError, httpx.HTTPError) as exc:
@@ -291,6 +320,15 @@ def _another_decided(chain: list[dict]) -> bool:
     approvers = [custom_of(row).get("reviewer") for row in chain if approved_ids(row)]
     overrides = [safe_dict(safe_dict(row.get("outcome")).get("override")) for row in chain]
     return any(who != REVIEWER for who in (*approvers, *(o.get("by") for o in overrides if o)))
+
+
+# Someone has the lease, or the case is not as it was read. An approval core
+# already holds is the client's own retry or a person's: they share an ID.
+_APPROVE_LOOK_AGAIN = frozenset({
+    ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_CHANGED, ApproveOutcome.ALREADY_APPROVED})
+_REJECT_LOOK_AGAIN = frozenset({
+    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_CHANGED, RejectOutcome.OVERRIDE_CONFLICT,
+    RejectOutcome.PROPOSAL_NOT_PENDING})
 
 
 async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],
@@ -308,9 +346,11 @@ async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain:
     target = approve_target(decision.case_id, case, chain)
     if isinstance(target, ApproveTarget):
         verdict = build_approval_verdict(target, decision.reason, now=now, reviewer=REVIEWER)
-        result = await approve(client, target, verdict)
-        if result.outcome not in (ApproveOutcome.APPROVED, ApproveOutcome.ALREADY_APPROVED):
-            raise DecisionNotRecorded(decision, f"approval {result.outcome.value} {result.core_reason or ''}")
+        result = await approve_once(client, target, verdict)
+        if result.outcome is not ApproveOutcome.APPROVED:
+            again = result.outcome in _APPROVE_LOOK_AGAIN
+            raise (_LookAgain if again else DecisionNotRecorded)(
+                decision, f"approval {result.outcome.value} {result.core_reason or ''}")
     elif not already_approved:  # settled some other way
         raise DecisionNotRecorded(decision, f"nothing to approve ({target.value})")
 
@@ -337,9 +377,11 @@ async def _reject(client: CoreAPIClient, decision: Decision, case: dict, chain: 
     if not isinstance(target, RejectTarget):
         raise DecisionNotRecorded(decision, f"nothing to reject ({target.value})")
     override = build_reject_override(target, decision.reason, now=now, reviewer=REVIEWER)
-    result = await reject_and_close(client, target, override)
+    result = await reject_once(client, target, override)
     if result.outcome is not RejectOutcome.CLOSED:
-        raise DecisionNotRecorded(decision, f"{result.outcome.value} {result.core_reason or ''}")
+        again = result.outcome in _REJECT_LOOK_AGAIN
+        raise (_LookAgain if again else DecisionNotRecorded)(
+            decision, f"{result.outcome.value} {result.core_reason or ''}")
 
 
 def _resolved_by(case: dict[str, Any], prefix: str) -> bool:

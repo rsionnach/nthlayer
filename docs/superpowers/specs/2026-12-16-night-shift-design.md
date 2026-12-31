@@ -436,3 +436,9 @@ Recorded here, with a pointer from each section it changes, rather than by rewri
 - **`--resume` takes no other option**, and refuses to go on with a paid model where the run began on the stub, or the other way round. A run is one process at a time; a core left running by a killed one is stopped first, and recognised by the manifests directory its `GET /ready` names.
 - **`run` waits for core's `/ready`**, not `/health`, and for every manifest to be loaded, since core skips one it cannot read with only a warning.
 - **The end-to-end test runs nine incidents, not five**: five of a real mix hold no contested one, so nothing would be approved. The canned stub names no change, so the rows of the decision table that need one are covered by opensrm-xjgb.1's tests.
+
+## Changed in the build (2026-12-31, opensrm-ej77t)
+
+- **The operator decides under the Bench's decision lease** ([bench-decision-lease.md](../decisions/bench-decision-lease.md)), through `approve_once` and `reject_once`, not the `approve` and `reject` "The simulated operator" names. A person with a Bench open on a running night could otherwise decide a held case at the same moment.
+- **It waits while someone else has the lease**, looking again every two seconds for as long as a lease lasts (6 minutes). A night killed between taking the lease and writing leaves it behind, and its resume is another holder. Rejected: releasing it in the killed night's name, which needs that name kept in the run's state, to save a wait that only a kill within a few requests can cause.
+- **When the case is no longer as it was read, it is read again**, and a person's decision stands.
