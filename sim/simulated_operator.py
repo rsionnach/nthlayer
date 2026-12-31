@@ -327,8 +327,7 @@ def _another_decided(chain: list[dict]) -> bool:
 _APPROVE_LOOK_AGAIN = frozenset({
     ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_CHANGED, ApproveOutcome.ALREADY_APPROVED})
 _REJECT_LOOK_AGAIN = frozenset({
-    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_CHANGED, RejectOutcome.OVERRIDE_CONFLICT,
-    RejectOutcome.PROPOSAL_NOT_PENDING})
+    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_CHANGED, RejectOutcome.OVERRIDE_CONFLICT})
 
 
 async def _approve(client: CoreAPIClient, decision: Decision, case: dict, chain: list[dict],

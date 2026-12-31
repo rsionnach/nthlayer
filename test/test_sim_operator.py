@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import random
 import sys
+import time
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -742,6 +743,7 @@ async def test_a_lease_left_by_a_killed_night_is_waited_out(night, monkeypatch, 
     monkeypatch.setattr(night.client, "acquire_named_lease", counted)
     await apply_decision(night.client, decision)
     assert set(asked[:-1]) == {409} and asked[-1] == 200
+    assert len(asked) <= 1 / simulated_operator.LOOK_AGAIN_SECONDS + 2  # a pause between looks
     assert (await night.case(decision))["state"] == "resolved"
 
 
@@ -753,8 +755,10 @@ async def test_a_lease_that_never_ends_is_given_up_on(night, monkeypatch, name):
     assert (await night.client.acquire_named_lease(
         decision_lease.lease_name(decision.case_id), "someone", 600)).ok
     case, before = await night.case(decision), await night.verdicts()
+    began = time.monotonic()
     with pytest.raises(DecisionNotRecorded) as refused:
         await apply_decision(night.client, decision)
+    assert time.monotonic() - began >= 1  # as long as any lease lasts
     assert refused.value.why == {"right": "approve: approval case_busy",
                                  "unsafe": "reject: case_busy"}[name]
     assert (await night.case(decision), await night.verdicts()) == (case, before)
