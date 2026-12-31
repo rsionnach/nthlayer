@@ -282,10 +282,10 @@ You can still reject a proposal that someone has approved: press `x` again. The 
 
 A note is never lost silently. What happens to it depends on why core did not take it:
 
-- **Core could not be reached.** The note is kept in a file and sent when core answers, by this bench or by the next one you start with the same core URL and operator. The case shows `Pending submission: 1`. After a restart a toast says how many are waiting: `From an earlier run, sent once core answers: 1.` The note keeps its id, so core stores it once.
-- **Core refused it** (your token may only read, or core does not know it), or the case had not been read yet. The note is given back to you: it stays in the input, and is there again when you next open the case, also after a restart. It is sent only when you press `enter`. Empty the input to discard it.
+- **Core could not be reached.** The note is kept in a file and sent when core answers, by this bench or by the next one you start with the same core URL and operator. The case shows `Pending submission: 1`. After a restart a toast says how many are waiting: `From an earlier run, sent once core answers: 1.` The note keeps its id, so core stores it once. If core is back but refuses it (your token was changed, say), it is not given back to you: it stays pending, and bench tries again until core takes it or the note is too old.
+- **Core refused it when you pressed `enter`** (your token may only read, or core does not know it), or the case had not been read yet. The note is given back to you: it stays in the input, and is there again when you next open the case, also after a restart. It is sent only when you press `enter`. Empty the input to discard it.
 
-Both are kept for 7 days (`--keep-notes`) and then deleted when bench starts, which says so. The files are plain text that only your account can read, under `~/.local/state/nthlayer-bench/` (`notes/` and `drafts/`). Text you typed but never submitted is not kept when you leave the case.
+Both are kept for 7 days (`--keep-notes`). After that they are deleted the next time bench starts with the same core URL and operator, and a toast says so. Notes for another core or name stay on disk until you use bench with those again, or delete the files yourself. The files are plain text that only your account can read, under `~/.local/state/nthlayer-bench/` (`notes/` and `drafts/`). Text you typed but never submitted is not kept when you leave the case.
 
 Decisions are never kept to send later: a reject or an approval either reaches core or tells you that it did not.
 
