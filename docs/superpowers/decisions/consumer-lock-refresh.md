@@ -75,7 +75,10 @@ rules by default than 0.15, so an upgrade alone would turn CI red.
   depends on, so uv still runs no build code. The refresh fails on a new
   package without a wheel until it has the flag. Add its metadata in the same
   change: with the flag alone the refresh passes, and uv runs the package's
-  build code. generate's `tests/test_propose_lock.py` checks that the two match.
+  build code. Leave `version` out of the entry: with one, uv builds the next
+  release to read its metadata. The entry then covers every release, so read it
+  again when a refresh moves the package. generate's
+  `tests/test_propose_lock.py` checks both rules.
 
 ## Reversing it
 
