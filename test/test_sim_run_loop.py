@@ -27,7 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import httpx  # for core's API
+import httpx2  # for the Anthropic SDK, which since 1.0 refuses an httpx client
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -659,7 +660,7 @@ def model(monkeypatch):
             """A client of its own, as each process makes one."""
             monkeypatch.setattr(llm_structured, "_anthropic_client", instructor.from_anthropic(Anthropic(
                 api_key="not-a-key",
-                http_client=httpx.Client(transport=httpx.MockTransport(self.handle)))))
+                http_client=httpx2.Client(transport=httpx2.MockTransport(self.handle)))))
 
         stop_reason = "tool_use"
 
@@ -680,10 +681,10 @@ def model(monkeypatch):
             if isinstance(body, Exception):
                 raise body
             if isinstance(body, int):
-                return httpx.Response(body, json={"type": "error", "error": {
+                return httpx2.Response(body, json={"type": "error", "error": {
                     "type": {400: "invalid_request_error", 404: "not_found_error"}[body],
                     "message": "refused by the test"}})
-            return httpx.Response(200, json={
+            return httpx2.Response(200, json={
                 "id": "msg_1", "type": "message", "role": "assistant", "model": asked["model"],
                 "content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": body}],
                 "stop_reason": self.stop_reason, "stop_sequence": None,
@@ -760,12 +761,14 @@ def test_a_resumed_paid_night_counts_its_calls_to_the_cap(tmp_path, model, monke
     assert ended == [(130, "an interrupt", 1), (0, run_loop.BY_USD, 2)]
 
 
-@pytest.mark.parametrize("refusing", ["claude-sonnet-5-5", "claude-sonnet-4-20250514"])
+@pytest.mark.parametrize("refusal_list", ["NO_FORCED_TOOL", "RETIRED"])
 async def test_a_model_that_refuses_the_pipeline_s_calls_ends_the_night(
-        tmp_path, model, monkeypatch, refusing):
-    """So a default that did would fail the tests above."""
-    monkeypatch.setattr(llm_structured, "DEFAULT_MODEL", refusing)
-    reason, report = await _capped(tmp_path, model=refusing)
+        tmp_path, model, monkeypatch, refusal_list):
+    """So a default that did would fail the tests above. Each list is
+    replaced by the default: a night on a listed model would depend on
+    Instructor's version (1.18 forces no tool on Sonnet 5.5)."""
+    monkeypatch.setattr(sys.modules[__name__], refusal_list, {night_shift.DEFAULT_MODEL})
+    reason, report = await _capped(tmp_path)
     assert (reason, report["cost"]["calls"]) == (run_loop.NO_MODEL, 0)
 
 
@@ -919,7 +922,7 @@ def test_the_meter_counts_each_request_of_a_retried_call(tmp_path, model, call):
 
 def test_the_meter_counts_what_the_sdk_sends_again(tmp_path, model):
     """The SDK retries a request itself, and tells Instructor of none of it."""
-    answers = iter([httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow"), {"number": 4}])
+    answers = iter([httpx2.ReadTimeout("slow"), httpx2.ReadTimeout("slow"), {"number": 4}])
     model.answer = lambda name: next(answers)
     meter = Meter(tmp_path / "calls.jsonl", PRICE)
     meter.install(llm_structured._get_anthropic_client())

@@ -51,8 +51,9 @@ CONSUMERS = ["nthlayer-core", "nthlayer-workers", "nthlayer-bench",
 CANARY = ".github/workflows/common-main-canary.yml"
 FLOOR = "scripts/common_floor_tag.py"
 LOCK = ".github/workflows/lock-refresh.yml"
-# The consumers with lock-refresh.yml on main: core since nthlayer-core#116.
-HAVE_LOCK_REFRESH = ["nthlayer-core", "nthlayer-bench"]
+# The consumers with lock-refresh.yml on main: core since nthlayer-core#116,
+# generate since nthlayer-generate#229.
+HAVE_LOCK_REFRESH = ["nthlayer-core", "nthlayer-bench", "nthlayer-generate"]
 CORE_SHA = "7785c87245d56ee35537bb1b21515c7d74e00809"
 TITLE = "Consumer canary red or stale (canary-watch)"
 
@@ -79,8 +80,9 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
 
 def _trees(**changed) -> dict:
     """Every consumer set up: the canary and the floor script everywhere, the
-    lock refresh in bench and core, as on 2026-12-30 (when override-adapter had
-    none of the three yet, opensrm-nzs2.5). ``changed`` replaces one's files."""
+    lock refresh in HAVE_LOCK_REFRESH only, as on 2026-12-30 (when
+    override-adapter had none of the three yet, opensrm-nzs2.5). ``changed``
+    replaces one's files."""
     base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
     trees = {r: _tree(base) for r in CONSUMERS}
     for repo in HAVE_LOCK_REFRESH:
@@ -289,12 +291,12 @@ def test_a_consumer_waiting_for_its_lock_refresh_is_not_red(fake):
     fake()
     rows = _rows(cw.watch(NOW))
     waiting = [r for r in CONSUMERS if r not in HAVE_LOCK_REFRESH]
-    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 3
+    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 2
     for repo in HAVE_LOCK_REFRESH:
         assert rows[repo].lock_ok and rows[repo].lock.startswith("success")
 
 
-@pytest.mark.parametrize("consumer", ["bench", "core"])
+@pytest.mark.parametrize("consumer", ["bench", "core", "generate"])
 def test_a_removed_lock_refresh_is_red(fake, consumer):
     g = fake(trees=_trees(**{consumer: {CANARY: "c" * 40, FLOOR: CORE_SHA}}))
     row = _rows(cw.watch(NOW))[f"nthlayer-{consumer}"]
