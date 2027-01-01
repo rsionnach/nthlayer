@@ -215,13 +215,13 @@ Read inside the library, so they apply to whichever process imports the module: 
 
 A model name without a `provider/` prefix is routed by its name: `claude*` goes to Anthropic (`llm.py:160-166`, `:387-395`).
 
-`config.py:162-205` reads `NTHLAYER_CONFIG`, `NTHLAYER_STORE_PATH`, `NTHLAYER_MODEL`, `NTHLAYER_DEPLOYMENT_ID` and `NTHLAYER_PROMETHEUS_URL` as overrides in `load_config`, but no member package calls that function.
+`config.py:164-207` reads `NTHLAYER_CONFIG`, `NTHLAYER_STORE_PATH`, `NTHLAYER_MODEL`, `NTHLAYER_DEPLOYMENT_ID` and `NTHLAYER_PROMETHEUS_URL` as overrides in `load_config`, but no member package calls that function.
 
 ## Sources
 
 - nthlayer-generate (v7.2.3, `e56fe6e2`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
 - nthlayer-core (v5.7.0, `80bc284`): `src/nthlayer_core/server.py:121`, `:135`, `:1917`; `auth.py:214-215`; `grep -rn environ src/`
-- nthlayer-workers (main, `630d36f`): every file and line in its tables; `src/nthlayer_workers/cli.py:106-180` (what `serve` constructs), `respond/worker.py:355-378` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
+- nthlayer-workers (v9.3.0, `99885e3`): every file and line in its tables; `src/nthlayer_workers/cli.py:152-285` (what `serve` constructs), `respond/worker.py:429-454` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
 - nthlayer-bench (main, `005d4cc`): `src/nthlayer_bench/sre/operator_identity.py:32-60`, `cli.py:65`
 - nthlayer-override-adapter (main, `73851f0`): `src/nthlayer_override_adapter/cli.py:21`, `:52-57`, `:82`, `:93`; `app.py:27`
-- nthlayer-common (main, `2d477b6`): every file and line in its table; consumers found with `grep -rn "nthlayer_common.config"` across the member `src/` trees (no hits)
+- nthlayer-common (v6.7.1, `45618ff`): every file and line in its table; consumers found with `grep -rn "nthlayer_common.config"` across the member `src/` trees (no hits)
