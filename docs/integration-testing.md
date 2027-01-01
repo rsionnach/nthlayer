@@ -362,13 +362,13 @@ fake services, and every SLO read NO_DATA for the whole scenario with no
 error (opensrm-adza; test: `test/test_demo_scrape_targets.sh`, and against
 the pinned Prometheus in `test/test_demo_generate.sh`).
 
-Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
-demo never rewrites a sibling's `uv.lock`, however stale a common release has
-made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
-
 With `ANTHROPIC_API_KEY` and no `NTHLAYER_MODEL`, the demo names no model, so
 the workers use nthlayer-common's default (opensrm-s6f4m; test:
 `test/test_demo_model.sh`).
+
+Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
+demo never rewrites a sibling's `uv.lock`, however stale a common release has
+made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).
 
 The three-tier harnesses do the same by default (opensrm-ruhn): every `uv run`
 that `integration-three-tier.sh`, `integration-thresholds.sh`, `e2e-test.sh`,

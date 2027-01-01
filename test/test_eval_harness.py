@@ -650,20 +650,14 @@ def _run_eval(args, out, env_extra=None):
     )
 
 
-def test_unknown_model_exits_before_any_run(tmp_path):
+# The second is retired, so models.yaml must not list it:
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+@pytest.mark.parametrize("model", ["no-such-model", "claude-sonnet-4-20250514"])
+def test_a_model_not_listed_exits_before_any_run(tmp_path, model):
     out = tmp_path / "reports"
-    proc = _run_eval(["--model", "no-such-model", "--runs", "1"], out)
+    proc = _run_eval(["--model", model, "--runs", "1"], out)
     assert proc.returncode == 2, proc.stderr
-    assert "no-such-model" in proc.stderr
-    assert not out.exists() or not any(out.iterdir())
-
-
-def test_a_retired_model_exits_before_any_run(tmp_path):
-    # https://platform.claude.com/docs/en/about-claude/model-deprecations
-    out = tmp_path / "reports"
-    proc = _run_eval(["--model", "claude-sonnet-4-20250514", "--runs", "1"], out)
-    assert proc.returncode == 2, proc.stderr
-    assert "claude-sonnet-4-20250514" in proc.stderr
+    assert model in proc.stderr
     assert not out.exists() or not any(out.iterdir())
 
 
@@ -691,6 +685,10 @@ def test_end_to_end_on_stub_writes_full_report(tmp_path):
     assert set(report) == REPORT_KEYS
     assert report["config"]["llm_stub"] is True
     assert report["config"]["runs"] == 1
+    # The default model. Its training data ends in January 2026:
+    # https://platform.claude.com/docs/en/models/sonnet-5/overview
+    assert report["config"]["model"] == "claude-sonnet-5"
+    assert report["config"]["cutoff"] == "2026-01-31"
     assert {c["case_id"] for c in report["cases"]} == {"sample-01", "sample-02"}
     for case in report["cases"]:
         [run] = case["runs"]
@@ -729,10 +727,6 @@ def test_report_names_a_case_whose_snapshot_carried_context(stub, tmp_path, monk
                           "--out", str(out)]) == 0
     [json_path] = list(out.glob("*.json"))
     report = json.loads(json_path.read_text())
-    assert report["config"]["model"] == run_eval.DEFAULT_MODEL
-    # Sonnet 5's training data ends in January 2026:
-    # https://platform.claude.com/docs/en/models/sonnet-5/overview
-    assert report["config"]["cutoff"] == "2026-01-31"
     assert report["context_cases"] == ["sample-01"]
     [line] = [ln for ln in json_path.with_suffix(".md").read_text().splitlines()
               if ln.startswith("**Manifest context**")]

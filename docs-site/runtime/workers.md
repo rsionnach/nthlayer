@@ -148,13 +148,15 @@ Respond's four agents and correlate's snapshot summary call a model through nthl
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-5` | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-5`, from nthlayer-workers 9.3.0 | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
 | `ANTHROPIC_API_KEY` | none | Key for `anthropic/*` models. |
 | `OPENAI_API_KEY` | `not-needed` | Key for OpenAI-compatible providers (local servers often need none). |
 | `OPENAI_API_BASE` | per provider | Endpoint override for any OpenAI-compatible provider. |
 | `AZURE_OPENAI_ENDPOINT` | none | Azure OpenAI resource URL. |
 | `NTHLAYER_LLM_TIMEOUT` | `60` | Seconds per call, for a call with no limit of its own. Under `serve` every call has one: 15 to 60 seconds for each of respond's agents, 5 for the summary. |
 | `NTHLAYER_LLM_STUB` | unset | `canned` returns canned responses with no model call, for deterministic local runs. |
+
+Before 9.3.0 the default was `claude-sonnet-4-20250514`, which Anthropic has retired: upgrade, or set `NTHLAYER_MODEL`.
 
 The correlate summary does not block a snapshot: if the call fails or times out, the snapshot is still written.
 

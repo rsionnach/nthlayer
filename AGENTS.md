@@ -79,6 +79,7 @@ uv run --no-project --with pytest pytest -q test/test_meta_readme.py
 bash test/test_demo_paths.sh
 bash test/test_demo_live_view.sh
 bash test/test_demo_start_lock.sh
+bash test/test_demo_model.sh
 
 # Demo specs against the PUBLISHED packages (demo-specs.yml)
 uv run --isolated --no-project --python 3.11 \

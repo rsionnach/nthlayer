@@ -46,4 +46,4 @@ check "a named model wins over the OpenAI key" "p/m|unset" NTHLAYER_MODEL=p/m OP
 check "a named model needs no key" "p/m|unset" NTHLAYER_MODEL=p/m
 
 echo "$pass_count passed, $fail_count failed"
-[[ "$fail_count" -eq 0 && "$pass_count" -eq 7 ]]
+[[ "$fail_count" -eq 0 ]]

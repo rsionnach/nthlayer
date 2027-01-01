@@ -48,9 +48,9 @@ from sim.recipes import CLARITIES, SHAPES, make_incident, night_mix  # noqa: E40
 from sim.schedule import COOLDOWN_SECONDS, Scheduler  # noqa: E402
 
 DEFAULT_SEED = 20261216
-# nthlayer-common's default, as the eval's is (eval/run_eval.py). Common's
-# structured calls force a tool call on it, which some later models refuse
-# with a 400 (eval/models.yaml says which).
+# nthlayer-common's BUILT_IN_MODEL without its provider; a test keeps the two
+# equal. Not imported: nthlayer_common must load after NTHLAYER_MODEL is set.
+# eval/models.yaml says which later models refuse the pipeline's calls.
 DEFAULT_MODEL = "claude-sonnet-5"
 DEFAULT_OUT = REPO_ROOT / "sim-output"
 MODELS_FILE = REPO_ROOT / "eval" / "models.yaml"

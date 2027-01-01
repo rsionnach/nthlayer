@@ -119,7 +119,7 @@ source "$DEMO_DIR/_start_lock.sh"
 source "$DEMO_DIR/_scenario.sh"
 
 detect_llm_model() {
-    # Set NTHLAYER_MODEL from env vars if not already set
+    # Choose the workers' model: a named one, else by API key, else the stub.
     if [[ -n "${NTHLAYER_MODEL:-}" ]]; then
         success "NTHLAYER_MODEL set: ${NTHLAYER_MODEL}"
     elif [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
@@ -699,7 +699,7 @@ cmd_start() {
     if [[ "${NTHLAYER_LLM_STUB:-}" == "canned" ]]; then
         info "LLM stub active (NTHLAYER_LLM_STUB=canned) — agents return deterministic canned responses"
     else
-        info "LLM model: ${NTHLAYER_MODEL:-default}"
+        info "LLM model: ${NTHLAYER_MODEL:-the nthlayer-common default (BUILT_IN_MODEL in its llm.py)}"
     fi
     serve_workers >> "$OUTPUT_DIR/workers.log" 2>&1 &
     echo $! > "$WORKERS_PID_FILE"
