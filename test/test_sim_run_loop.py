@@ -810,6 +810,12 @@ def test_a_resumed_paid_night_counts_its_calls_to_the_cap(tmp_path, model, monke
     assert ended == [(130, "an interrupt", 1), (0, run_loop.BY_USD, 2)]
 
 
+def test_the_default_is_the_model_an_install_runs():
+    from nthlayer_common.llm import BUILT_IN_MODEL
+
+    assert f"anthropic/{night_shift.DEFAULT_MODEL}" == BUILT_IN_MODEL
+
+
 @pytest.mark.parametrize("refusal_list", ["NO_FORCED_TOOL", "RETIRED"])
 async def test_a_model_that_refuses_the_pipeline_s_calls_ends_the_night(
         tmp_path, model, monkeypatch, refusal_list):

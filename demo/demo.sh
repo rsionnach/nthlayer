@@ -123,8 +123,8 @@ detect_llm_model() {
     if [[ -n "${NTHLAYER_MODEL:-}" ]]; then
         success "NTHLAYER_MODEL set: ${NTHLAYER_MODEL}"
     elif [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
-        export NTHLAYER_MODEL="anthropic/claude-sonnet-4-20250514"
-        success "ANTHROPIC_API_KEY set — using default Anthropic model"
+        # Left unset: nthlayer-common's own default is an Anthropic model.
+        success "ANTHROPIC_API_KEY set — using nthlayer-common's default model"
     elif [[ -n "${OPENAI_API_KEY:-}" ]]; then
         export NTHLAYER_MODEL="openai/gpt-4o"
         success "OPENAI_API_KEY set — using default OpenAI model"

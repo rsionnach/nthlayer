@@ -658,6 +658,25 @@ def test_unknown_model_exits_before_any_run(tmp_path):
     assert not out.exists() or not any(out.iterdir())
 
 
+def test_a_retired_model_exits_before_any_run(tmp_path):
+    # https://platform.claude.com/docs/en/about-claude/model-deprecations
+    out = tmp_path / "reports"
+    proc = _run_eval(["--model", "claude-sonnet-4-20250514", "--runs", "1"], out)
+    assert proc.returncode == 2, proc.stderr
+    assert "claude-sonnet-4-20250514" in proc.stderr
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_the_default_is_the_model_an_install_runs():
+    # run_eval sets NTHLAYER_MODEL before it imports nthlayer-common, so it
+    # names the model itself instead of importing it.
+    from nthlayer_common.llm import BUILT_IN_MODEL
+
+    from eval import run_eval
+
+    assert f"anthropic/{run_eval.DEFAULT_MODEL}" == BUILT_IN_MODEL
+
+
 def test_end_to_end_on_stub_writes_full_report(tmp_path):
     out = tmp_path / "reports"
     # Only the samples: the real cases are run by a paid eval, and a stub run
@@ -710,6 +729,10 @@ def test_report_names_a_case_whose_snapshot_carried_context(stub, tmp_path, monk
                           "--out", str(out)]) == 0
     [json_path] = list(out.glob("*.json"))
     report = json.loads(json_path.read_text())
+    assert report["config"]["model"] == run_eval.DEFAULT_MODEL
+    # Sonnet 5's training data ends in January 2026:
+    # https://platform.claude.com/docs/en/models/sonnet-5/overview
+    assert report["config"]["cutoff"] == "2026-01-31"
     assert report["context_cases"] == ["sample-01"]
     [line] = [ln for ln in json_path.with_suffix(".md").read_text().splitlines()
               if ln.startswith("**Manifest context**")]

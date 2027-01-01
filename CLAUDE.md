@@ -617,6 +617,9 @@ examples, generator-specific scripts.
     every Prometheus scrape target is up and fails naming the ones that
     are not, against a stub of the documented `/api/v1/targets` answer
     (opensrm-adza; `test_demo_generate.sh` checks the real Prometheus).
+    And `test/test_demo_model.sh`: which model `demo.sh` runs the workers
+    with; an Anthropic key alone leaves nthlayer-common's default
+    (opensrm-s6f4m).
   - `demo-start-lock.yml` — `cmd_start` concurrent-invocation lock
     regression test (opensrm-36es).
   - `demo-generate.yml` — `test/test_demo_generate.sh`: `demo.sh start`
