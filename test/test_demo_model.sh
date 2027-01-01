@@ -45,6 +45,7 @@ check "a named model wins over the Anthropic key" "p/m|unset" NTHLAYER_MODEL=p/m
 check "a named model wins over the OpenAI key" "p/m|unset" NTHLAYER_MODEL=p/m OPENAI_API_KEY=k
 check "a named model needs no key" "p/m|unset" NTHLAYER_MODEL=p/m
 check "an empty model is no name: the OpenAI key decides" "openai/gpt-4o|unset" NTHLAYER_MODEL= OPENAI_API_KEY=k
+check "an empty model and an Anthropic key: nthlayer-common's default" "|unset" NTHLAYER_MODEL= ANTHROPIC_API_KEY=k
 check "an empty model and no key: the canned stub" "|canned" NTHLAYER_MODEL=
 
 echo "$pass_count passed, $fail_count failed"
