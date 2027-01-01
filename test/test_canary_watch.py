@@ -52,8 +52,9 @@ CANARY = ".github/workflows/common-main-canary.yml"
 FLOOR = "scripts/common_floor_tag.py"
 LOCK = ".github/workflows/lock-refresh.yml"
 # The consumers with lock-refresh.yml on main: core since nthlayer-core#116,
-# generate since nthlayer-generate#229.
-HAVE_LOCK_REFRESH = ["nthlayer-core", "nthlayer-bench", "nthlayer-generate"]
+# generate since nthlayer-generate#229, workers since nthlayer-workers#182.
+HAVE_LOCK_REFRESH = ["nthlayer-core", "nthlayer-bench", "nthlayer-generate",
+                     "nthlayer-workers"]
 CORE_SHA = "7785c87245d56ee35537bb1b21515c7d74e00809"
 TITLE = "Consumer canary red or stale (canary-watch)"
 
@@ -80,7 +81,7 @@ def _run(conclusion="success", finished=NOW - timedelta(hours=1)) -> dict:
 
 def _trees(**changed) -> dict:
     """Every consumer set up: the canary and the floor script everywhere, the
-    lock refresh in HAVE_LOCK_REFRESH only, as on 2026-12-30 (when
+    lock refresh in HAVE_LOCK_REFRESH only, as on 2027-01-01 (when
     override-adapter had none of the three yet, opensrm-nzs2.5). ``changed``
     replaces one's files."""
     base = {CANARY: "c" * 40, FLOOR: CORE_SHA}
@@ -291,12 +292,12 @@ def test_a_consumer_waiting_for_its_lock_refresh_is_not_red(fake):
     fake()
     rows = _rows(cw.watch(NOW))
     waiting = [r for r in CONSUMERS if r not in HAVE_LOCK_REFRESH]
-    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")] * 2
+    assert [(rows[r].lock_ok, rows[r].lock) for r in waiting] == [(True, "not set up yet")]
     for repo in HAVE_LOCK_REFRESH:
         assert rows[repo].lock_ok and rows[repo].lock.startswith("success")
 
 
-@pytest.mark.parametrize("consumer", ["bench", "core", "generate"])
+@pytest.mark.parametrize("consumer", ["bench", "core", "generate", "workers"])
 def test_a_removed_lock_refresh_is_red(fake, consumer):
     g = fake(trees=_trees(**{consumer: {CANARY: "c" * 40, FLOOR: CORE_SHA}}))
     row = _rows(cw.watch(NOW))[f"nthlayer-{consumer}"]
@@ -307,9 +308,11 @@ def test_a_removed_lock_refresh_is_red(fake, consumer):
 
 
 def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
-    fake(trees=_trees(workers={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}),
-         locks={"nthlayer-workers": _runs(_run("failure"))})
-    row = _rows(cw.watch(NOW))["nthlayer-workers"]
+    added = "nthlayer-override-adapter"
+    assert added not in cw.LOCK_REFRESHERS
+    fake(trees=_trees(**{"override-adapter": {CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}}),
+         locks={added: _runs(_run("failure"))})
+    row = _rows(cw.watch(NOW))[added]
     assert row.lock_ok is False and row.lock.startswith("failure")
     assert row.canary_ok is True
 
@@ -348,9 +351,9 @@ def test_each_column_shows_its_own_verdict_and_detail(fake):
     bench = next(r for r in rows if r[0] == "nthlayer-bench")
     assert [c.split()[:2] for c in bench[1:]] == [
         ["RED:", "cancelled"], ["RED:", "differs"], ["RED:", "failure"]], bench
-    workers = next(r for r in rows if r[0] == "nthlayer-workers")
-    assert [c.split()[:2] for c in workers[1:]] == [
-        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], workers
+    waiting = next(r for r in rows if r[0] == "nthlayer-override-adapter")
+    assert [c.split()[:2] for c in waiting[1:]] == [
+        ["ok:", "success"], ["ok:", "identical"], ["ok:", "not"]], waiting
 
 
 def test_an_unreadable_reference_fails_every_floor_script_and_no_canary(fake):
