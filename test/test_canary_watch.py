@@ -297,22 +297,21 @@ def test_a_consumer_waiting_for_its_lock_refresh_is_not_red(fake):
         assert rows[repo].lock_ok and rows[repo].lock.startswith("success")
 
 
-@pytest.mark.parametrize("consumer", ["bench", "core", "generate", "workers"])
-def test_a_removed_lock_refresh_is_red(fake, consumer):
-    g = fake(trees=_trees(**{consumer: {CANARY: "c" * 40, FLOOR: CORE_SHA}}))
-    row = _rows(cw.watch(NOW))[f"nthlayer-{consumer}"]
+@pytest.mark.parametrize("repo", HAVE_LOCK_REFRESH)
+def test_a_removed_lock_refresh_is_red(fake, repo):
+    g = fake(trees=_trees(**{repo.removeprefix("nthlayer-"): {CANARY: "c" * 40, FLOOR: CORE_SHA}}))
+    row = _rows(cw.watch(NOW))[repo]
     assert row.red and not row.lock_ok and row.lock == f"missing: no {LOCK} on main"
-    assert not any(f"nthlayer-{consumer}/" in p and "lock-refresh.yml" in p for p in g.paths)
-    other = next(r for r in HAVE_LOCK_REFRESH if r != f"nthlayer-{consumer}")
+    assert not any(f"{repo}/" in p and "lock-refresh.yml" in p for p in g.paths)
+    other = next(r for r in HAVE_LOCK_REFRESH if r != repo)
     assert any(f"{other}/" in p and "lock-refresh.yml" in p for p in g.paths)
 
 
-def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake):
-    added = "nthlayer-override-adapter"
-    assert added not in cw.LOCK_REFRESHERS
-    fake(trees=_trees(**{"override-adapter": {CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}}),
-         locks={added: _runs(_run("failure"))})
-    row = _rows(cw.watch(NOW))[added]
+def test_a_consumer_that_adds_the_workflow_is_watched_at_once(fake, monkeypatch):
+    monkeypatch.setattr(cw, "LOCK_REFRESHERS", ())  # watched before anyone adds it to the list
+    fake(trees=_trees(workers={CANARY: "c" * 40, FLOOR: CORE_SHA, LOCK: "b" * 40}),
+         locks={"nthlayer-workers": _runs(_run("failure"))})
+    row = _rows(cw.watch(NOW))["nthlayer-workers"]
     assert row.lock_ok is False and row.lock.startswith("failure")
     assert row.canary_ok is True
 

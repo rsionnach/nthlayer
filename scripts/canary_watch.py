@@ -53,8 +53,8 @@ FLOOR_SCRIPT = "scripts/common_floor_tag.py"
 MAX_AGE_HOURS = 48
 LOCK_REFRESH_FILE = "lock-refresh.yml"
 LOCK_REFRESH = f".github/workflows/{LOCK_REFRESH_FILE}"
-# The consumers that have the workflow, where a missing file is red. The rest
-# wait for theirs (opensrm-ypadq): add each here with it.
+# The consumers that have the workflow, where a missing file is red. Only
+# nthlayer-override-adapter is not here: add it with its workflow (opensrm-ypadq).
 LOCK_REFRESHERS = ("nthlayer-core", "nthlayer-bench", "nthlayer-generate",
                    "nthlayer-workers")
 # A weekly schedule, which GitHub starts up to 8 hours late, plus margin.

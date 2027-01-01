@@ -57,7 +57,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Seed manifest in specs dir
+# 1. Seed manifest in specs dir. It has no apiVersion on purpose: sections 1-6
+#    apply tighten_slo to spec.slos, which a v2 manifest does not have.
 cat > "$SPECS_DIR/fraud-detect.yaml" <<'EOF'
 metadata:
   name: fraud-detect
@@ -112,7 +113,8 @@ GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" commit -q -m "initial commit"
 # 'git ls-remote' succeed without any network access.
 GIT_CONFIG_GLOBAL=/dev/null git init --bare -q "$ORIGIN_BARE"
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" remote add origin "$ORIGIN_BARE"
-# Push main, as a real origin has it. This also fails if the branch got another name.
+# Push main, as a real origin has it. No HEAD:main fallback: a branch with
+# another name must stop the harness here, not at the --pr checks.
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" push -q origin main
 
 # 4. Build stub gh
@@ -220,7 +222,8 @@ spec:
 EOF
 
 # Build plan with one add_dependency recommendation, in the shape learn
-# proposes: v2 names a dependency by entity ref (AUTHORING.md 7.5).
+# proposes: v2 names a dependency by entity ref (opensrm spec/v2/AUTHORING.md
+# 7.5).
 # All values hardcoded for deterministic test runs.
 PLAN_FILE_ADD_DEP="$WORK/plan-add-dep.yaml"
 uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
@@ -275,9 +278,10 @@ from pathlib import Path
 from nthlayer_common.manifest import load_manifest
 path = Path("$ADD_DEP_SPECS/payments-api.yaml")
 entries = yaml.safe_load(path.read_text())["spec"]["dependencies"]
-assert entries == [{"service": "component:default/svc-new"}], f"wrote {entries}"
+want = [{"service": "component:default/svc-new"}]
+assert entries == want, f"expected {want}, wrote {entries}"
 loaded = [d.name for d in load_manifest(path).dependencies]
-assert loaded == ["svc-new"], f"loads as {loaded}"
+assert loaded == ["svc-new"], f"expected it to load as svc-new, got {loaded}"
 EOF
 echo "✓ Section 7: add_dependency APPLY_CLEAN path"
 
