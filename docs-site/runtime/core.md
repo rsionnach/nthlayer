@@ -138,7 +138,7 @@ All bodies are JSON. List routes take `limit` (default 100, capped at 1000). The
 | Changes | `POST /changes` | Store a deploy, config, flag or infra change. Core sets `received_at`. |
 | | `GET /changes` | Changes for one or more `service` params between `occurred_after` and `occurred_before` (all required), optional `environment`; paged with `offset`, `truncated`, `next_offset`. |
 | Cases | `POST /cases` | Open a case on an underlying verdict (respond does this). |
-| | `GET /cases` | Filter by `state`, `priority`, `service`. |
+| | `GET /cases` | Filter by `state`, `priority`, `service`. `state=open` (from 5.8.0) is every case not resolved; an older core answers it with an empty list. A case whose lease has expired counts as `pending`. |
 | | `GET /cases/{case_id}` | One case. |
 | | `PUT /cases/{case_id}/lease` | Take a lease (`holder`, `expires_at`). Exactly one concurrent caller wins. |
 | | `DELETE /cases/{case_id}/lease` | Release it. Any caller may. |
@@ -161,7 +161,7 @@ All bodies are JSON. List routes take `limit` (default 100, capped at 1000). The
 | | `GET /component-state/{component}` | Read back by the process that takes the module's lease. |
 | Monitoring | `GET /monitoring/stuck-action-requests` | `action_request` verdicts older than `threshold` seconds (default 60) with no case: a sign case creation is failing. |
 
-`POST /verdicts`, `/assessments` and `/changes` take either a bare record or a CloudEvents 1.0 envelope, detected by a top-level `specversion`. A malformed envelope is a 400, a bad record a 422. Sending a stored id again with the same content is a 200 that writes nothing, so a retry is safe; with different content it is a 409. The response codes for verdicts are on the [Verdicts](../concepts/verdicts.md#posting-a-verdict-to-core) page.
+`POST /verdicts`, `/assessments` and `/changes` take either a bare record or a CloudEvents 1.0 envelope, detected by a top-level `specversion`. A malformed envelope is a 400, a bad record a 422. So is a record core could not send back: one with NaN or Infinity, text that is not valid Unicode, or more than 512 levels of nesting (from 5.7.1). Sending a stored id again with the same content is a 200 that writes nothing, so a retry is safe; with different content it is a 409. The response codes for verdicts are on the [Verdicts](../concepts/verdicts.md#posting-a-verdict-to-core) page.
 
 ## The change feed
 
@@ -244,4 +244,5 @@ Install, troubleshooting and deployment notes in more depth: [nthlayer-core `doc
 - nthlayer-common 6.7.0: `src/nthlayer_common/api_client.py` (default base URL, one client method per route, `NTHLAYER_CORE_TOKEN`)
 - nthlayer-workers: `src/nthlayer_workers/respond/worker.py` (`create_case`, `resolve_case`); nthlayer-bench: `src/nthlayer_bench/sre/remediation_reject.py` (`apply_override`, `resolve_case`); nthlayer-override-adapter: `src/nthlayer_override_adapter/emission.py` (`apply_override`), `config.py` (`core.url`)
 - Output: published nthlayer-core 5.7.0 with published nthlayer-workers 9.1.0, `NTHLAYER_MANIFESTS_DIR` = `docs-site/examples`, with and without a tokens file, run 2026-12-30
+- nthlayer-core 5.8.0: `docs/api/openapi.json` (`GET /cases`: `state=open`, a lapsed lease), `docs/architecture.md` ("What no response could carry"); `GET /cases?state=open` run on published 5.8.0, 2027-01-01
 - Bead: opensrm-e3tz
