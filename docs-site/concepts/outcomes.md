@@ -48,7 +48,7 @@ A verdict is confirmed when something downstream shows the decision was acted on
 The learn module's outcome sweep (part of `nthlayer-workers serve`, every 60 seconds by default) reads pending verdicts from core in two passes:
 
 1. **Resolution**, once a verdict is older than `--min-resolution-age-hours` (default 1). It reads the verdict's descendants. An overridden descendant is recorded as `overridden`; otherwise a downstream `execution` verdict is recorded as `confirmed`.
-2. **Expiry**, once a verdict is older than `--expiry-threshold-days` (default 7). It reads the lineage again; a signal that arrived late is recorded as above, and a verdict with none is recorded as `expired` ("No outcome signal within threshold"). At most 100 expiries are written per cycle.
+2. **Expiry**, once a verdict is older than `--expiry-threshold-days` (default 7). It reads the lineage again; a signal that arrived late is recorded as above, and a verdict with none is recorded as `expired` ("No outcome signal within threshold"). At most `--max-expiries-per-cycle` (default 100) are written per cycle.
 
 A verdict that already has an outcome child is left alone. For each confirmed, partial or overridden verdict, learn posts a `calibration_signal` assessment to core with a score of 1.0, 0.5 or 0.0. An expired verdict emits nothing, because no signal is not evidence about quality. No module reads `calibration_signal` yet.
 

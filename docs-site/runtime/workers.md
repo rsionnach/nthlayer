@@ -19,7 +19,8 @@ sources:
     - nthlayer-workers:NTHLAYER_WEBHOOK_ALLOWLIST
     - nthlayer-common:NTHLAYER_CORE_TOKEN
   command:
-    - nthlayer-workers:nthlayer-workers serve --core-url --instance-id --modules --prometheus-url
+    - nthlayer-workers:nthlayer-workers serve --core-url --instance-id --modules --prometheus-url --max-expiries-per-cycle
+    - nthlayer-workers:nthlayer-learn retrospective --incident-verdict
     - nthlayer-workers:nthlayer-workers gate --service --max-evidence-age --allow-missing-evidence
 ---
 
@@ -35,9 +36,9 @@ The package is `nthlayer-workers` on PyPI; see [Installation](../getting-started
 nthlayer-workers serve --core-url http://core:8000 --prometheus-url http://prometheus:9090
 ```
 
-It needs nthlayer-core 5.3.0 or later, and 5.7.0 or later to read [the change feed](#how-modules-get-their-work). If core runs with a tokens file, put a `writer` token in `NTHLAYER_CORE_TOKEN`: workers checks it at startup and exits 1 when core refuses it.
+It needs nthlayer-core 5.3.0 or later. Use 5.8.0 or later: [the change feed](#how-modules-get-their-work) needs 5.7.0, and with an older core than 5.8.0 learn can write a retrospective while the incident's case is still open. If core runs with a tokens file, put a `writer` token in `NTHLAYER_CORE_TOKEN`: workers checks it at startup and exits 1 when core refuses it.
 
-Startup, from nthlayer-workers 9.1.0 against nthlayer-core 5.7.0 serving the two [example manifests](../examples/checkout-api.yaml):
+Startup, from nthlayer-workers 9.5.0 against nthlayer-core 5.8.0 serving the two [example manifests](../examples/checkout-api.yaml):
 
 ```
 [info     ] module_registered              interval=60 module=observe.collect
@@ -52,15 +53,15 @@ Startup, from nthlayer-workers 9.1.0 against nthlayer-core 5.7.0 serving the two
 [info     ] module_registered              interval=30 module=respond
 [info     ] core_identity                  auth=open principal=anonymous roles=['operator', 'reader', 'writer'] token_sent=False
 [info     ] runner_starting                modules=['observe.collect', 'observe.drift', ...]
-[info     ] lease_taken                    holder=workers-1/bb6d429017d0 module=observe.collect
+[info     ] lease_taken                    holder=workers-1/a0abb16f09ae module=observe.collect
 ...
 [info     ] state_restored                 had_state=False keys=[] module=observe.collect
 ...
 [info     ] topology_module_no_trace_backend
 [info     ] cycle_complete                 duration_ms=0 module=correlate.topology
 ...
-[info     ] feed_followed                  after=0
-[info     ] cycle_complete                 duration_ms=71 module=respond
+[info     ] feed_followed                  after=0 module=respond
+[info     ] cycle_complete                 duration_ms=47 module=respond
 ...
 ```
 
@@ -89,7 +90,7 @@ Only `respond` is woken by the feed: a new `correlation_snapshot` or `approval` 
 
 Every five minutes, and after a restart, these jobs also list core's newest records, which finds records that a restored store holds under numbers they had already passed. All other jobs run on their timers alone.
 
-The log says when a job cannot read this way:
+The log says when a job cannot read this way. Each of these events names its `module` (from 9.4.0):
 
 | Log event | What it means |
 |---|---|
@@ -98,6 +99,9 @@ The log says when a job cannot read this way:
 | `feed_cursor_given_up` | Core answered lists but not the feed, for 30 seconds (up to an hour if a list failed too). The job listed the newest 1000 of each type and follows from there; older ones waiting are missed. |
 | `feed_list_shortened` | An older core failed to list a type for 15 minutes. The job reads its newest 100 at a time and may miss older ones. |
 | `feed_backlog` | More than 10,000 rows were waiting. The rest are read in the next runs. |
+| `feed_rows_without_record` | Core had no record to send for some rows: it was pruned, or cannot be sent. `first` names up to five of them. |
+| `feed_list_failed` | Core did not list a type. Logged once, and again when the error changes. |
+| `feed_read_recovered`, `feed_list_recovered` | The feed, or a type's list, is read again. `was` says what had failed. An outage long enough to cost the job its lease ends with `lease_taken` instead. |
 
 How the records chain together: [Verdicts](../concepts/verdicts.md), [Outcomes](../concepts/outcomes.md) and [Judgment SLOs](../concepts/judgment-slos.md).
 
@@ -136,7 +140,9 @@ Binding examples and the upgrade steps: workers' [7.0](https://github.com/rsionn
 
 ### When an incident fails
 
-An agent that cannot answer writes a `degraded` verdict, tagged `human-takeover-required`, and the incident waits for a person. From 9.1.1, respond also writes that verdict for each agent that never got to answer, because its step took longer than 90 seconds or respond itself failed. Bench then [names the agents that failed](bench.md#case-detail) and asks for a person, where it used to wait for them for ever.
+When core cannot take an agent's verdict (no answer, a server error, a refused token), the incident waits. Respond logs `step_waits_for_core`, keeps the verdict and sends the same one on its next run, without asking the model again. There is no limit to that wait, so a `step_waits_for_core` that repeats means core needs attention. Before 9.1.3 the verdict was lost and the incident went on without it.
+
+An agent that cannot answer writes a `degraded` verdict, tagged `human-takeover-required`, and the incident waits for a person. From 9.1.1, respond also writes that verdict for each agent that never got to answer, because its step took longer than 90 seconds or respond itself failed. Bench then [names the agents that failed](bench.md#case-detail) and asks for a person, where it used to wait for them for ever. From 9.1.3 a verdict that core refuses as invalid is replaced by a `degraded` one in the same way; `respond_verdict_submit_failed` gives core's reason in `detail`.
 
 If core does not take such a verdict, respond tries again on every run for 24 hours. Then it drops the incident from its memory and logs `respond_handover_abandoned`, and bench goes on waiting for that agent. An incident that failed before the upgrade is not marked either, so look in bench for a case still waiting for an agent long after it opened.
 
@@ -175,7 +181,8 @@ All `serve` flags, from `nthlayer-workers serve --help`:
 | `--change-skew-seconds` | `60` | Also attach changes up to this long after the first breach. |
 | `--retrospective-quiet-minutes` | `10` | Write the retrospective once the incident's chain has been quiet this long and no open case anchors on it. |
 | `--retrospective-max-age-hours` | `24` | Write it at this age regardless. |
-| `--expiry-threshold-days` | `7` | Expire a verdict still without an outcome at this age. |
+| `--expiry-threshold-days` | `7` | Expire a verdict still without an outcome at this age. `0` expires none. |
+| `--max-expiries-per-cycle` | `100` | Expire at most this many in one run of `learn.outcome` (from 9.5.0). Each is a write to core, and the rest follow in the next runs. A run reads at most 1000 verdicts for this, so a higher number does no more. |
 | `--min-resolution-age-hours` | `1` | Look for a verdict's outcome once it is this old. |
 | interval flags | see [The modules](#the-modules) | Seconds between runs of each job. |
 
@@ -201,11 +208,11 @@ Environment variables, besides the model settings above. Most are read once at s
 
 ## More than one process
 
-From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over within about 5 seconds; when it is killed, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again. Correlate's snapshots and respond's cases and verdicts keep the same ids, so core still holds one of each, unless a model call fails the second time: respond then adds an escalation verdict beside the first. Other jobs can record the same thing twice: measure can write a second breach verdict, and a second autonomy change, for one breach.
+From 9.0.0, several workers processes can share one core (5.3.0 or later; with an older one no job runs). Each job runs in one process at a time, the one that holds its lease in core, and the others stand by for it. A lease lasts 30 seconds and is renewed every 10. When the process holding it stops cleanly, a standby takes over within about 5 seconds; when it is killed, or core does not take its release, within 35. The standby goes on from the state saved in core. Work the first had not saved is done again. Correlate's snapshots and respond's cases and verdicts keep the same ids, so core still holds one of each, unless a model call fails the second time: respond then adds an escalation verdict beside the first. Other jobs can record the same thing twice: measure can write a second breach verdict, and a second autonomy change, for one breach.
 
-A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat. A process that cannot reach core for more than 25 seconds stops its jobs, and takes them up again from the state in core once core answers and the leases are free.
+A killed process that starts again waits for its own old leases in the same way. A job that hangs keeps its lease, so no standby takes over from it: watch `running_since` in the heartbeat. A process stops its jobs 25 seconds after its last good renewal, so an outage of core of 14 seconds can be enough, and takes them up again from the state in core once core answers and the leases are free.
 
-The log says who has a job: `lease_taken` when this process takes it, `lease_held_elsewhere` when it stands by, and `lease_unsupported` when core is older than 5.3.0.
+The log says who has a job: `lease_taken` when this process takes it, `lease_held_elsewhere` when it stands by, and `lease_unsupported` when core is older than 5.3.0, or when something other than core answers at `--core-url` (`detail` has the answer). `lease_not_taken` and `lease_renewal_failed` say `connection_failed` or `timeout`.
 
 Workers 8.x takes no lease, so stop it before you start 9.0. See [upgrading to 9.0](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md).
 
@@ -233,20 +240,39 @@ Logs are one line per event (`cycle_complete`, `cycle_failed`, `state_restore_de
 
 ## nthlayer-learn
 
-The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`, default `verdicts.db`) directly, not through core. `recommendations` turns a retrospective's suggestions into manifest edits (`--apply-to`, optionally `--pr`), but only from a saved plan (`--from plan.yaml`): `--incident` raises `NotImplementedError` in 9.1.2.
+The package also installs `nthlayer-learn`, which answers questions about the verdicts core holds. Pass `--core-url` (from 9.2.0):
+
+```
+$ nthlayer-learn list --core-url http://127.0.0.1:18741
+v2  2027-01-01 20:00  pending       conf=-  -  triage  -
+v1  2027-01-01 20:00  pending       conf=0.70  demo  triage  checkout-api
+```
+
+| Command | What it does |
+|---|---|
+| `accuracy --producer <name>` | How often one producer's verdicts were confirmed, overridden or are still pending, and its mean confidence. |
+| `list` | Verdicts, newest first. Filter by producer, type and status. |
+| `retrospective --incident-verdict <id>` | Show the retrospective learn stored for an incident. |
+| `recommendations --incident <id>` | Turn that retrospective's suggestions into a plan, which `--output` saves. `--apply-to <specs dir>` writes the changes into your manifests, from the incident or from a saved plan (`--from <plan>`); add `--pr` to open a GitHub pull request with them. |
+
+For the last two, the id can be the incident's, its case's, its snapshot's, its retrospective's, or that of a breach in it. Both need nthlayer-core 5.7.0 or later. `recommendations --incident` reads core at `http://localhost:8000` unless you pass `--core-url`.
+
+Without `--core-url`, the first three read a SQLite file (`--db`, default `verdicts.db`). `nthlayer-workers serve` does not write that file, and the command says so on stderr. An empty answer from it says nothing about core.
+
+On a v2 manifest, a plan can only add a dependency, written as `service: component:default/<name>`. Recommendations for `spec.slos` and `spec.deployment`, which v2 does not have, are skipped with the reason. Every flag: [CLI reference](../reference/cli.md).
 
 ## Limits
 
 - **A hung job blocks its standby.** It keeps its lease, so nothing takes over. Watch `running_since` in the heartbeat.
 - **No notifications.** Respond's agents check `SLACK_WEBHOOK_URL`, but under `serve` they have no verdict store to read the verdict back from, so nothing is posted.
-- **The observe CLI is hidden.** Drift, verify, portfolio and the other one-shot observe commands are reachable only as `python -m nthlayer_workers.observe` (opensrm-dhd5). See [Deploy protection](../protect/index.md).
+- **The observe CLI is hidden.** Drift, verify, portfolio and the other one-shot observe commands are reachable only as `python -m nthlayer_workers.observe`. See [Deploy protection](../protect/index.md).
 
 ## Sources
 
 - nthlayer-workers `pyproject.toml` (console scripts `nthlayer-workers`, `nthlayer-learn`; the nthlayer-common range)
-- nthlayer-workers 9.1.0: `src/nthlayer_workers/cli.py` (`build_parser`: `serve` and `gate` flags; `SERVE_MODULES`: jobs and intervals; `_run_gate`: exit codes)
-- nthlayer-workers 9.1.0, change feed: `src/nthlayer_workers/change_feed.py` (`ChangeFeed`, its limits and log events), `respond/worker.py` (`wait_for_change`), `correlate/worker.py`, `learn/worker.py` (the types each reads), `runner.py` (one task per job; the token check at startup), `docs/upgrading-9.0.md` (9.1); decision `docs/superpowers/decisions/workers-change-feed-consumers.md`
-- nthlayer-workers 9.1.2, failed and pruned incidents and contract promises: `src/nthlayer_workers/respond/worker.py` (`_hand_over_failed_incidents`, `_prune_terminal_incidents`, `PRUNED_TRIGGERS_KEPT`), `respond/config.py` (`step_timeout_seconds`, `terminal_retention_seconds`), `correlate/worker.py` (`CorrelateContractModule`), `docs/upgrading-9.0.md` (9.1.1, 9.1.2)
+- nthlayer-workers 9.5.0: `src/nthlayer_workers/cli.py` (`build_parser`: `serve` and `gate` flags; `SERVE_MODULES`: jobs and intervals; `_run_gate`: exit codes)
+- nthlayer-workers 9.5.0, change feed: `src/nthlayer_workers/change_feed.py` (`ChangeFeed`, its limits and log events), `respond/worker.py` (`wait_for_change`), `correlate/worker.py`, `learn/worker.py` (the types each reads), `runner.py` (one task per job; the token check at startup), `docs/upgrading-9.0.md` (9.1, 9.2.1, 9.4); decision `docs/superpowers/decisions/workers-change-feed-consumers.md`
+- nthlayer-workers 9.5.0, failed, waiting and pruned incidents and contract promises: `src/nthlayer_workers/respond/worker.py` (`_hand_over_failed_incidents`, `_prune_terminal_incidents`, `PRUNED_TRIGGERS_KEPT`), `respond/config.py` (`step_timeout_seconds`, `terminal_retention_seconds`), `correlate/worker.py` (`CorrelateContractModule`), `docs/upgrading-9.0.md` (9.1.1 to 9.1.3)
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py` (kinds read; changes, summary and `correlation_snapshot`; `topology_drift`; `contract_divergence`); `correlate/traces/tempo.py`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
@@ -254,9 +280,9 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers 8.0.0, approvals and success: `src/nthlayer_workers/respond/worker.py:144` (switch), `:149-164` (escalation reasons), `:836-1140` (`_settle_approvals` to `_write_run_outcome`); `respond/approval.py` (`read_decision`, the `recorded_by` stamp); `respond/safe_actions/webhook.py` (`execute`, `_call_webhook`, `_verify`); `registry/safe-actions.yaml` (every `binding: stub`, also read from the published 8.0.0 wheel)
 - nthlayer-core 5.6.5: `src/nthlayer_core/auth.py:48-50` (roles), `server.py` (`post_verdict`); `docs/deploying.md` (Authentication)
 - Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
-- nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; `learn/cli.py:178`, `:350-363` (`--incident` stub), `:516-540`
+- nthlayer-workers: `src/nthlayer_workers/learn/worker.py:206-250`, `:637`, `:854-897`, `:1120`; at 9.5.0, `learn/cli.py` (the four commands, `--core-url`), `docs/upgrading-9.0.md` (9.2)
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
-- nthlayer-workers 9.0.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
+- nthlayer-workers 9.5.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
 - Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
 - nthlayer-common 6.7.1: `src/nthlayer_common/llm.py:18-45`, `:252`, `:324-327`, `:382`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
-- Output: published nthlayer-workers 9.1.0 `serve` against published nthlayer-core 5.7.0 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`), with no Prometheus to reach, run 2026-12-30; the refused token, the same day; `nthlayer-learn recommendations --incident` run against 5.7.1, and the same `raise` read in 9.1.2
+- Output: published nthlayer-core 5.8.0 with published nthlayer-workers 9.5.0 on the two example manifests, with no Prometheus to reach, run 2027-01-01: the startup lines, and `nthlayer-learn list` with two verdicts posted by hand; the refused token, 9.1.0 on 5.7.0, run 2026-12-30

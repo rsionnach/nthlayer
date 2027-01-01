@@ -4,16 +4,16 @@ Every console script the published NthLayer packages install, with every subcomm
 
 `nthlayer` is nthlayer-generate's CLI only. The runtime has its own commands, one per package. `pip install nthlayer` (the meta-package) installs the four tiers' scripts but not the override adapter's; see [Installation](../getting-started/installation.md). nthlayer-common installs no script.
 
-The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0, nthlayer-override-adapter 0.4.2.
+The tables below were generated from each command's argparse parser in the published packages (the parsers behind `--help`), so they list exactly what `--help` lists. Versions: nthlayer-generate 7.2.3, nthlayer-core 5.8.0, nthlayer-workers 9.5.0, nthlayer-bench 1.19.2, nthlayer-override-adapter 0.4.2.
 
 | Package | Console script | Commands |
 |---|---|---|
 | nthlayer-generate 7.2.3 | `nthlayer` | `plan`, `apply`, `generate-slo`, `generate-alerts`, `generate-backstage`, `generate-docs`, `validate`, `lint`, `setup-pagerduty`, `init`, `list-templates`, `list-environments`, `diff-envs`, `validate-env`, `generate-dashboard`, `generate-recording-rules`, `config`, `secrets`, `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`, `grafana`, `prometheus-alerts`, `slo`, `setup`, `generate-loki-alerts`, `validate-metadata`, `validate-spec`, `topology`, `ownership`, `identity`, `validate-slo`, `recommend-metrics`, `alerts`, `migrate`, `migrate-manifest`, `simulate` |
-| nthlayer-core 5.7.0 | `nthlayer-core` | `serve` |
-| nthlayer-workers 9.1.0 | `nthlayer-workers` | `serve`, `gate` |
-| nthlayer-workers 9.1.0 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
-| nthlayer-workers 9.1.0 | `python -m nthlayer_workers.observe` | `collect`, `drift`, `verify`, `discover`, `dependencies`, `blast-radius`, `portfolio`, `scorecard`, `check-deploy`, `explain`, `verify-records` |
-| nthlayer-bench 1.18.0 | `nthlayer-bench` | (none) |
+| nthlayer-core 5.8.0 | `nthlayer-core` | `serve` |
+| nthlayer-workers 9.5.0 | `nthlayer-workers` | `serve`, `gate` |
+| nthlayer-workers 9.5.0 | `nthlayer-learn` | `accuracy`, `list`, `retrospective`, `recommendations` |
+| nthlayer-workers 9.5.0 | `python -m nthlayer_workers.observe` | `collect`, `drift`, `verify`, `discover`, `dependencies`, `blast-radius`, `portfolio`, `scorecard`, `check-deploy`, `explain`, `verify-records` |
+| nthlayer-bench 1.19.2 | `nthlayer-bench` | (none) |
 | nthlayer-override-adapter 0.4.2 | `nthlayer-override-adapter` | `serve` |
 
 ## nthlayer-generate 7.2.3: `nthlayer`
@@ -967,7 +967,7 @@ usage: nthlayer simulate [-h] [--manifests-dir MANIFESTS_DIR] [--ref-root DIR] [
 | `--min-p-sla MIN_P_SLA` | Minimum P(meeting SLA) threshold for pass/fail exit code |  |
 | `--demo` | Show demo output with sample data |  |
 
-## nthlayer-core 5.7.0: `nthlayer-core`
+## nthlayer-core 5.8.0: `nthlayer-core`
 
 Tier 1, the HTTP API and the verdict store.
 
@@ -995,7 +995,7 @@ usage: nthlayer-core serve [-h] [--host HOST] [--port PORT] [--insecure-no-auth]
 | `--port PORT` |  | `8000` |
 | `--insecure-no-auth` | serve every caller without a token, on any interface; logged at startup and reported by GET /whoami |  |
 
-## nthlayer-workers 9.1.0: `nthlayer-workers`
+## nthlayer-workers 9.5.0: `nthlayer-workers`
 
 Tier 2, the worker process and the deployment gate.
 
@@ -1031,6 +1031,7 @@ usage: nthlayer-workers serve [-h] [--core-url CORE_URL] [--instance-id INSTANCE
                               [--retrospective-quiet-minutes RETROSPECTIVE_QUIET_MINUTES]
                               [--retrospective-max-age-hours RETROSPECTIVE_MAX_AGE_HOURS]
                               [--expiry-threshold-days EXPIRY_THRESHOLD_DAYS]
+                              [--max-expiries-per-cycle MAX_EXPIRIES_PER_CYCLE]
                               [--min-resolution-age-hours MIN_RESOLUTION_AGE_HOURS]
                               [--respond-interval RESPOND_INTERVAL]
 ```
@@ -1039,7 +1040,7 @@ usage: nthlayer-workers serve [-h] [--core-url CORE_URL] [--instance-id INSTANCE
 |---|---|---|
 | `--core-url CORE_URL` | Core API URL (default: http://localhost:8000) | `http://localhost:8000` |
 | `--instance-id INSTANCE_ID` | This process's name in heartbeats and leases (default: workers-1) | `workers-1` |
-| `--modules NAME[,NAME...]` | Run only these modules (default: all). A component name selects all of its modules. One process runs a module at a time; another that names it stands by. Give each process its own --instance-id. Modules: observe.collect, observe.drift, observe.topology, correlate.session, correlate.topology, correlate.contract, learn.outcome, learn.retrospective, measure, respond |  |
+| `--modules NAME[,NAME...]` | Run only these modules (default: all). A component name selects all of its modules. One process runs a module at a time; another that names it stands by. Give each process its own --instance-id (modules: observe.collect, observe.drift, observe.topology, correlate.session, correlate.topology, correlate.contract, learn.outcome, learn.retrospective, measure, respond; components: observe, correlate, learn). |  |
 | `--prometheus-url PROMETHEUS_URL` | Prometheus URL (default: http://localhost:9090) | `http://localhost:9090` |
 | `--collect-interval COLLECT_INTERVAL` | SLO collection + portfolio cycle interval in seconds (default: 60) | `60` |
 | `--drift-interval DRIFT_INTERVAL` | Drift analysis cycle interval in seconds (default: 1800) | `1800` |
@@ -1056,6 +1057,7 @@ usage: nthlayer-workers serve [-h] [--core-url CORE_URL] [--instance-id INSTANCE
 | `--retrospective-quiet-minutes RETROSPECTIVE_QUIET_MINUTES` | Write an incident's retrospective once no verdict has joined its chain for this many minutes and no open case anchors on it (default: 10) | `10` |
 | `--retrospective-max-age-hours RETROSPECTIVE_MAX_AGE_HOURS` | Write the retrospective at this age whatever the state of the incident (default: 24) | `24` |
 | `--expiry-threshold-days EXPIRY_THRESHOLD_DAYS` | Verdict expiry threshold in days (default: 7) | `7` |
+| `--max-expiries-per-cycle MAX_EXPIRIES_PER_CYCLE` | The most verdicts to expire in one learn outcome cycle, each a write to core; the rest follow in the next. A cycle reads at most 1000 verdicts for this, so a higher number does no more. To expire none, set --expiry-threshold-days 0 (default: 100) | `100` |
 | `--min-resolution-age-hours MIN_RESOLUTION_AGE_HOURS` | Minimum verdict age before resolution attempts in hours (default: 1) | `1` |
 | `--respond-interval RESPOND_INTERVAL` | Respond worker cycle interval in seconds (default: 30) | `30` |
 
@@ -1080,9 +1082,9 @@ usage: nthlayer-workers gate [-h] --service SERVICE [--tier TIER] [--commit-sha 
 | `--max-evidence-age SECONDS` | A reading older than this is not evidence; with none newer, the gate cannot evaluate and exits 1 (default: 180, three collect intervals) | `180.0` |
 | `--allow-missing-evidence` | With no fresh reading, answer WARNING (exit 0) instead of exit 1; the JSON decision records that it was used |  |
 
-## nthlayer-workers 9.1.0: `nthlayer-learn`
+## nthlayer-workers 9.5.0: `nthlayer-learn`
 
-The second console script in nthlayer-workers. `accuracy`, `list` and `retrospective` read a SQLite verdict store file (`--db`) directly, not through core; see [Workers](../runtime/workers.md#nthlayer-learn).
+The second console script in nthlayer-workers. `accuracy`, `list` and `retrospective` read core with `--core-url`, and otherwise a SQLite file (`--db`) that `serve` does not write; `recommendations` reads core. See [Workers](../runtime/workers.md#nthlayer-learn).
 
 ```
 usage: nthlayer-learn [-h] {accuracy,list,retrospective,recommendations} ...
@@ -1093,14 +1095,16 @@ usage: nthlayer-learn [-h] {accuracy,list,retrospective,recommendations} ...
 Show accuracy report for a producer.
 
 ```
-usage: nthlayer-learn accuracy [-h] --producer PRODUCER [--window WINDOW] [--db DB]
+usage: nthlayer-learn accuracy [-h] --producer PRODUCER [--window WINDOW]
+                               [--core-url CORE_URL | --db DB]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `--producer PRODUCER` | Required. Producer system name |  |
 | `--window WINDOW` | Time window (e.g. 30d, 24h) |  |
-| `--db DB` | Path to SQLite store | `verdicts.db` |
+| `--core-url CORE_URL` | Read from the core at this URL, where serve writes |  |
+| `--db DB` | Read this SQLite file instead (default: verdicts.db). Nothing in serve writes it |  |
 
 ### `nthlayer-learn list`
 
@@ -1108,33 +1112,35 @@ List verdicts.
 
 ```
 usage: nthlayer-learn list [-h] [--producer PRODUCER] [--status STATUS] [--type TYPE]
-                           [--limit LIMIT] [--format {table,json}] [--db DB]
+                           [--limit LIMIT] [--format {table,json}] [--core-url CORE_URL | --db DB]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
 | `--producer PRODUCER` | Filter by producer |  |
 | `--status STATUS` | Filter by outcome status |  |
-| `--type TYPE` | Filter by subject type (evaluation, correlation, etc.) |  |
+| `--type TYPE` | Filter by type: the verdict's in core, its subject's in --db |  |
 | `--limit LIMIT` | Max results (default 20) | `20` |
 | `--format {table,json}` | Output format (default: table) | `table` |
-| `--db DB` | Path to SQLite store | `verdicts.db` |
+| `--core-url CORE_URL` | Read from the core at this URL, where serve writes |  |
+| `--db DB` | Read this SQLite file instead (default: verdicts.db). Nothing in serve writes it |  |
 
 ### `nthlayer-learn retrospective`
 
-Generate post-incident retrospective from verdict chain.
+Show an incident's retrospective.
 
 ```
 usage: nthlayer-learn retrospective [-h] --incident-verdict INCIDENT_VERDICT
-                                    [--specs-dir SPECS_DIR] [--db DB]
+                                    [--specs-dir SPECS_DIR] [--core-url CORE_URL | --db DB]
                                     [--decision-store DECISION_STORE]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
-| `--incident-verdict INCIDENT_VERDICT` | Required. Incident verdict ID |  |
+| `--incident-verdict INCIDENT_VERDICT` | Required. Incident verdict ID; with --core-url, the ID of the incident, its case, snapshot, retrospective or a breach in it |  |
 | `--specs-dir SPECS_DIR` | Directory of OpenSRM spec YAMLs (for financial impact) |  |
-| `--db DB` | Path to SQLite store | `verdicts.db` |
+| `--core-url CORE_URL` | Read from the core at this URL, where serve writes |  |
+| `--db DB` | Read this SQLite file instead (default: verdicts.db). Nothing in serve writes it |  |
 | `--decision-store DECISION_STORE` | Path to decision record SQLite DB for content-addressed records |  |
 
 ### `nthlayer-learn recommendations`
@@ -1143,15 +1149,17 @@ Inspect / apply Learn → Spec recommendations from a retrospective.
 
 ```
 usage: nthlayer-learn recommendations [-h] (--incident INCIDENT | --from FROM_PATH)
-                                      [--output OUTPUT] [--apply-to APPLY_TO] [--pr] [--force]
-                                      [--base BASE] [--draft] [--specs-dir SPECS_DIR] [--json]
-                                      [--interactive] [--include INCLUDE | --exclude EXCLUDE]
+                                      [--core-url CORE_URL] [--output OUTPUT]
+                                      [--apply-to APPLY_TO] [--pr] [--force] [--base BASE]
+                                      [--draft] [--specs-dir SPECS_DIR] [--json] [--interactive]
+                                      [--include INCLUDE | --exclude EXCLUDE]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
-| `--incident INCIDENT` | Incident ID; fetches retrospective from core |  |
+| `--incident INCIDENT` | ID of the incident, its case, snapshot, retrospective or a breach in it; reads its retrospective from core |  |
 | `--from FROM_PATH` | Read a saved plan.yaml as input |  |
+| `--core-url CORE_URL` | Core to read --incident from (default: http://localhost:8000) |  |
 | `--output OUTPUT` | Write plan to this file before any apply |  |
 | `--apply-to APPLY_TO` | Apply plan to manifests in this specs directory |  |
 | `--pr` | Create a GitHub PR with the manifest changes (requires --apply-to) |  |
@@ -1164,13 +1172,13 @@ usage: nthlayer-learn recommendations [-h] (--incident INCIDENT | --from FROM_PA
 | `--include INCLUDE` | Comma-separated rec ids to apply; mutually exclusive with --exclude. Requires --apply-to. |  |
 | `--exclude EXCLUDE` | Comma-separated rec ids to skip; mutually exclusive with --include. Requires --apply-to. |  |
 
-## nthlayer-workers 9.1.0: `python -m nthlayer_workers.observe`
+## nthlayer-workers 9.5.0: `python -m nthlayer_workers.observe`
 
-The observe module's own command line. It has no console script, and its usage line still says `nthlayer-observe`, a retired repo's name (opensrm-dhd5). None of these commands talks to core; see [Deploy protection](../protect/index.md#the-observe-commands).
+The observe module's own command line. It has no console script. None of these commands talks to core, and each that `serve` or `gate` replaces says so on stderr; see [Deploy protection](../protect/index.md#the-observe-commands).
 
 ```
-usage: nthlayer-observe [-h]
-                        {collect,drift,verify,discover,dependencies,blast-radius,portfolio,scorecard,check-deploy,explain,verify-records} ...
+usage: python -m nthlayer_workers.observe [-h]
+                                          {collect,drift,verify,discover,dependencies,blast-radius,portfolio,scorecard,check-deploy,explain,verify-records} ...
 ```
 
 ### `python -m nthlayer_workers.observe collect`
@@ -1178,9 +1186,10 @@ usage: nthlayer-observe [-h]
 Collect SLO metrics and produce assessments.
 
 ```
-usage: nthlayer-observe collect [-h] --specs-dir SPECS_DIR --prometheus-url PROMETHEUS_URL
-                                [--store STORE] [--decision-store DECISION_STORE]
-                                [--legacy-store | --no-legacy-store]
+usage: python -m nthlayer_workers.observe collect [-h] --specs-dir SPECS_DIR --prometheus-url
+                                                  PROMETHEUS_URL [--store STORE]
+                                                  [--decision-store DECISION_STORE]
+                                                  [--legacy-store | --no-legacy-store]
 ```
 
 | Argument | Description | Default |
@@ -1196,10 +1205,11 @@ usage: nthlayer-observe collect [-h] --specs-dir SPECS_DIR --prometheus-url PROM
 Detect SLO budget drift patterns.
 
 ```
-usage: nthlayer-observe drift [-h] --service SERVICE --prometheus-url PROMETHEUS_URL
-                              [--tier {critical,standard,low}] [--window WINDOW] [--slo SLO]
-                              [--store STORE] [--decision-store DECISION_STORE]
-                              [--legacy-store | --no-legacy-store]
+usage: python -m nthlayer_workers.observe drift [-h] --service SERVICE --prometheus-url
+                                                PROMETHEUS_URL [--tier {critical,standard,low}]
+                                                [--window WINDOW] [--slo SLO] [--store STORE]
+                                                [--decision-store DECISION_STORE]
+                                                [--legacy-store | --no-legacy-store]
 ```
 
 | Argument | Description | Default |
@@ -1218,9 +1228,10 @@ usage: nthlayer-observe drift [-h] --service SERVICE --prometheus-url PROMETHEUS
 Verify metric existence in Prometheus.
 
 ```
-usage: nthlayer-observe verify [-h] --specs-dir SPECS_DIR --prometheus-url PROMETHEUS_URL
-                               [--store STORE] [--decision-store DECISION_STORE]
-                               [--legacy-store | --no-legacy-store]
+usage: python -m nthlayer_workers.observe verify [-h] --specs-dir SPECS_DIR --prometheus-url
+                                                 PROMETHEUS_URL [--store STORE]
+                                                 [--decision-store DECISION_STORE]
+                                                 [--legacy-store | --no-legacy-store]
 ```
 
 | Argument | Description | Default |
@@ -1236,8 +1247,8 @@ usage: nthlayer-observe verify [-h] --specs-dir SPECS_DIR --prometheus-url PROME
 Discover available metrics.
 
 ```
-usage: nthlayer-observe discover [-h] --prometheus-url PROMETHEUS_URL [--service SERVICE]
-                                 [--format {table,json}]
+usage: python -m nthlayer_workers.observe discover [-h] --prometheus-url PROMETHEUS_URL
+                                                   [--service SERVICE] [--format {table,json}]
 ```
 
 | Argument | Description | Default |
@@ -1251,9 +1262,11 @@ usage: nthlayer-observe discover [-h] --prometheus-url PROMETHEUS_URL [--service
 Discover service dependencies.
 
 ```
-usage: nthlayer-observe dependencies [-h] --service SERVICE [--prometheus-url PROMETHEUS_URL]
-                                     [--store STORE] [--decision-store DECISION_STORE]
-                                     [--legacy-store | --no-legacy-store]
+usage: python -m nthlayer_workers.observe dependencies [-h] --service SERVICE
+                                                       [--prometheus-url PROMETHEUS_URL]
+                                                       [--store STORE]
+                                                       [--decision-store DECISION_STORE]
+                                                       [--legacy-store | --no-legacy-store]
 ```
 
 | Argument | Description | Default |
@@ -1269,7 +1282,8 @@ usage: nthlayer-observe dependencies [-h] --service SERVICE [--prometheus-url PR
 Analyze deployment blast radius.
 
 ```
-usage: nthlayer-observe blast-radius [-h] --service SERVICE [--prometheus-url PROMETHEUS_URL]
+usage: python -m nthlayer_workers.observe blast-radius [-h] --service SERVICE
+                                                       [--prometheus-url PROMETHEUS_URL]
 ```
 
 | Argument | Description | Default |
@@ -1282,7 +1296,7 @@ usage: nthlayer-observe blast-radius [-h] --service SERVICE [--prometheus-url PR
 Aggregate service health from assessments.
 
 ```
-usage: nthlayer-observe portfolio [-h] [--store STORE] [--format {table,json}]
+usage: python -m nthlayer_workers.observe portfolio [-h] [--store STORE] [--format {table,json}]
 ```
 
 | Argument | Description | Default |
@@ -1295,7 +1309,7 @@ usage: nthlayer-observe portfolio [-h] [--store STORE] [--format {table,json}]
 Score service reliability from assessments.
 
 ```
-usage: nthlayer-observe scorecard [-h] [--store STORE] [--format {table,json}]
+usage: python -m nthlayer_workers.observe scorecard [-h] [--store STORE] [--format {table,json}]
 ```
 
 | Argument | Description | Default |
@@ -1308,9 +1322,11 @@ usage: nthlayer-observe scorecard [-h] [--store STORE] [--format {table,json}]
 Evaluate deployment gate from assessments.
 
 ```
-usage: nthlayer-observe check-deploy [-h] --service SERVICE [--tier {critical,standard,low}]
-                                     [--store STORE] [--decision-store DECISION_STORE]
-                                     [--legacy-store | --no-legacy-store]
+usage: python -m nthlayer_workers.observe check-deploy [-h] --service SERVICE
+                                                       [--tier {critical,standard,low}]
+                                                       [--store STORE]
+                                                       [--decision-store DECISION_STORE]
+                                                       [--legacy-store | --no-legacy-store]
 ```
 
 | Argument | Description | Default |
@@ -1326,8 +1342,8 @@ usage: nthlayer-observe check-deploy [-h] --service SERVICE [--tier {critical,st
 Show human-readable budget explanations.
 
 ```
-usage: nthlayer-observe explain [-h] [--store STORE] [--service SERVICE] [--slo SLO]
-                                [--format {table,json,markdown}]
+usage: python -m nthlayer_workers.observe explain [-h] [--store STORE] [--service SERVICE]
+                                                  [--slo SLO] [--format {table,json,markdown}]
 ```
 
 | Argument | Description | Default |
@@ -1342,10 +1358,11 @@ usage: nthlayer-observe explain [-h] [--store STORE] [--service SERVICE] [--slo 
 Verify decision record chain integrity.
 
 ```
-usage: nthlayer-observe verify-records [-h] --decision-store DECISION_STORE
-                                       [--chain {assessments,verdicts,evaluations}]
-                                       [--stream STREAM] [--agent AGENT]
-                                       [--incident-id INCIDENT_ID] [--incident INCIDENT]
+usage: python -m nthlayer_workers.observe verify-records [-h] --decision-store DECISION_STORE
+                                                         [--chain {assessments,verdicts,evaluations}]
+                                                         [--stream STREAM] [--agent AGENT]
+                                                         [--incident-id INCIDENT_ID]
+                                                         [--incident INCIDENT]
 ```
 
 | Argument | Description | Default |
@@ -1357,7 +1374,7 @@ usage: nthlayer-observe verify-records [-h] --decision-store DECISION_STORE
 | `--incident-id INCIDENT_ID` | Incident ID (for --chain evaluations) |  |
 | `--incident INCIDENT` | Incident ID to verify |  |
 
-## nthlayer-bench 1.18.0: `nthlayer-bench`
+## nthlayer-bench 1.19.2: `nthlayer-bench`
 
 Tier 3, the operator terminal UI. It has no subcommands.
 
@@ -1407,7 +1424,7 @@ usage: nthlayer-override-adapter serve [-h] [--config CONFIG] [--host HOST] [--p
 
 ## Sources
 
-- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 5.7.0, nthlayer-workers 9.1.0, nthlayer-bench 1.18.0, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
+- Every command, usage line, argument, default and description: generated from the argparse parsers of the published packages (nthlayer-generate 7.2.3, nthlayer-core 5.8.0, nthlayer-workers 9.5.0, nthlayer-bench 1.19.2, nthlayer-override-adapter 0.4.2), captured by running each console script's entry point under `uvx` with `parse_args` intercepted and walking the subparser tree; the same parsers print `--help`.
 - Console scripts: each package's installed entry points; in source, nthlayer-generate `pyproject.toml:128-130`, nthlayer-core `pyproject.toml:48-49`, nthlayer-workers `pyproject.toml:92-94`, nthlayer-bench `pyproject.toml` (`[project.scripts]`), nthlayer-override-adapter `pyproject.toml:37-38`. Meta-package contents: [Installation](../getting-started/installation.md).
 - Parsers: nthlayer-generate `src/nthlayer_generate/demo.py:428-895` (v7.2.3); nthlayer-core `src/nthlayer_core/cli.py` (`build_parser`); nthlayer-workers `src/nthlayer_workers/cli.py` (`build_parser`), `src/nthlayer_workers/learn/cli.py`, `src/nthlayer_workers/observe/cli.py`, `src/nthlayer_workers/observe/__main__.py`; nthlayer-bench `src/nthlayer_bench/cli.py` (`main`); nthlayer-override-adapter `src/nthlayer_override_adapter/cli.py:24-37`.
 - `list-services`, `list-teams`, `reconcile-team`, `reconcile-service`: nthlayer-generate `src/nthlayer_generate/demo.py:79-86` (sample data), `:103-175`, `:238-265` (v7.2.3); run with nthlayer-generate 7.2.3 outside a source tree.
