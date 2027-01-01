@@ -57,7 +57,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Seed manifest in specs dir
+# 1. Seed manifest in specs dir. It has no apiVersion on purpose: sections 1-6
+#    apply tighten_slo to spec.slos, which a v2 manifest does not have.
 cat > "$SPECS_DIR/fraud-detect.yaml" <<'EOF'
 metadata:
   name: fraud-detect
@@ -100,8 +101,9 @@ EOF
 echo "✓ plan.yaml generated"
 
 # 3. Init the specs dir as a git repo
-#    Use a local bare repo as origin so 'git push' succeeds without network
-GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" init -q
+#    Use a local bare repo as origin so 'git push' succeeds without network.
+#    Name the branch: git's own default can be master (opensrm-wmhst).
+GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" init -q -b main
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" config user.email "integration-test@nthlayer.io"
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" config user.name "Integration Test"
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" add fraud-detect.yaml
@@ -111,9 +113,9 @@ GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" commit -q -m "initial commit"
 # 'git ls-remote' succeed without any network access.
 GIT_CONFIG_GLOBAL=/dev/null git init --bare -q "$ORIGIN_BARE"
 GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" remote add origin "$ORIGIN_BARE"
-# Push main branch to origin so ls-remote finds it (branch check needs it)
-GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" push -q origin main 2>/dev/null || \
-  GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" push -q origin HEAD:main
+# Push main, as a real origin has it. No HEAD:main fallback: a branch with
+# another name must stop the harness here, not at the --pr checks.
+GIT_CONFIG_GLOBAL=/dev/null git -C "$SPECS_DIR" push -q origin main
 
 # 4. Build stub gh
 cat > "$STUB_GH_DIR/gh" <<'STUBEOF'
@@ -203,25 +205,25 @@ command -v jq >/dev/null 2>&1 || {
 ADD_DEP_SPECS="$WORK/specs-add-dep"
 mkdir -p "$ADD_DEP_SPECS"
 
-# Minimal seed manifest with NO spec.dependencies block.
-# The [+] sigil must CREATE the block AND append the entry — the
-# maximally demanding APPLY_CLEAN path.
+# Minimal v2 seed manifest with NO spec.dependencies block: opensrm
+# spec/v2/examples/minimal.yaml, under another name. The [+] sigil must
+# CREATE the block AND append the entry, the most demanding APPLY_CLEAN path.
 cat > "$ADD_DEP_SPECS/payments-api.yaml" <<'EOF'
-# Minimal manifest for add_dependency apply testing.
-# Lacks tier/type/SLO fields that real manifests would have.
-# Intentional: testing apply layer in isolation, not full manifest
-# schema validation.
+apiVersion: opensrm.nthlayer.io/v2
+kind: ServiceManifest
 metadata:
   name: payments-api
-  team: payments-platform
 spec:
-  slos:
-    availability:
-      target: 99.9
-      window: 30d
+  owner:
+    group: "group:default/sre-payments"
+  service:
+    name: payments-api
+    type: api
 EOF
 
-# Build plan with one add_dependency recommendation.
+# Build plan with one add_dependency recommendation, in the shape learn
+# proposes: v2 names a dependency by entity ref (opensrm spec/v2/AUTHORING.md
+# 7.5).
 # All values hardcoded for deterministic test runs.
 PLAN_FILE_ADD_DEP="$WORK/plan-add-dep.yaml"
 uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
@@ -239,7 +241,7 @@ rec = Recommendation(
     rationale="Integration test add_dependency recommendation",
     field="spec.dependencies[+]",
     current_value=None,
-    proposed_value={"name": "svc-new", "type": "api"},
+    proposed_value={"service": "component:default/svc-new"},
     confidence=0.5,
 )
 plan = SpecRecommendation(
@@ -267,17 +269,19 @@ PATH="$STUB_GH_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null \
 [ "$(jq '.applied | length' "$APPLY1_JSON")" = "1" ] || fail "apply1 applied != 1"
 [ "$(jq '.skipped | length' "$APPLY1_JSON")" = "0" ] || fail "apply1 skipped != 0"
 
-# Structural manifest assertion via Python YAML parse.
-# Verifies the dep exists at spec.dependencies[].{name, type} — not a
-# string-pattern match (which would false-positive on comment text).
+# The manifest must hold exactly the one dependency, and still load as v2
+# with nthlayer-common's parser. A string match would also match a comment,
+# and the YAML alone would pass a file that no longer loads.
 uv run --frozen --directory "$WORKERS_ROOT" python <<EOF
 import yaml
 from pathlib import Path
-doc = yaml.safe_load(Path("$ADD_DEP_SPECS/payments-api.yaml").read_text())
-deps = doc.get("spec", {}).get("dependencies", [])
-matching = [d for d in deps if d.get("name") == "svc-new"]
-assert len(matching) == 1, f"expected 1 matching dep, got {len(matching)}: {matching}"
-assert matching[0].get("type") == "api", f"expected type=api, got {matching[0]}"
+from nthlayer_common.manifest import load_manifest
+path = Path("$ADD_DEP_SPECS/payments-api.yaml")
+entries = yaml.safe_load(path.read_text())["spec"]["dependencies"]
+want = [{"service": "component:default/svc-new"}]
+assert entries == want, f"expected {want}, wrote {entries}"
+loaded = [d.name for d in load_manifest(path).dependencies]
+assert loaded == ["svc-new"], f"expected it to load as svc-new, got {loaded}"
 EOF
 echo "✓ Section 7: add_dependency APPLY_CLEAN path"
 
