@@ -100,6 +100,12 @@ jobs:
         working-directory: nthlayer
         run: bash test/test_demo_live_view.sh
 
+      # Which model demo.sh runs the workers with, per key and setting
+      # [opensrm-s6f4m]. No Docker, no network, no model call.
+      - name: Run demo model test
+        working-directory: nthlayer
+        run: bash test/test_demo_model.sh
+
       # demo.sh's `uv run` against a sibling never rewrites its uv.lock: a
       # throwaway workspace of synthetic siblings with stale locks
       # [opensrm-rav4].

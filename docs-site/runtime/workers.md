@@ -148,13 +148,15 @@ Respond's four agents and correlate's snapshot summary call a model through nthl
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` (respond's agents: bare `claude-sonnet-4-20250514`, routed to Anthropic, the same model) | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-5`, from nthlayer-workers 9.3.0 | `provider/model`. `anthropic/*` uses the Anthropic API; any other provider uses an OpenAI-compatible API. |
 | `ANTHROPIC_API_KEY` | none | Key for `anthropic/*` models. |
 | `OPENAI_API_KEY` | `not-needed` | Key for OpenAI-compatible providers (local servers often need none). |
 | `OPENAI_API_BASE` | per provider | Endpoint override for any OpenAI-compatible provider. |
 | `AZURE_OPENAI_ENDPOINT` | none | Azure OpenAI resource URL. |
-| `NTHLAYER_LLM_TIMEOUT` | `60` | Seconds per call. |
+| `NTHLAYER_LLM_TIMEOUT` | `60` | Seconds per call, for a call with no limit of its own. Under `serve` every call has one: 15 to 60 seconds for each of respond's agents, 5 for the summary. |
 | `NTHLAYER_LLM_STUB` | unset | `canned` returns canned responses with no model call, for deterministic local runs. |
+
+Before 9.3.0 the default was `claude-sonnet-4-20250514`, which Anthropic has retired: upgrade, or set `NTHLAYER_MODEL`.
 
 The correlate summary does not block a snapshot: if the call fails or times out, the snapshot is still written.
 
@@ -248,7 +250,7 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers: `src/nthlayer_workers/observe/worker.py:39-140` (`slo_status`, `portfolio_status`), `:145-212` (`drift_signal`), `:223-288` (`dependency_graph`)
 - nthlayer-workers: `src/nthlayer_workers/correlate/worker.py` (kinds read; changes, summary and `correlation_snapshot`; `topology_drift`; `contract_divergence`); `correlate/traces/tempo.py`
 - nthlayer-workers: `src/nthlayer_workers/measure/worker.py:56-108`, `:112-160` (env settings), `:588`; `measure/thresholds/phase.py:39-40`, `:287`; `measure/thresholds/sampler.py:192-199`; `measure/governance/ratchet.py:85-112`, `:53-62`
-- nthlayer-workers: `src/nthlayer_workers/respond/worker.py:1-12`, `:388-420` (agents built with no verdict store under `serve`), `respond/agents/base.py:591-635` (Slack needs it)
+- nthlayer-workers 9.3.0: `src/nthlayer_workers/respond/worker.py:1-12`, `:429-454` (agents built with no verdict store under `serve`), `respond/agents/base.py:724-757` (Slack needs it); model and time limits, `respond/config.py:20-25`, `correlate/summary.py` (`SUMMARY_TIMEOUT`)
 - nthlayer-workers 8.0.0, approvals and success: `src/nthlayer_workers/respond/worker.py:144` (switch), `:149-164` (escalation reasons), `:836-1140` (`_settle_approvals` to `_write_run_outcome`); `respond/approval.py` (`read_decision`, the `recorded_by` stamp); `respond/safe_actions/webhook.py` (`execute`, `_call_webhook`, `_verify`); `registry/safe-actions.yaml` (every `binding: stub`, also read from the published 8.0.0 wheel)
 - nthlayer-core 5.6.5: `src/nthlayer_core/auth.py:48-50` (roles), `server.py` (`post_verdict`); `docs/deploying.md` (Authentication)
 - Decision: `docs/superpowers/decisions/actuation-authority.md` (D2)
@@ -256,5 +258,5 @@ The package also installs `nthlayer-learn`, with four subcommands. `accuracy`, `
 - nthlayer-workers: `src/nthlayer_workers/observe/slo/collector.py:200-205` (Prometheus auth)
 - nthlayer-workers 9.0.0, leases, heartbeat and shutdown: `src/nthlayer_workers/leases.py`, `runner.py`, `cli.py` (`--modules`), `docs/upgrading-9.0.md`; decision `docs/superpowers/decisions/workers-module-leases.md`; repeated work, `docs/superpowers/decisions/workers-derived-record-ids.md` and `test/test_takeover_seam.py` (correlate and respond)
 - Output: two published nthlayer-workers 9.0.0 processes on published nthlayer-core 5.6.5, 2026-12-28, one stopped with SIGTERM and one with SIGKILL (`module_status` and the takeover times)
-- nthlayer-common: `src/nthlayer_common/llm.py:18-40`, `:246`, `:284-287`, `:336`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
+- nthlayer-common 6.7.1: `src/nthlayer_common/llm.py:18-45`, `:252`, `:324-327`, `:382`; `llm_stub.py:32-48`; `telemetry.py:240-291`; `cloudevents.py:27`
 - Output: published nthlayer-workers 9.1.0 `serve` against published nthlayer-core 5.7.0 (`NTHLAYER_MANIFESTS_DIR` = `docs-site/examples/`), with no Prometheus to reach, run 2026-12-30; the refused token, the same day; `nthlayer-learn recommendations --incident` run against 5.7.1, and the same `raise` read in 9.1.2

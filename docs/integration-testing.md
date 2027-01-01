@@ -362,6 +362,11 @@ fake services, and every SLO read NO_DATA for the whole scenario with no
 error (opensrm-adza; test: `test/test_demo_scrape_targets.sh`, and against
 the pinned Prometheus in `test/test_demo_generate.sh`).
 
+With `ANTHROPIC_API_KEY` and no `NTHLAYER_MODEL`, the demo names no model, so
+the workers use nthlayer-common's default. That needs nthlayer-workers 9.3.0
+or later: an older checkout's agents use a default of their own, which is
+retired (opensrm-s6f4m; test: `test/test_demo_model.sh`).
+
 Every `uv run` demo.sh points at a sibling component is `--frozen`, so the
 demo never rewrites a sibling's `uv.lock`, however stale a common release has
 made it (opensrm-rav4; test: `test/test_demo_frozen_locks.sh`).

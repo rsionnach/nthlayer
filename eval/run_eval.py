@@ -39,7 +39,9 @@ import yaml  # noqa: E402
 
 from eval.cases import CASES_DIR, DEFAULT_DECOY_COUNT, CaseError, load_cases  # noqa: E402
 
-DEFAULT_MODEL = "claude-sonnet-4-20250514"
+# nthlayer-common's BUILT_IN_MODEL without its provider; a test keeps the two
+# equal. Not imported: nthlayer_common must load after main sets NTHLAYER_MODEL.
+DEFAULT_MODEL = "claude-sonnet-5"
 DEFAULT_RUNS = 5
 MODELS_FILE = EVAL_DIR / "models.yaml"
 PACKAGES = {

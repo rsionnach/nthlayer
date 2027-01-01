@@ -650,12 +650,25 @@ def _run_eval(args, out, env_extra=None):
     )
 
 
-def test_unknown_model_exits_before_any_run(tmp_path):
+# The second is retired, so models.yaml must not list it:
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+@pytest.mark.parametrize("model", ["no-such-model", "claude-sonnet-4-20250514"])
+def test_a_model_not_listed_exits_before_any_run(tmp_path, model):
     out = tmp_path / "reports"
-    proc = _run_eval(["--model", "no-such-model", "--runs", "1"], out)
+    proc = _run_eval(["--model", model, "--runs", "1"], out)
     assert proc.returncode == 2, proc.stderr
-    assert "no-such-model" in proc.stderr
+    assert model in proc.stderr
     assert not out.exists() or not any(out.iterdir())
+
+
+def test_the_default_is_the_model_an_install_runs():
+    # run_eval sets NTHLAYER_MODEL before it imports nthlayer-common, so it
+    # names the model itself instead of importing it.
+    from nthlayer_common.llm import BUILT_IN_MODEL
+
+    from eval import run_eval
+
+    assert f"anthropic/{run_eval.DEFAULT_MODEL}" == BUILT_IN_MODEL
 
 
 def test_end_to_end_on_stub_writes_full_report(tmp_path):
@@ -672,6 +685,10 @@ def test_end_to_end_on_stub_writes_full_report(tmp_path):
     assert set(report) == REPORT_KEYS
     assert report["config"]["llm_stub"] is True
     assert report["config"]["runs"] == 1
+    # The default model. Its training data ends in January 2026:
+    # https://platform.claude.com/docs/en/models/sonnet-5/overview
+    assert report["config"]["model"] == "claude-sonnet-5"
+    assert report["config"]["cutoff"] == "2026-01-31"
     assert {c["case_id"] for c in report["cases"]} == {"sample-01", "sample-02"}
     for case in report["cases"]:
         [run] = case["runs"]

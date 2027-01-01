@@ -239,3 +239,8 @@ First the prerequisite bead in nthlayer-workers (above), gated and released. The
 - **Approval bypass dropped.** Worker mode forces approval on every proposed action, so the score could not move.
 - **Multi-service cases** grade the incident for `scored_service` only.
 - **Two synthetic sample cases** ship with the harness for CI. They never count in a published number.
+
+## Changed since (2027-01-01, opensrm-s6f4m)
+
+- **The default model is `claude-sonnet-5`**, nthlayer-common's default. `claude-sonnet-4-20250514` was retired on 2026-06-15, so it is no longer in `models.yaml` and a run on it is refused. The respond agents and correlate's summary now read one default, nthlayer-common's. From Anthropic's documentation, not tried with a paid call.
+- **Fewer cases are after the cutoff.** Sonnet 5's training data ends in January 2026, where the old model's ended in March 2025, so 3 of the 20 cases are after it instead of 16. The report marks a group under 5 as too small to compare, and needs 2 more cases published after January 2026 to say anything there.

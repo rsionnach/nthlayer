@@ -149,11 +149,11 @@ Paths are under `src/nthlayer_workers/`. The first table is what `nthlayer-worke
 
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
-| `NTHLAYER_MODEL` | respond's agents: `claude-sonnet-4-20250514` | `respond/config.py:20`, at import | [Workers](../runtime/workers.md#language-model) |
-| `RESPOND_APPROVED_ACTIONS` | off; on for `1`, `true`, `yes`, `on` | `respond/worker.py:144`, `:167-169` | [Workers](../runtime/workers.md#respond-proposes-you-approve), [Outcomes](../concepts/outcomes.md) |
-| `NTHLAYER_WEBHOOK_ALLOWLIST` | unset: every webhook call fails closed | `respond/safe_actions/webhook.py:34`, `:140-143` | [Workers](../runtime/workers.md) |
-| `PROMETHEUS_URL` | `http://localhost:9090` | `respond/safe_actions/webhook.py:260-262`, read on each safe action's post-run check whose binding names no `prometheus_url` | [Workers](../runtime/workers.md) |
-| any `${VAR}` in a safe-action binding | unresolved: the call is refused | `respond/safe_actions/webhook.py:62-70` | none |
+| `NTHLAYER_MODEL` | nthlayer-common's default: `anthropic/claude-sonnet-5` | `respond/config.py:9`, through nthlayer-common, at import | [Workers](../runtime/workers.md#language-model) |
+| `RESPOND_APPROVED_ACTIONS` | off; on for `1`, `true`, `yes`, `on` | `respond/worker.py:143`, `:166-168` | [Workers](../runtime/workers.md#respond-proposes-you-approve), [Outcomes](../concepts/outcomes.md) |
+| `NTHLAYER_WEBHOOK_ALLOWLIST` | unset: every webhook call fails closed | `respond/safe_actions/webhook.py:44`, `:249-252` | [Workers](../runtime/workers.md) |
+| `PROMETHEUS_URL` | `http://localhost:9090` | `respond/safe_actions/webhook.py:407-409`, read on each safe action's post-run check whose binding names no `prometheus_url` | [Workers](../runtime/workers.md) |
+| any `${VAR}` in a safe-action binding | unresolved: the call is refused | `respond/safe_actions/webhook.py:171-186` | none |
 | `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | `observe/slo/collector.py:200-205`; falls back to `NTHLAYER_METRICS_USER`, `NTHLAYER_METRICS_PASSWORD` | [Workers](../runtime/workers.md), [Prometheus](../integrations/prometheus.md) |
 | `TEMPO_ORG_ID` | empty | `correlate/traces/tempo.py:43`, only with `--tempo-endpoint` | [Workers](../runtime/workers.md) |
 | `MEASURE_SLO_AUTONOMY` | on; off for `0`, `false`, `no`, `off` | `measure/worker.py:70-83`, `:158` | [Workers](../runtime/workers.md), [Judgment SLOs](../concepts/judgment-slos.md) |
@@ -162,7 +162,7 @@ Paths are under `src/nthlayer_workers/`. The first table is what `nthlayer-worke
 | `MEASURE_THRESHOLD_INTERVAL` | `900` seconds | `measure/worker.py:95-108`, `:142` | [Workers](../runtime/workers.md) |
 | `MEASURE_THRESHOLD_HEARTBEAT` | `3600` seconds | `measure/worker.py:95-108`, `:147` | [Workers](../runtime/workers.md) |
 | `MEASURE_RETENTION_CHECK` | on; off for `off`, `false`, `0` | `measure/worker.py:56-58`, `:138` | [Workers](../runtime/workers.md) |
-| `SLACK_WEBHOOK_URL` | unset | `respond/agents/base.py:609`: checked, but under `serve` no message is sent (the agents have no local verdict store, `:628-631`) | none |
+| `SLACK_WEBHOOK_URL` | unset | `respond/agents/base.py:727`: checked, but under `serve` no message is sent (the agents have no local verdict store, `:747-749`) | none |
 
 An invalid `MEASURE_*` value falls back to the default and logs `measure_env_invalid`. The interval and heartbeat accept more than 0 and up to 7 days.
 
@@ -170,8 +170,8 @@ Read only by the per-module CLIs (`python -m nthlayer_workers.<module>`), not by
 
 | Variable | Default | Read at |
 |---|---|---|
-| `SLACK_WEBHOOK_URL` | unset | `measure/cli.py:287`, `correlate/cli.py:696`, `respond/notifications.py:225` |
-| `NTHLAYER_MODEL` | `claude-sonnet-4-20250514` | `measure/config.py:27`; `correlate/reasoning.py:35-37` (with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: any set turns reasoning on) |
+| `SLACK_WEBHOOK_URL` | unset | `measure/cli.py:287`, `correlate/cli.py:698`, `respond/notifications.py:187` |
+| `NTHLAYER_MODEL` | nthlayer-common's default: `anthropic/claude-sonnet-5` | `measure/config.py:10` and `correlate/config.py:8`, through nthlayer-common, at import; `correlate/reasoning.py:36-38` (with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: any set turns reasoning on) |
 | `DEVIN_API_KEY` (or the name in an agent's `api_key_env`) | empty | `measure/cli.py:100-102`, `measure/adapters/devin.py:31` |
 | `TEMPO_ENDPOINT` | `http://localhost:3200` | `correlate/traces/tempo.py:41` |
 | `PROMETHEUS_USERNAME`, `PROMETHEUS_PASSWORD` | none | `observe/verification/verifier.py:35-36` |
@@ -200,28 +200,28 @@ Read inside the library, so they apply to whichever process imports the module: 
 
 | Variable | Default | Read at | Explained in |
 |---|---|---|---|
-| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-4-20250514` | `llm.py:37`, at import | [Workers](../runtime/workers.md#language-model) |
-| `NTHLAYER_LLM_TIMEOUT` | `60` seconds | `llm.py:38-41` | [Workers](../runtime/workers.md#language-model) |
+| `NTHLAYER_MODEL` | `anthropic/claude-sonnet-5`, also when set empty | `llm.py:41`, at import | [Workers](../runtime/workers.md#language-model) |
+| `NTHLAYER_LLM_TIMEOUT` | `60` seconds, for a call with no limit of its own | `llm.py:42-45`, at import | [Workers](../runtime/workers.md#language-model) |
 | `NTHLAYER_LLM_STUB` | unset; `canned` (any case) returns canned responses, no model call | `llm_stub.py:32`, `:44`, checked on every call | [Workers](../runtime/workers.md#language-model) |
-| `ANTHROPIC_API_KEY` | none: an `anthropic/*` call fails | `llm.py:246` | [Workers](../runtime/workers.md#language-model) |
-| `OPENAI_API_KEY` | `not-needed` | `llm.py:287` | [Workers](../runtime/workers.md#language-model) |
-| `OPENAI_API_BASE` | per provider | `llm.py:284`; `llm_structured.py:50` | [Workers](../runtime/workers.md#language-model) |
-| `AZURE_OPENAI_ENDPOINT` | empty | `llm.py:336` | [Workers](../runtime/workers.md#language-model) |
+| `ANTHROPIC_API_KEY` | none: an `anthropic/*` call fails | `llm.py:252` | [Workers](../runtime/workers.md#language-model) |
+| `OPENAI_API_KEY` | `not-needed` | `llm.py:327` | [Workers](../runtime/workers.md#language-model) |
+| `OPENAI_API_BASE` | per provider | `llm.py:324`; `llm_structured.py:50` | [Workers](../runtime/workers.md#language-model) |
+| `AZURE_OPENAI_ENDPOINT` | none: an `azure/*` call fails unless `OPENAI_API_BASE` is set | `llm.py:382` | [Workers](../runtime/workers.md#language-model) |
 | `NTHLAYER_DEPLOYMENT_ID` | `default` | `cloudevents.py:27`, at import | [Workers](../runtime/workers.md) |
 | `NTHLAYER_CORE_TOKEN` | unset: no token is sent | `api_client.py:275`, when a core client is made without one | [Bench](../runtime/bench.md#who-core-says-you-are), [Workers](../runtime/workers.md) |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT` | none: events are not exported | `telemetry.py:240-253`, after any explicit endpoint | [Workers](../runtime/workers.md), [Override adapter](../runtime/override-adapter.md) |
 | `OTEL_SDK_DISABLED` | unset; only `true` disables | `telemetry.py:256-259` | [Workers](../runtime/workers.md) |
 | `OTEL_SERVICE_NAME` | the calling process's name | `telemetry.py:291` | [Override adapter](../runtime/override-adapter.md) |
 
-A model name without a `provider/` prefix is routed by its name: `claude*` goes to Anthropic (`llm.py:156-160`, `:341-343`). That is why respond's bare default above reaches the same model.
+A model name without a `provider/` prefix is routed by its name: `claude*` goes to Anthropic (`llm.py:160-166`, `:387-395`).
 
-`config.py:162-205` reads `NTHLAYER_CONFIG`, `NTHLAYER_STORE_PATH`, `NTHLAYER_MODEL`, `NTHLAYER_DEPLOYMENT_ID` and `NTHLAYER_PROMETHEUS_URL` as overrides in `load_config`, but no member package calls that function.
+`config.py:164-207` reads `NTHLAYER_CONFIG`, `NTHLAYER_STORE_PATH`, `NTHLAYER_MODEL`, `NTHLAYER_DEPLOYMENT_ID` and `NTHLAYER_PROMETHEUS_URL` as overrides in `load_config`, but no member package calls that function.
 
 ## Sources
 
 - nthlayer-generate (v7.2.3, `e56fe6e2`): every file and line in its table; `grep -rnE "os\.environ|getenv" src/`
 - nthlayer-core (v5.7.0, `80bc284`): `src/nthlayer_core/server.py:121`, `:135`, `:1917`; `auth.py:214-215`; `grep -rn environ src/`
-- nthlayer-workers (main, `630d36f`): every file and line in its tables; `src/nthlayer_workers/cli.py:106-180` (what `serve` constructs), `respond/worker.py:355-378` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
+- nthlayer-workers (v9.3.0, `99885e3`): every file and line in its tables; `src/nthlayer_workers/cli.py:152-285` (what `serve` constructs), `respond/worker.py:429-454` (agents built with no verdict store), `respond/safe_actions/actions.py:67-71`
 - nthlayer-bench (main, `005d4cc`): `src/nthlayer_bench/sre/operator_identity.py:32-60`, `cli.py:65`
 - nthlayer-override-adapter (main, `73851f0`): `src/nthlayer_override_adapter/cli.py:21`, `:52-57`, `:82`, `:93`; `app.py:27`
-- nthlayer-common (main, `2d477b6`): every file and line in its table; consumers found with `grep -rn "nthlayer_common.config"` across the member `src/` trees (no hits)
+- nthlayer-common (v6.7.1, `45618ff`): every file and line in its table; consumers found with `grep -rn "nthlayer_common.config"` across the member `src/` trees (no hits)
