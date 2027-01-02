@@ -177,7 +177,9 @@ $ curl -s 'http://127.0.0.1:18731/verdicts/vrd-1/referrers?kinds=annotates' | jq
 ["note-1"]
 ```
 
-It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` leaves out this note, which has no parent. It does return the notes that Bench 1.19.2 writes, because they name the verdict both ways. The list takes no `limit`. An id that nothing names is an empty list, even when core has no such verdict, and an unknown kind is a 422.
+It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` leaves out this note, which has no parent. It does return the notes that Bench 1.19.2 writes, because they name the verdict both ways. Older records have only `parent_ids`, so look for them with `/descendants`: notes from a Bench before 1.12.4, and outcomes written by a core before 4.2.0. A core before 4.3.0 wrote an override onto the verdict itself, so neither route lists it: read that verdict's `outcome`.
+
+The list takes no `limit`. An id that no verdict names is an empty list, even when core has no such verdict. So is an assessment's id, even when a verdict names it as `evidence`: only relations to a verdict count. An unknown kind is a 422.
 
 ## The change feed
 
@@ -220,7 +222,7 @@ $ curl -s -X PUT 'http://127.0.0.1:18731/component-state/correlate?lease=workers
 {"error":"lease_not_held","detail":{"name":"workers:correlate","holder":"workers-1/aaa","expires_at":"2027-01-02T10:14:33.140556+00:00"}}
 ```
 
-A process that lost its lease therefore cannot overwrite what its successor saved. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. A core older than 5.9.0 ignores both parameters and stores the state unchecked. Workers 9.6.0 does not name its lease yet (opensrm-e1ku7).
+A process that lost its lease therefore cannot overwrite what its successor saved, unless it takes the lease again: `holder` names a process, not one term of the lease, so a save it began in its first term is then accepted. Give each process its own `holder`, and read the state back after taking a lease, before the first save. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. A core older than 5.9.0 ignores both parameters and stores the state unchecked. Workers 9.6.0 does not name its lease yet (opensrm-e1ku7).
 
 ## Retention
 
