@@ -2,8 +2,9 @@
 sources:
   symbol:
     - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::CorrelateContractModule
-    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_availability_slos
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_slos_of_kind
     - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_judge_availability
+    - nthlayer-workers/src/nthlayer_workers/correlate/worker.py::_judge_latency
 ---
 
 # Contracts and dependencies
@@ -75,12 +76,14 @@ All registry findings are warnings, not errors. A file in the directory that doe
 
 ## At run time: correlate's contract module
 
-`nthlayer-workers serve` (nthlayer-workers) runs `correlate.contract` every hour by default (`--contract-interval`, seconds). For each manifest core serves that has contracts, it compares the promised availability with what Prometheus shows, and when the promise is missed it submits a `contract_divergence` assessment to core.
+`nthlayer-workers serve` (nthlayer-workers) runs `correlate.contract` every hour by default (`--contract-interval`, seconds). For each manifest core serves that has contracts, it compares the promised availability and latency with what Prometheus shows, and when a promise is missed it submits a `contract_divergence` assessment to core.
 
-As of nthlayer-workers 9.1.2:
+As of nthlayer-workers 9.7.0:
 
 - `promise.availability` is compared with the good ratio of each of the service's availability SLOs, whatever their names, over that SLO's own window. The ratio comes from the error budget rules that nthlayer-generate writes, so with those rules not loaded in Prometheus nothing is reported. If several SLOs miss the promise, the lowest is reported. A judgment SLO is not an availability SLO here.
-- `promise.latency_p99` is not judged yet, because core does not serve the bound of a latency SLO.
+- `promise.latency_p99: 500ms` is read as "99% of requests finish within 500 ms", and judged by the service's latency SLOs (nthlayer-core 5.9.0 or later, which serves each one's bound). Under 99% within 500 ms or longer breaks the promise. 99% or more within 500 ms or less keeps it, if every latency SLO could be read. Any other reading says nothing about it, so give the SLO the promise's own bound to have it judged every time. In the assessment, `observed` is the share of requests, from 0 to 1, and `within_ms` the SLO's bound.
+
+A latency SLO's bound must be a bucket of the service's histogram (`le="0.5"` for `500ms`), on every instance and for the whole window. With no such bucket the share is 0, which counts as not judged. With the bucket for only part of that, the share reads low, and a kept promise can be reported as broken.
 
 A promise that could not be compared is logged as `contract_promise_not_judged`, with the reason. Divergences stored by a version before 9.1.2 are not reliable: they were read from the wrong numbers ([upgrade notes](https://github.com/rsionnach/nthlayer-workers/blob/main/docs/upgrading-9.0.md)).
 
@@ -104,6 +107,6 @@ A metric that does not carry these labels returns nothing, and the SLO shows as 
 - nthlayer-common: `src/nthlayer_common/manifest/parser/v2.py:1099-1172` (contracts), `:1299-1371` in 6.6.0 (dependencies; `critical` is always false)
 - nthlayer-generate: `src/nthlayer_generate/specs/contracts.py:51-183` (`ContractRegistry`, warnings only), `:228-263` (expectation vs promise), `:266-330` (critical-only checks); `src/nthlayer_generate/cli/validate.py:57-70`; `src/nthlayer_generate/demo.py:636` (`--registry-dir`)
 - nthlayer-generate: `src/nthlayer_generate/specs/validator.py:370-377` (registry warnings added to validate's output)
-- nthlayer-workers 9.1.2: `src/nthlayer_workers/correlate/worker.py` (`CorrelateContractModule`, `_availability_slos`, `_judge_availability`), `docs/upgrading-9.0.md` (9.1.2); `_check_guarantee_mismatches` (dependency expectations against trace edges)
+- nthlayer-workers 9.7.0: `src/nthlayer_workers/correlate/worker.py` (`CorrelateContractModule`, `_slos_of_kind`, `_judge_availability`, `_judge_latency`), `docs/upgrading-9.0.md` (9.1.2, 9.7); `_check_guarantee_mismatches` (dependency expectations against trace edges)
 - nthlayer-core 5.7.0: `src/nthlayer_core/catalogue.py` (`_dependency_to_dict`: expectations served as `slo`; `GET /manifests/checkout-api` run 2026-12-30); nthlayer-workers: `src/nthlayer_workers/cli.py` (interval, default 3600)
 - `validate --registry-dir` output and label excerpts: published nthlayer-generate 7.2.3, run 2026-12-28 on `docs-site/examples/`
