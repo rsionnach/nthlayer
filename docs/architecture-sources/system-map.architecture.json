@@ -108,7 +108,7 @@
    "label": "nthlayer-core",
    "sublabel": "HTTP API, no LLM",
    "emphasis": true,
-   "explanation": "The system of record. Every verdict, assessment and case goes in and out through its HTTP API. It never calls a model and never changes a verdict after it is written. Source: Starlette + Uvicorn on :8000. Resources: verdicts (+ outcome, override, lineage), assessments, cases, changes, change freezes, heartbeats, leases, the change feed (events), manifests, suppressions, component state. nthlayer-core/src/nthlayer_core/server.py (routes).",
+   "explanation": "The system of record. Every verdict, assessment and case goes in and out through its HTTP API. It never calls a model and never changes a verdict after it is written. Source: Starlette + Uvicorn on :8000. Resources: verdicts (+ outcome, override, lineage, referrers), assessments, cases, changes, change freezes, heartbeats, leases, the change feed (events), manifests, suppressions, component state. nthlayer-core/src/nthlayer_core/server.py (routes).",
    "drilldowns": [
     {
      "href": "verdict-lifecycle.html",
