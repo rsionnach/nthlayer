@@ -65,7 +65,7 @@ On every read core works out two things from the verdict's children and adds the
 
 ## Never edited
 
-Core has no endpoint that changes a stored verdict. Its store's `update_outcome` raises `NotImplementedError`: an outcome or an override is written as a child verdict, and the original row stays as it was recorded. Core deletes verdicts after 365 days, except one that a kept verdict still reaches, through `parent_ids` or an `outcome_of`, `reverses`, `annotates` or `cause` relation. See [Retention](../runtime/core.md#retention).
+Core has no endpoint that changes a stored verdict. Its store's `update_outcome` raises `NotImplementedError`: an outcome or an override is written as a child verdict, and the original row stays as it was recorded. Core deletes verdicts after 365 days, except those that a stored case or a kept verdict still needs: see [Retention](../runtime/core.md#retention) for the rule.
 
 ## Sources
 
@@ -76,5 +76,5 @@ Core has no endpoint that changes a stored verdict. Its store's `update_outcome`
 - nthlayer-core: `src/nthlayer_core/store.py:450-466` (`update_outcome` not implemented), `:673-697` (derived reads)
 - nthlayer-core: `src/nthlayer_core/cli.py` (`serve`, port 8000)
 - nthlayer-workers: `src/nthlayer_workers/learn/worker.py:157-160` (expiry), `src/nthlayer_workers/cli.py:73-74` (7-day default)
-- nthlayer-core 5.9.0: `src/nthlayer_core/server.py` (`get_verdict_referrers`; `run_retention_once`), `src/nthlayer_core/store.py` (`run_retention`: which verdicts are kept)
+- nthlayer-core 5.9.0: `src/nthlayer_core/server.py` (`get_verdict_referrers`; `run_retention_once`), `src/nthlayer_core/store.py` (`run_retention`)
 - Architecture hub: `docs-site/architecture/verdict-lifecycle.html`

@@ -155,7 +155,7 @@ All bodies are JSON. List routes take `limit` (default 100, capped at 1000). The
 | | `PUT /change-freezes/{freeze_name}/lift` | Lift one early (`lifted_by`). |
 | Heartbeats | `POST /heartbeats` | A component reports in (`component`, `instance_id`, optional `state`). |
 | | `GET /heartbeats` | Every component with `health`: `healthy`, or `degraded` once older than `threshold` seconds (default 30). |
-| Manifests | `GET /manifests` | Every loaded manifest. An SLO that declares a latency bound carries it as `threshold_ms` (from 5.9.0). |
+| Manifests | `GET /manifests` | Every loaded manifest. An SLO that declares a latency bound carries it as `threshold_ms` (from 5.9.0). When its `slo_type` is `latency`, `target` is the percentage of requests to finish within that bound: 99.0 and 300.0 mean 99% within 300 ms. |
 | | `GET /manifests/{service}` | One, or 404. |
 | | `POST /manifests/-/reload` | Rescan the directory (above). |
 | Suppressions | `POST /suppressions` | Workers record a verdict they suppressed, and why. |
@@ -168,7 +168,7 @@ All bodies are JSON. List routes take `limit` (default 100, capped at 1000). The
 
 ## What names a verdict
 
-`GET /verdicts/{verdict_id}/referrers` (nthlayer-core 5.9.0 or later) returns every verdict whose `relations` name this one: an operator's note by `annotates`, an outcome by `outcome_of`, an override by `reverses` and `outcome_of`. `kinds` keeps only the relations you name, repeated or comma-separated. With a note and an override stored on `vrd-1`:
+`GET /verdicts/{verdict_id}/referrers` (nthlayer-core 5.9.0 or later) returns every verdict whose `relations` name this one: an operator's note by `annotates`, an outcome by `outcome_of`, an override by `reverses` and `outcome_of`, an autonomy change by `cause`. `kinds` keeps only the relations you name, repeated or comma-separated: `annotates`, `cause`, `evidence`, `outcome_of`, `reverses`, `trigger`. With a note and an override stored on `vrd-1`:
 
 ```
 $ curl -s 'http://127.0.0.1:18731/verdicts/vrd-1/referrers' | jq -c '[.[].id]'
@@ -213,14 +213,14 @@ Workers takes one per module, named `workers:<module>`, and runs the module only
 
 ### Saving under a lease
 
-From nthlayer-core 5.9.0, `PUT /component-state/{component}` takes `lease` and `holder`. Core then stores the state only if that holder has that lease at the moment it writes. Otherwise it answers 409, stores nothing, and says who has the lease now (`null` when no one does):
+From nthlayer-core 5.9.0, `PUT /component-state/{component}` takes `lease` and `holder`. Core then stores the state only if that holder has that lease at the moment it writes. Otherwise it answers 409, stores nothing, and says who has the lease now (`holder` and `expires_at` are `null` when no one does):
 
 ```
 $ curl -s -X PUT 'http://127.0.0.1:18731/component-state/correlate?lease=workers:correlate&holder=workers-2/bbb' -d '{"cursor":41}'
 {"error":"lease_not_held","detail":{"name":"workers:correlate","holder":"workers-1/aaa","expires_at":"2027-01-02T10:14:33.140556+00:00"}}
 ```
 
-A process that lost its lease therefore cannot overwrite what its successor saved. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. Workers 9.5.0 does not name its lease yet (opensrm-e1ku7).
+A process that lost its lease therefore cannot overwrite what its successor saved. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. A core older than 5.9.0 ignores both parameters and stores the state unchecked. Workers 9.5.0 does not name its lease yet (opensrm-e1ku7).
 
 ## Retention
 
@@ -233,7 +233,7 @@ Core prunes its store once at startup and then daily, or every `NTHLAYER_RETENTI
 | Heartbeats | 1 day |
 | Deploy and config changes, active freezes | Not pruned |
 
-A verdict that a kept verdict still descends from is kept too, so a lineage does not lose its beginning. Each run logs `core_retention_run` with what it deleted. A run that fails logs `core_retention_failed`, and the next one tries again.
+An older verdict is kept while a stored case was opened on it, or while a kept verdict still reaches it, through `parent_ids` or an `outcome_of`, `reverses`, `annotates` or `cause` relation. So a lineage does not lose its beginning. Each run logs `core_retention_run` with what it deleted. A run that fails logs `core_retention_failed`, and the next one tries again.
 
 ## How the other parts reach it
 
@@ -268,10 +268,10 @@ Install, troubleshooting and deployment notes in more depth: [nthlayer-core `doc
 - nthlayer-core 5.7.0: `src/nthlayer_core/store.py` (WAL and busy timeout; `DEFAULT_RETENTION`; which verdicts a run keeps; heartbeat health)
 - nthlayer-core 5.7.0: `src/nthlayer_core/catalogue.py` (top-level `*.yaml` and `*.yml`, keyed by name; reload; a failed file skipped with a warning)
 - nthlayer-core 5.7.0: `Dockerfile` (image store path, volume, entrypoint, address)
-- nthlayer-common 6.7.0: `src/nthlayer_common/api_client.py` (default base URL, one client method per route, `NTHLAYER_CORE_TOKEN`)
+- nthlayer-common 6.7.0: `src/nthlayer_common/api_client.py` (default base URL, `NTHLAYER_CORE_TOKEN`)
 - nthlayer-workers: `src/nthlayer_workers/respond/worker.py` (`create_case`, `resolve_case`); nthlayer-bench: `src/nthlayer_bench/sre/remediation_reject.py` (`apply_override`, `resolve_case`); nthlayer-override-adapter: `src/nthlayer_override_adapter/emission.py` (`apply_override`), `config.py` (`core.url`)
 - Output: published nthlayer-core 5.7.0 with published nthlayer-workers 9.1.0, `NTHLAYER_MANIFESTS_DIR` = `docs-site/examples`, with and without a tokens file, run 2026-12-30
 - nthlayer-core 5.8.0: `docs/api/openapi.json` (`GET /cases`: `state=open`, a lapsed lease), `docs/architecture.md` ("What no response could carry"); `GET /cases?state=open` run on published 5.8.0, 2027-01-01
-- nthlayer-core 5.9.0: `docs/api/openapi.json` (`GET /verdicts/{verdict_id}/referrers`; `lease` and `holder` on `PUT /component-state/{component}`), `docs/architecture.md` (`threshold_ms` in `/manifests`); every 5.9.0 behaviour above run on published 5.9.0 with `docs-site/examples`, 2027-01-02
-- nthlayer-common 6.7.2: `src/nthlayer_common/api_client.py` (`put_component_state`; no referrers method)
+- nthlayer-core 5.9.0: `docs/api/openapi.json` (`GET /verdicts/{verdict_id}/referrers`; `lease` and `holder` on `PUT /component-state/{component}`), `docs/architecture.md` (`threshold_ms` in `/manifests`), `src/nthlayer_core/store.py` (`_mark_kept_verdicts`: which older verdicts are kept); every 5.9.0 behaviour above run on published 5.9.0 with `docs-site/examples`, 2027-01-02
+- nthlayer-common 6.7.2: `src/nthlayer_common/api_client.py` (a method for most routes; `put_component_state` takes no lease; no referrers method)
 - Beads: opensrm-e3tz, opensrm-e1ku7, opensrm-pj5h5
