@@ -168,7 +168,7 @@ All bodies are JSON. List routes take `limit` (default 100, capped at 1000). The
 
 ## What names a verdict
 
-`GET /verdicts/{verdict_id}/referrers` (nthlayer-core 5.9.0 or later) returns every verdict whose `relations` name this one: an operator's note by `annotates`, an outcome by `outcome_of`, an override by `reverses` and `outcome_of`, an autonomy change by `cause`. `kinds` keeps only the relations you name, repeated or comma-separated: `annotates`, `cause`, `evidence`, `outcome_of`, `reverses`, `trigger`. With a note and an override stored on `vrd-1`:
+`GET /verdicts/{verdict_id}/referrers` (nthlayer-core 5.9.0 or later) returns every verdict whose `relations` name this one: an operator's note by `annotates`, an outcome by `outcome_of`, an override by `reverses` and `outcome_of`, an autonomy change by `cause`. `kinds` keeps only the relations you name, repeated or comma-separated: `annotates`, `cause`, `evidence`, `outcome_of`, `reverses`, `trigger`. With an override and a note stored on `vrd-1`, the note posted with the `annotates` relation and no `parent_ids`:
 
 ```
 $ curl -s 'http://127.0.0.1:18731/verdicts/vrd-1/referrers' | jq -c '[.[].id]'
@@ -177,7 +177,7 @@ $ curl -s 'http://127.0.0.1:18731/verdicts/vrd-1/referrers?kinds=annotates' | jq
 ["note-1"]
 ```
 
-It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` of `vrd-1` has the override and not the note. The list takes no `limit`. An id that nothing names is an empty list, even when core has no such verdict, and an unknown kind is a 422.
+It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` leaves out this note, which has no parent. It does return the notes that Bench 1.19.2 writes, because they name the verdict both ways. The list takes no `limit`. An id that nothing names is an empty list, even when core has no such verdict, and an unknown kind is a 422.
 
 ## The change feed
 
@@ -220,7 +220,7 @@ $ curl -s -X PUT 'http://127.0.0.1:18731/component-state/correlate?lease=workers
 {"error":"lease_not_held","detail":{"name":"workers:correlate","holder":"workers-1/aaa","expires_at":"2027-01-02T10:14:33.140556+00:00"}}
 ```
 
-A process that lost its lease therefore cannot overwrite what its successor saved. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. A core older than 5.9.0 ignores both parameters and stores the state unchecked. Workers 9.5.0 does not name its lease yet (opensrm-e1ku7).
+A process that lost its lease therefore cannot overwrite what its successor saved. Each refusal is logged as `component_state_lease_not_held`. Give both parameters or neither: one alone is a 422. A save does not renew the lease, and a save that names no lease is not checked. A core older than 5.9.0 ignores both parameters and stores the state unchecked. Workers 9.6.0 does not name its lease yet (opensrm-e1ku7).
 
 ## Retention
 
