@@ -177,7 +177,7 @@ $ curl -s 'http://127.0.0.1:18731/verdicts/vrd-1/referrers?kinds=annotates' | jq
 ["note-1"]
 ```
 
-It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` leaves out this note, which has no parent. It does return the notes that Bench 1.19.2 writes, because they name the verdict both ways. Older records have only `parent_ids`, so look for them with `/descendants`: notes from a Bench before 1.12.4, and outcomes written by a core before 4.2.0. A core before 4.3.0 wrote an override onto the verdict itself, so neither route lists it: read that verdict's `outcome`.
+It does not read `parent_ids`: that is the chain, which `/descendants` walks. So `/descendants` leaves out this note, which has no parent. It does return the notes that Bench 1.19.2 writes, because they name the verdict both ways. Records from older releases have only `parent_ids`, so look for them with `/descendants`: notes from a Bench before 1.12.4, outcomes written by a core before 4.2.0, and autonomy changes from workers before 5.0.0. A core before 4.3.0 wrote an override onto the verdict itself, so neither route lists it: that verdict's `derived.reversed` is `true`.
 
 The list takes no `limit`. An id that no verdict names is an empty list, even when core has no such verdict. So is an assessment's id, even when a verdict names it as `evidence`: only relations to a verdict count. An unknown kind is a 422.
 
