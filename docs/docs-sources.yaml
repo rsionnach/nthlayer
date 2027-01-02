@@ -46,6 +46,7 @@ docs/architecture-sources/verdict-lifecycle.lifecycle.json:
       - nthlayer-core/src/nthlayer_core/_openapi/paths_verdicts.py
       - nthlayer-bench/src/nthlayer_bench/sre/remediation_reject.py
     symbol:
+      - nthlayer-core/src/nthlayer_core/server.py::get_verdict_referrers
       - nthlayer-workers/src/nthlayer_workers/learn/worker.py::LearnOutcomeModule
       - nthlayer-workers/src/nthlayer_workers/learn/worker.py::LearnOutcomeModule._read_lineage
       - nthlayer-workers/src/nthlayer_workers/learn/worker.py::_EXPIRED_RESOLUTION

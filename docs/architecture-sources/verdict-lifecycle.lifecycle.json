@@ -108,6 +108,7 @@
    "title": "Outcomes are new records",
    "items": [
     "The original verdict is never edited. Each outcome is a child (out-<id> or override-<id>) linked by outcome_of.",
+    "GET /verdicts/{id}/referrers lists them, with any operator's notes on the verdict (core 5.9.0 or later).",
     "Reads return the outcome in effect: the newest outcome child."
    ]
   },
